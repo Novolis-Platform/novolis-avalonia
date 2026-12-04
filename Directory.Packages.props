@@ -14,94 +14,94 @@
     <PackageVersion Include="Avalonia.HtmlRenderer" Version="12.0.0" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.4" />
     <PackageVersion Include="Mermaider" Version="0.15.1" />
-    <PackageVersion Include="Novolis.Markup.Markdown" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Markup.Markdown.Mermaid.Rendering" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Markup.Mermaid" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Markup.Mermaid.Rendering" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Chat.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Reach.Client" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Reach.Protocol" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Video.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Logging.Diagnostics" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Avalonia.Diagnostics" Version="2026.1.*" />
+    <PackageVersion Include="Novolis.Markup.Markdown" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Markup.Markdown.Mermaid.Rendering" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Markup.Mermaid" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Markup.Mermaid.Rendering" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Chat.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Reach.Client" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Reach.Protocol" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Video.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Logging.Diagnostics" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Avalonia.Diagnostics" Version="2027.0.*" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.9.0" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
     <PackageVersion Include="Azure.Core" Version="1.63.0" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
-    <PackageVersion Include="Novolis.Avalonia.Mobile" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Avalonia.GraphicalProfile" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Avalonia.Ndjson" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.IO.Ndjson" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Voice.AzureSpeech" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Voice.EdgeTts" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Manuscript.Export.Audio" Version="2026.1.*" />
+    <PackageVersion Include="Novolis.Avalonia.Mobile" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Avalonia.GraphicalProfile" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Avalonia.Ndjson" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.IO.Ndjson" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Voice.AzureSpeech" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Voice.EdgeTts" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Manuscript.Export.Audio" Version="2027.0.*" />
     <PackageVersion Include="Xamarin.AndroidX.Browser" Version="1.10.0.1" />
     <PackageVersion Include="Xamarin.AndroidX.Core" Version="1.19.0.1" />
     <PackageVersion Include="Xamarin.AndroidX.Core.SplashScreen" Version="1.2.0.3" />
     <PackageVersion Include="TUnit" Version="1.75.0" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />
-    <PackageVersion Include="Novolis.Transports.LocalIpc" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Transports.Torrent" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Math.Geometry" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Math.Measure" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Cad.Primitives" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Ship.Primitives" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Ship.Topology" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Ship.Validation" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Ship.Design" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Ship.Analysis" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Avalonia.Ship.Design" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Cad.SceneBridge" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Cad.Evaluation" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Modeling.Scene" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Modeling.Import.Assimp" Version="2026.1.*" />
+    <PackageVersion Include="Novolis.Transports.LocalIpc" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Transports.Torrent" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Math.Geometry" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Math.Measure" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Cad.Primitives" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Ship.Primitives" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Ship.Topology" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Ship.Validation" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Ship.Design" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Ship.Analysis" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Avalonia.Ship.Design" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Cad.SceneBridge" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Cad.Evaluation" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Modeling.Scene" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Modeling.Import.Assimp" Version="2027.0.*" />
     <PackageVersion Include="AssimpNet" Version="4.1.0" />
     <PackageVersion Include="System.Net.Http" Version="4.3.4" />
     <PackageVersion Include="System.Text.RegularExpressions" Version="4.3.1" />
-    <PackageVersion Include="Novolis.Agent.Core" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Agent.Surface" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Avalonia.Modeling" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Rendering.Presentation.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Rendering.Planar" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Rendering.Backends.Vulkan" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Commands.Expressions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Raylib.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Raylib.Bindings" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Raylib.Runtime" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Simulation.View" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Silk" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Silk.Runtime" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Silk.Game" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Silk.Capture" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Silk.Compute" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Core" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Edit" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Midi" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Catalog" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Live" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Live.Dsl" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Live.Protocol" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Live.Visuals" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.MusicTheory" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Patterns" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Voice.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Voice.Design" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Voice.Kokoro" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Voice.Platform.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Audio.Voice.Profiles" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Manuscript" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.IO.Git" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Avalonia.Markdown" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Avalonia.Git" Version="2026.1.*" />
+    <PackageVersion Include="Novolis.Agent.Core" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Agent.Surface" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Avalonia.Modeling" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Rendering.Presentation.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Rendering.Planar" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Rendering.Backends.Vulkan" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Commands.Expressions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Raylib.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Raylib.Bindings" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Raylib.Runtime" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Simulation.View" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Silk" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Silk.Runtime" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Silk.Game" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Silk.Capture" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Silk.Compute" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Core" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Edit" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Midi" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Catalog" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Live" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Live.Dsl" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Live.Protocol" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Live.Visuals" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.MusicTheory" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Patterns" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Voice.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Voice.Design" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Voice.Kokoro" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Voice.Platform.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Audio.Voice.Profiles" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Manuscript" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.IO.Git" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Avalonia.Markdown" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Avalonia.Git" Version="2027.0.*" />
     <PackageVersion Include="NAudio" Version="3.2.0" />
     <PackageVersion Include="NAudio.Wasapi" Version="3.2.0" />
-    <PackageVersion Include="Novolis.Video.Rtc.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Video.Rtc" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Video.Capture.Windows" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Video.Edit" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Timeline.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Timeline.Presentation" Version="2026.1.*" />
+    <PackageVersion Include="Novolis.Video.Rtc.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Video.Rtc" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Video.Capture.Windows" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Video.Edit" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Timeline.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Timeline.Presentation" Version="2027.0.*" />
   </ItemGroup>
 </Project>

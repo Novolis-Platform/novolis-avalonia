@@ -17,7 +17,7 @@ resource autolookup) or manual endpoint + key.
 ## Install
 
 ```xml
-<PackageReference Include="Novolis.Avalonia.Speech" Version="2026.1.*" />
+<PackageReference Include="Novolis.Avalonia.Speech" Version="2027.0.*" />
 ```
 
 ```csharp
