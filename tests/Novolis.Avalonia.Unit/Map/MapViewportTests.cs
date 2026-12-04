@@ -421,6 +421,11 @@ public sealed class MapViewportTests
         await Assert.That(await map.ExecuteKeyboardCommandAsync(MapKeyboardCommand.ZoomIn))
             .IsTrue();
         await Assert.That(map.Viewport.Zoom).IsGreaterThan(initialViewport.Zoom);
+
+        var expectedPan = map.CreateTransform().Translate(new Vector(80, 0));
+        await Assert.That(await map.ExecuteKeyboardCommandAsync(MapKeyboardCommand.PanLeft))
+            .IsTrue();
+        await Assert.That(map.Viewport).IsEqualTo(expectedPan);
     }
 
     [Test]
@@ -488,6 +493,27 @@ public sealed class MapViewportTests
     }
 
     [Test]
+    public async Task Map_control_point_drawing_publishes_one_completion_after_clearing_the_draft()
+    {
+        var point = new GeoCoordinate(58.14, 7.99);
+        var map = new MapControl
+        {
+            InteractionOptions = new MapInteractionOptions { EnableDrawing = true },
+        };
+        var completions = new List<(GeoDrawing Drawing, bool Active, int DraftPoints)>();
+        map.DrawingCompleted += drawing =>
+            completions.Add((drawing, map.IsDrawing, map.DrawingPoints.Count));
+
+        await Assert.That(map.BeginDrawing(GeoDrawingKind.Point)).IsTrue();
+        await Assert.That(map.AddDrawingPoint(point)).IsTrue();
+        await Assert.That(map.CompleteDrawing()).IsNull();
+        await Assert.That(completions).Count().IsEqualTo(1);
+        await Assert.That(completions[0].Drawing.Points[0]).IsEqualTo(point);
+        await Assert.That(completions[0].Active).IsFalse();
+        await Assert.That(completions[0].DraftPoints).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Map_control_selects_type_qualified_overlays_and_requests_host_erasure()
     {
         var marker = new MapMarker(
@@ -521,6 +547,31 @@ public sealed class MapViewportTests
         map.Circles = [];
         await Assert.That(map.SelectedOverlay).IsNull();
         await Assert.That(map.SelectedCoordinate).IsNull();
+    }
+
+    [Test]
+    public async Task Map_control_selects_path_anchors_and_clears_an_empty_overlay()
+    {
+        var first = new GeoCoordinate(58.14, 7.99);
+        var middle = new GeoCoordinate(58.15, 8.01);
+        var last = new GeoCoordinate(58.16, 8.03);
+        var map = new MapControl
+        {
+            Tracks = [new MapTrackOverlay("route", [first, middle, last])],
+            Polygons = [new MapPolygonOverlay("zone", [first, middle, last])],
+        };
+        var track = new MapOverlayKey(MapOverlayKind.Track, "route");
+        var polygon = new MapOverlayKey(MapOverlayKind.Polygon, "zone");
+
+        await Assert.That(map.SelectOverlay(track)).IsTrue();
+        await Assert.That(map.SelectedCoordinate).IsEqualTo(middle);
+        await Assert.That(map.SelectOverlay(polygon)).IsTrue();
+        await Assert.That(map.SelectedCoordinate).IsEqualTo(first);
+
+        map.Polygons = [new MapPolygonOverlay("zone", [])];
+        await Assert.That(map.SelectedCoordinate).IsNull();
+        await Assert.That(map.SelectedOverlay).IsNull();
+        await Assert.That(map.SelectOverlay(polygon)).IsFalse();
     }
 
     [Test]
