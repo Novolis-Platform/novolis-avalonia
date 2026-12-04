@@ -27,7 +27,7 @@ using Novolis.Math.Geometry;
 
 var map = new MapControl
 {
-    Viewport = new MapViewport(new GeoCoordinate(58.14623, 7.99517), 14),
+    Viewport = new(new GeoCoordinate(58.14623, 7.99517), 14),
     Markers =
     [
         new MapMarker(
@@ -52,7 +52,7 @@ map.PointSelected += coordinate => { /* application handles the selection */ };
 | API | Purpose |
 |-----|---------|
 | `MapControl` | Renders tiles and geographic overlays with pan/zoom and selection |
-| `MapViewport` | Center and fractional world zoom |
+| `Novolis.IO.Maps.MapViewport` | Shared center and fractional world zoom |
 | `MapViewportTransform` | Testable geographic/screen and tile-coordinate conversion |
 | `MapMarker` | Selectable geographic point and optional label |
 | `MapCircleOverlay` | Geographic radius overlay |
