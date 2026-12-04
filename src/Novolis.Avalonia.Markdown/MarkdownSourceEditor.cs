@@ -36,6 +36,7 @@ public sealed class MarkdownSourceEditor : Border
 
     readonly TextEditor _editor;
     bool _themeHooked;
+    bool _pageSurface;
 
     /// <summary>Creates a styled Markdown source editor.</summary>
     public MarkdownSourceEditor()
@@ -64,6 +65,7 @@ public sealed class MarkdownSourceEditor : Border
         _editor.TextChanged += OnEditorTextChanged;
         _editor.TextArea.Caret.PositionChanged += (_, _) =>
         {
+            CaretMoved?.Invoke(this, EventArgs.Empty);
             // Keep caret visible while typing near the soft keyboard.
             if (VisualRoot is not null)
                 EnsureCaretVisible();
@@ -114,6 +116,26 @@ public sealed class MarkdownSourceEditor : Border
         set => SetValue(BaseFontSizeProperty, value);
     }
 
+    /// <summary>
+    /// Drops the boxed editor chrome so the text sits on the host surface.
+    /// Line numbers and the current-line highlight stay under their own settings.
+    /// </summary>
+    public bool PageSurface
+    {
+        get => _pageSurface;
+        set
+        {
+            _pageSurface = value;
+            if (value)
+            {
+                BorderThickness = new Thickness(0);
+                CornerRadius = new CornerRadius(0);
+            }
+
+            ApplyThemeChrome(ResolveLight());
+        }
+    }
+
     /// <summary>Gets or sets the empty-editor placeholder text.</summary>
     public string? PlaceholderText
     {
@@ -130,6 +152,29 @@ public sealed class MarkdownSourceEditor : Border
 
     /// <summary>Raised when the editor text changes.</summary>
     public event EventHandler<TextChangedEventArgs>? TextChanged;
+
+    /// <summary>Raised when the caret or selection moves.</summary>
+    public event EventHandler? CaretMoved;
+
+    /// <summary>Whether the line-number gutter is shown. Defaults to on.</summary>
+    public bool ShowLineNumbers
+    {
+        get => _editor.ShowLineNumbers;
+        set => _editor.ShowLineNumbers = value;
+    }
+
+    /// <summary>Whether the current line is highlighted. Defaults to on.</summary>
+    public bool HighlightCurrentLine
+    {
+        get => _editor.Options.HighlightCurrentLine;
+        set => _editor.Options.HighlightCurrentLine = value;
+    }
+
+    /// <summary>Caret offset in the document.</summary>
+    public int CaretOffset => _editor.CaretOffset;
+
+    /// <summary>Selected text, or empty when the selection is collapsed.</summary>
+    public string SelectedText => _editor.SelectionLength > 0 ? _editor.SelectedText ?? string.Empty : string.Empty;
 
     /// <summary>Focuses the underlying text editor.</summary>
     public void FocusEditor() => _editor.Focus();
@@ -243,11 +288,29 @@ public sealed class MarkdownSourceEditor : Border
 
     void ApplyThemeChrome(bool light)
     {
-        if (light)
+        if (_pageSurface)
+        {
+            Background = Brushes.Transparent;
+            BorderBrush = Brushes.Transparent;
+            BorderThickness = new Thickness(0);
+            CornerRadius = new CornerRadius(0);
+            _editor.Background = Brushes.Transparent;
+        }
+        else if (light)
         {
             Background = new SolidColorBrush(Color.Parse("#ffffff"));
             BorderBrush = new SolidColorBrush(Color.Parse("#d0d7de"));
             _editor.Background = new SolidColorBrush(Color.Parse("#ffffff"));
+        }
+        else
+        {
+            Background = new SolidColorBrush(Color.Parse("#1e1e1e"));
+            BorderBrush = new SolidColorBrush(Color.Parse("#2d2d30"));
+            _editor.Background = new SolidColorBrush(Color.Parse("#1e1e1e"));
+        }
+
+        if (light)
+        {
             _editor.Foreground = new SolidColorBrush(Color.Parse("#1f2328"));
             _editor.LineNumbersForeground = new SolidColorBrush(Color.Parse("#656d76"));
             _editor.TextArea.CaretBrush = new SolidColorBrush(Color.Parse("#1f2328"));
@@ -255,9 +318,6 @@ public sealed class MarkdownSourceEditor : Border
         }
         else
         {
-            Background = new SolidColorBrush(Color.Parse("#1e1e1e"));
-            BorderBrush = new SolidColorBrush(Color.Parse("#2d2d30"));
-            _editor.Background = new SolidColorBrush(Color.Parse("#1e1e1e"));
             _editor.Foreground = new SolidColorBrush(Color.Parse("#d4d4d4"));
             _editor.LineNumbersForeground = new SolidColorBrush(Color.Parse("#6e7681"));
             _editor.TextArea.CaretBrush = new SolidColorBrush(Color.Parse("#aeafad"));

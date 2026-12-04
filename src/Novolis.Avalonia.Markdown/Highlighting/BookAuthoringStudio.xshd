@@ -1,17 +1,17 @@
 <?xml version="1.0"?>
 <SyntaxDefinition name="Novolis.BookAuthoring" extensions=".md;.markdown" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
-  <Color name="Heading" foreground="#569CD6" fontWeight="bold" />
-  <Color name="Strong" foreground="#FFFFFF" fontWeight="bold" />
-  <Color name="Emphasis" foreground="#C586C0" fontStyle="italic" />
-  <Color name="InlineCode" foreground="#CE9178" />
-  <Color name="FencedCode" foreground="#9DA5AE" background="#252526" />
-  <Color name="BlockQuote" foreground="#6EB5FF" />
-  <Color name="MetadataTag" foreground="#4EC9B0" fontWeight="bold" />
-  <Color name="Dialogue" foreground="#F2D188" background="#2A2418" />
-  <Color name="Link" foreground="#6EB5FF" />
-  <Color name="HorizontalRule" foreground="#555555" />
-  <Color name="Tk" foreground="#DCDCAA" fontWeight="bold" />
-  <Color name="Comment" foreground="#6A9955" />
+  <Color name="Heading" foreground="#7F93A3" fontWeight="bold" />
+  <Color name="Strong" foreground="#D0D0D0" fontWeight="bold" />
+  <Color name="Emphasis" foreground="#A894A8" fontStyle="italic" />
+  <Color name="InlineCode" foreground="#A69080" />
+  <Color name="FencedCode" foreground="#9A9A9A" />
+  <Color name="BlockQuote" foreground="#8AA0B0" />
+  <Color name="MetadataTag" foreground="#7D948C" />
+  <Color name="Dialogue" foreground="#A68445" />
+  <Color name="Link" foreground="#7E97AB" />
+  <Color name="HorizontalRule" foreground="#8A8A8A" />
+  <Color name="Tk" foreground="#A39A72" />
+  <Color name="Comment" foreground="#7F9474" />
 
   <RuleSet ignoreCase="false">
     <Span color="FencedCode" multiline="true">
