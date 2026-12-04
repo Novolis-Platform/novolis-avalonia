@@ -19,7 +19,7 @@ lifetime.
 dotnet add package Novolis.Avalonia.Ndjson
 ```
 
-Requires .NET 10, Avalonia, `Novolis.IO.Ndjson`, and
+Requires .NET 11, Avalonia, `Novolis.IO.Ndjson`, and
 `Novolis.Avalonia.GraphicalProfile`. Install the profile in the application
 before placing the control in a window.
 

@@ -16,7 +16,7 @@ dotnet add package Novolis.Avalonia.Studio
 dotnet add package Novolis.Audio.Voice.Design
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`), Avalonia.
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`), Avalonia.
 
 ## Quick start
 

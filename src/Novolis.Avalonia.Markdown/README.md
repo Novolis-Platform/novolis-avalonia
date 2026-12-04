@@ -14,7 +14,7 @@ No-XAML Avalonia controls for Markdown editing and live HTML preview.
 dotnet add package Novolis.Avalonia.Markdown
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`), Avalonia 12.
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`), Avalonia 12.
 
 Add AvaloniaEdit to your app project and include its styles (required for the editor to render):
 

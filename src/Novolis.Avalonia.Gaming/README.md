@@ -16,7 +16,7 @@ Use this when interactive UI (pause, encyclopedia, options, status strips) must 
 dotnet add package Novolis.Avalonia.Gaming
 ```
 
-**Prerequisites:** Avalonia 12+, .NET 10. `Novolis.Avalonia.Rendering` (and thus `Novolis.Rendering.Planar` + Silk).
+**Prerequisites:** Avalonia 12+, .NET 11. `Novolis.Avalonia.Rendering` (and thus `Novolis.Rendering.Planar` + Silk).
 
 Local multi-repo iteration before GPR has the new build — keep the PackageReference and use ProjectReference mode:
 

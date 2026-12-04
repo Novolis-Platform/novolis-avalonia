@@ -10,7 +10,7 @@ from the governance bundle in
 dotnet add package Novolis.Avalonia.GraphicalProfile
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`), Avalonia.
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`), Avalonia.
 
 ## Quick start
 

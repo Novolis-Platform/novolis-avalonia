@@ -14,7 +14,7 @@ No-XAML shell layouts: WireShark-style `AnalyzerWorkspace` and adaptive `Authori
 dotnet add package Novolis.Avalonia.Layout
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`), Avalonia 11.
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`), Avalonia 11.
 
 ## Quick start — AuthoringWorkspace
 

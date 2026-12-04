@@ -16,7 +16,7 @@ Sketch canvas lives in [`Novolis.Avalonia.Controls.Sketch`](../Novolis.Avalonia.
 dotnet add package Novolis.Avalonia.Controls
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`), Avalonia.
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`), Avalonia.
 
 ## Control grain
 

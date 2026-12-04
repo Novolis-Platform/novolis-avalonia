@@ -41,7 +41,7 @@ jobs:
 
       - uses: Novolis-Platform/novolis-workflows/actions/setup-dotnet@main
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - uses: Novolis-Platform/novolis-workflows/actions/authenticate-github-packages@main
         with:

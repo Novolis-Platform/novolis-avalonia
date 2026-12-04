@@ -26,7 +26,7 @@ services.AddNovolisMobileCore();
 services.AddNovolisMobileAndroid("BooksMobile"); // Documents/Novolis/BooksMobile when writable
 ```
 
-Requires `net10.0-android` and a running Android application context.
+Requires `net11.0-android` and a running Android application context.
 
 ## API
 

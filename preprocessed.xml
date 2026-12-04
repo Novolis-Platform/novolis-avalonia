@@ -783,20 +783,20 @@ Copyright (c) .NET Foundation. All rights reserved.
     <ImplicitPackageReferenceVersion Include="Microsoft.AspNetCore.All" TargetFrameworkVersion="2.1" DefaultVersion="2.1.1" LatestVersion="2.1.30" />
     <ImplicitPackageReferenceVersion Include="Microsoft.AspNetCore.App" TargetFrameworkVersion="2.2" DefaultVersion="2.2.0" LatestVersion="2.2.8" />
     <ImplicitPackageReferenceVersion Include="Microsoft.AspNetCore.All" TargetFrameworkVersion="2.2" DefaultVersion="2.2.0" LatestVersion="2.2.8" />
-    <!-- .NET 10.0 -->
-    <KnownFrameworkReference Include="Microsoft.NETCore.App" TargetFramework="net10.0" RuntimeFrameworkName="Microsoft.NETCore.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.NETCore.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.NETCore.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="linux-arm;linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;osx-x64;tizen.4.0.0-armel;tizen.5.0.0-armel;win-arm64;win-x64;win-x86;linux-musl-arm;osx-arm64;linux-s390x;linux-loongarch64;linux-bionic-arm;linux-bionic-arm64;linux-bionic-x64;linux-bionic-x86;linux-ppc64le;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-musl-loongarch64;android-arm64;android-x64" />
-    <KnownAppHostPack Include="Microsoft.NETCore.App" TargetFramework="net10.0" AppHostPackNamePattern="Microsoft.NETCore.App.Host.**RID**" AppHostPackVersion="10.0.8" AppHostRuntimeIdentifiers="linux-arm;linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;osx-x64;tizen.4.0.0-armel;tizen.5.0.0-armel;win-arm64;win-x64;win-x86;linux-musl-arm;osx-arm64;linux-s390x;linux-loongarch64;linux-bionic-arm;linux-bionic-arm64;linux-bionic-x64;linux-bionic-x86;linux-ppc64le;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-musl-loongarch64" ExcludedRuntimeIdentifiers="android" />
-    <KnownCrossgen2Pack Include="Microsoft.NETCore.App.Crossgen2" TargetFramework="net10.0" Crossgen2PackNamePattern="Microsoft.NETCore.App.Crossgen2.**RID**" Crossgen2PackVersion="10.0.8" Crossgen2PortableRuntimeIdentifiers="linux-musl-x64;linux-x64;win-x64;linux-arm;linux-arm64;linux-musl-arm;linux-musl-arm64;osx-arm64;osx-x64;win-arm64;win-x86;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-loongarch64;linux-musl-loongarch64" Crossgen2RuntimeIdentifiers="linux-musl-x64;linux-x64;win-x64;linux-arm;linux-arm64;linux-musl-arm;linux-musl-arm64;osx-arm64;osx-x64;win-arm64;win-x86;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-loongarch64;linux-musl-loongarch64" />
-    <KnownILCompilerPack Include="Microsoft.DotNet.ILCompiler" TargetFramework="net10.0" ILCompilerPackNamePattern="runtime.**RID**.Microsoft.DotNet.ILCompiler" ILCompilerRuntimePackNamePattern="Microsoft.NETCore.App.Runtime.NativeAOT.**RID**" ILCompilerPackVersion="10.0.8" ILCompilerPortableRuntimeIdentifiers="linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;win-arm64;win-x64;osx-x64;osx-arm64;freebsd-x64;freebsd-arm64;linux-arm;linux-musl-arm;linux-loongarch64;linux-musl-loongarch64;win-x86;linux-riscv64;linux-musl-riscv64" ILCompilerRuntimeIdentifiers="linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;win-arm64;win-x64;osx-x64;osx-arm64;freebsd-x64;freebsd-arm64;linux-arm;linux-musl-arm;linux-loongarch64;linux-musl-loongarch64;win-x86;linux-riscv64;linux-musl-riscv64" />
-    <KnownRuntimePack Include="Microsoft.NETCore.App" TargetFramework="net10.0" RuntimeFrameworkName="Microsoft.NETCore.App" LatestRuntimeFrameworkVersion="10.0.8" RuntimePackNamePatterns="Microsoft.NETCore.App.Runtime.NativeAOT.**RID**" RuntimePackRuntimeIdentifiers="ios-arm64;iossimulator-arm64;iossimulator-x64;tvos-arm64;tvossimulator-arm64;tvossimulator-x64;maccatalyst-arm64;maccatalyst-x64;linux-bionic-arm64;linux-bionic-x64;osx-arm64;osx-x64;freebsd-arm64;freebsd-x64;linux-x64;linux-arm;linux-arm64;linux-loongarch64;linux-bionic-arm;linux-musl-x64;linux-musl-arm;linux-musl-arm64;linux-musl-loongarch64;win-x64;win-x86;win-arm64;browser-wasm;wasi-wasm;linux-riscv64;linux-musl-riscv64;android-arm64;android-x64" RuntimePackLabels="NativeAOT" />
-    <KnownILLinkPack Include="Microsoft.NET.ILLink.Tasks" TargetFramework="net10.0" ILLinkPackVersion="10.0.8" />
-    <KnownWebAssemblySdkPack Include="Microsoft.NET.Sdk.WebAssembly.Pack" TargetFramework="net10.0" WebAssemblySdkPackVersion="10.0.8" />
-    <KnownAspNetCorePack Include="Microsoft.AspNetCore.App.Internal.Assets" TargetFramework="net10.0" AspNetCorePackVersion="10.0.8" />
-    <KnownRuntimePack Include="Microsoft.NETCore.App" TargetFramework="net10.0" RuntimeFrameworkName="Microsoft.NETCore.App" LatestRuntimeFrameworkVersion="10.0.8" RuntimePackNamePatterns="Microsoft.NETCore.App.Runtime.Mono.**RID**" RuntimePackRuntimeIdentifiers="linux-arm;linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;osx-x64;win-arm64;win-x64;win-x86;linux-musl-arm;osx-arm64;linux-s390x;linux-loongarch64;browser-wasm;ios-arm64;ios-arm;iossimulator-arm64;iossimulator-x64;iossimulator-x86;tvos-arm64;tvossimulator-arm64;tvossimulator-x64;maccatalyst-x64;maccatalyst-arm64;android-arm64;android-arm;android-x64;android-x86;freebsd-x64;freebsd-arm64;wasi-wasm;linux-riscv64;linux-musl-riscv64;linux-loongarch64;linux-musl-loongarch64" RuntimePackLabels="Mono" />
-    <KnownFrameworkReference Include="Microsoft.WindowsDesktop.App" TargetFramework="net10.0" RuntimeFrameworkName="Microsoft.WindowsDesktop.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.WindowsDesktop.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.WindowsDesktop.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;win-arm64" IsWindowsOnly="true" />
-    <KnownFrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" TargetFramework="net10.0" RuntimeFrameworkName="Microsoft.WindowsDesktop.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.WindowsDesktop.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.WindowsDesktop.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;win-arm64" IsWindowsOnly="true" Profile="WPF" />
-    <KnownFrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" TargetFramework="net10.0" RuntimeFrameworkName="Microsoft.WindowsDesktop.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.WindowsDesktop.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.WindowsDesktop.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;win-arm64" IsWindowsOnly="true" Profile="WindowsForms" />
-    <KnownFrameworkReference Include="Microsoft.AspNetCore.App" TargetFramework="net10.0" RuntimeFrameworkName="Microsoft.AspNetCore.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.AspNetCore.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.AspNetCore.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;osx-x64;linux-musl-x64;linux-musl-arm64;linux-x64;linux-arm;linux-arm64;linux-musl-arm;win-arm64;osx-arm64;linux-s390x;linux-loongarch64;linux-ppc64le;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-loongarch64;linux-musl-loongarch64" RuntimePackExcludedRuntimeIdentifiers="android;linux-bionic" />
+    <!-- .NET 11.0 -->
+    <KnownFrameworkReference Include="Microsoft.NETCore.App" TargetFramework="net11.0" RuntimeFrameworkName="Microsoft.NETCore.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.NETCore.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.NETCore.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="linux-arm;linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;osx-x64;tizen.4.0.0-armel;tizen.5.0.0-armel;win-arm64;win-x64;win-x86;linux-musl-arm;osx-arm64;linux-s390x;linux-loongarch64;linux-bionic-arm;linux-bionic-arm64;linux-bionic-x64;linux-bionic-x86;linux-ppc64le;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-musl-loongarch64;android-arm64;android-x64" />
+    <KnownAppHostPack Include="Microsoft.NETCore.App" TargetFramework="net11.0" AppHostPackNamePattern="Microsoft.NETCore.App.Host.**RID**" AppHostPackVersion="10.0.8" AppHostRuntimeIdentifiers="linux-arm;linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;osx-x64;tizen.4.0.0-armel;tizen.5.0.0-armel;win-arm64;win-x64;win-x86;linux-musl-arm;osx-arm64;linux-s390x;linux-loongarch64;linux-bionic-arm;linux-bionic-arm64;linux-bionic-x64;linux-bionic-x86;linux-ppc64le;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-musl-loongarch64" ExcludedRuntimeIdentifiers="android" />
+    <KnownCrossgen2Pack Include="Microsoft.NETCore.App.Crossgen2" TargetFramework="net11.0" Crossgen2PackNamePattern="Microsoft.NETCore.App.Crossgen2.**RID**" Crossgen2PackVersion="10.0.8" Crossgen2PortableRuntimeIdentifiers="linux-musl-x64;linux-x64;win-x64;linux-arm;linux-arm64;linux-musl-arm;linux-musl-arm64;osx-arm64;osx-x64;win-arm64;win-x86;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-loongarch64;linux-musl-loongarch64" Crossgen2RuntimeIdentifiers="linux-musl-x64;linux-x64;win-x64;linux-arm;linux-arm64;linux-musl-arm;linux-musl-arm64;osx-arm64;osx-x64;win-arm64;win-x86;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-loongarch64;linux-musl-loongarch64" />
+    <KnownILCompilerPack Include="Microsoft.DotNet.ILCompiler" TargetFramework="net11.0" ILCompilerPackNamePattern="runtime.**RID**.Microsoft.DotNet.ILCompiler" ILCompilerRuntimePackNamePattern="Microsoft.NETCore.App.Runtime.NativeAOT.**RID**" ILCompilerPackVersion="10.0.8" ILCompilerPortableRuntimeIdentifiers="linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;win-arm64;win-x64;osx-x64;osx-arm64;freebsd-x64;freebsd-arm64;linux-arm;linux-musl-arm;linux-loongarch64;linux-musl-loongarch64;win-x86;linux-riscv64;linux-musl-riscv64" ILCompilerRuntimeIdentifiers="linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;win-arm64;win-x64;osx-x64;osx-arm64;freebsd-x64;freebsd-arm64;linux-arm;linux-musl-arm;linux-loongarch64;linux-musl-loongarch64;win-x86;linux-riscv64;linux-musl-riscv64" />
+    <KnownRuntimePack Include="Microsoft.NETCore.App" TargetFramework="net11.0" RuntimeFrameworkName="Microsoft.NETCore.App" LatestRuntimeFrameworkVersion="10.0.8" RuntimePackNamePatterns="Microsoft.NETCore.App.Runtime.NativeAOT.**RID**" RuntimePackRuntimeIdentifiers="ios-arm64;iossimulator-arm64;iossimulator-x64;tvos-arm64;tvossimulator-arm64;tvossimulator-x64;maccatalyst-arm64;maccatalyst-x64;linux-bionic-arm64;linux-bionic-x64;osx-arm64;osx-x64;freebsd-arm64;freebsd-x64;linux-x64;linux-arm;linux-arm64;linux-loongarch64;linux-bionic-arm;linux-musl-x64;linux-musl-arm;linux-musl-arm64;linux-musl-loongarch64;win-x64;win-x86;win-arm64;browser-wasm;wasi-wasm;linux-riscv64;linux-musl-riscv64;android-arm64;android-x64" RuntimePackLabels="NativeAOT" />
+    <KnownILLinkPack Include="Microsoft.NET.ILLink.Tasks" TargetFramework="net11.0" ILLinkPackVersion="10.0.8" />
+    <KnownWebAssemblySdkPack Include="Microsoft.NET.Sdk.WebAssembly.Pack" TargetFramework="net11.0" WebAssemblySdkPackVersion="10.0.8" />
+    <KnownAspNetCorePack Include="Microsoft.AspNetCore.App.Internal.Assets" TargetFramework="net11.0" AspNetCorePackVersion="10.0.8" />
+    <KnownRuntimePack Include="Microsoft.NETCore.App" TargetFramework="net11.0" RuntimeFrameworkName="Microsoft.NETCore.App" LatestRuntimeFrameworkVersion="10.0.8" RuntimePackNamePatterns="Microsoft.NETCore.App.Runtime.Mono.**RID**" RuntimePackRuntimeIdentifiers="linux-arm;linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;osx-x64;win-arm64;win-x64;win-x86;linux-musl-arm;osx-arm64;linux-s390x;linux-loongarch64;browser-wasm;ios-arm64;ios-arm;iossimulator-arm64;iossimulator-x64;iossimulator-x86;tvos-arm64;tvossimulator-arm64;tvossimulator-x64;maccatalyst-x64;maccatalyst-arm64;android-arm64;android-arm;android-x64;android-x86;freebsd-x64;freebsd-arm64;wasi-wasm;linux-riscv64;linux-musl-riscv64;linux-loongarch64;linux-musl-loongarch64" RuntimePackLabels="Mono" />
+    <KnownFrameworkReference Include="Microsoft.WindowsDesktop.App" TargetFramework="net11.0" RuntimeFrameworkName="Microsoft.WindowsDesktop.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.WindowsDesktop.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.WindowsDesktop.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;win-arm64" IsWindowsOnly="true" />
+    <KnownFrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" TargetFramework="net11.0" RuntimeFrameworkName="Microsoft.WindowsDesktop.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.WindowsDesktop.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.WindowsDesktop.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;win-arm64" IsWindowsOnly="true" Profile="WPF" />
+    <KnownFrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" TargetFramework="net11.0" RuntimeFrameworkName="Microsoft.WindowsDesktop.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.WindowsDesktop.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.WindowsDesktop.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;win-arm64" IsWindowsOnly="true" Profile="WindowsForms" />
+    <KnownFrameworkReference Include="Microsoft.AspNetCore.App" TargetFramework="net11.0" RuntimeFrameworkName="Microsoft.AspNetCore.App" DefaultRuntimeFrameworkVersion="10.0.0" LatestRuntimeFrameworkVersion="10.0.8" TargetingPackName="Microsoft.AspNetCore.App.Ref" TargetingPackVersion="10.0.8" RuntimePackNamePatterns="Microsoft.AspNetCore.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;osx-x64;linux-musl-x64;linux-musl-arm64;linux-x64;linux-arm;linux-arm64;linux-musl-arm;win-arm64;osx-arm64;linux-s390x;linux-loongarch64;linux-ppc64le;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-loongarch64;linux-musl-loongarch64" RuntimePackExcludedRuntimeIdentifiers="android;linux-bionic" />
     <!-- .NET 9.0 -->
     <KnownFrameworkReference Include="Microsoft.NETCore.App" TargetFramework="net9.0" RuntimeFrameworkName="Microsoft.NETCore.App" DefaultRuntimeFrameworkVersion="9.0.0" LatestRuntimeFrameworkVersion="9.0.16" TargetingPackName="Microsoft.NETCore.App.Ref" TargetingPackVersion="9.0.16" RuntimePackNamePatterns="Microsoft.NETCore.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="linux-arm;linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;osx-x64;tizen.4.0.0-armel;tizen.5.0.0-armel;win-arm64;win-x64;win-x86;linux-musl-arm;osx-arm64;linux-s390x;linux-loongarch64;linux-bionic-arm;linux-bionic-arm64;linux-bionic-x64;linux-bionic-x86;linux-ppc64le;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-musl-loongarch64" />
     <KnownAppHostPack Include="Microsoft.NETCore.App" TargetFramework="net9.0" AppHostPackNamePattern="Microsoft.NETCore.App.Host.**RID**" AppHostPackVersion="9.0.16" AppHostRuntimeIdentifiers="linux-arm;linux-arm64;linux-musl-arm64;linux-musl-x64;linux-x64;osx-x64;tizen.4.0.0-armel;tizen.5.0.0-armel;win-arm64;win-x64;win-x86;linux-musl-arm;osx-arm64;linux-s390x;linux-loongarch64;linux-bionic-arm;linux-bionic-arm64;linux-bionic-x64;linux-bionic-x86;linux-ppc64le;freebsd-x64;freebsd-arm64;linux-riscv64;linux-musl-riscv64;linux-musl-loongarch64" ExcludedRuntimeIdentifiers="android" />
@@ -873,7 +873,7 @@ Copyright (c) .NET Foundation. All rights reserved.
     <KnownFrameworkReference Include="Microsoft.AspNetCore.App" TargetFramework="netcoreapp3.0" RuntimeFrameworkName="Microsoft.AspNetCore.App" DefaultRuntimeFrameworkVersion="3.0.0" LatestRuntimeFrameworkVersion="3.0.3" TargetingPackName="Microsoft.AspNetCore.App.Ref" TargetingPackVersion="3.0.1" RuntimePackNamePatterns="Microsoft.AspNetCore.App.Runtime.**RID**" RuntimePackRuntimeIdentifiers="win-x64;win-x86;win-arm;osx-x64;linux-musl-x64;linux-musl-arm64;linux-x64;linux-arm;linux-arm64" />
     <KnownFrameworkReference Include="NETStandard.Library" TargetFramework="netstandard2.1" TargetingPackName="NETStandard.Library.Ref" TargetingPackVersion="2.1.0" />
     <!--
-      Supported Windows versions using CsWinRT 3.0 (.NET 10 is the baseline). This leverages the revision of
+      Supported Windows versions using CsWinRT 3.0 (.NET 11 is the baseline). This leverages the revision of
       the Windows SDK version to allow multi-targeting, which is required to allow customers to gradually migrate.
       Both CsWinRT 3.0 and 2.x will be supported for a period of time, and packages can target both of them.
     -->
@@ -1172,14 +1172,14 @@ https://github.com/dotnet/designs/blob/4703666296f5e59964961464c25807c727282cae/
 ============================================================================================================================================
   <Import Project="AutoImport.props" Sdk="Microsoft.NET.SDK.WorkloadAutoImportPropsLocator">
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.iOS.Sdk.DefaultItems.props">
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.2\26.2.10233\targets\Microsoft.iOS.Sdk.DefaultItems.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.2\26.2.10233\targets\Microsoft.iOS.Sdk.DefaultItems.props
 ============================================================================================================================================
 -->
   <!--
@@ -1245,14 +1245,14 @@ C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.2\26.2.10233\targets\
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.iOS.Sdk.ImplicitNamespaceImports.props">
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.2\26.2.10233\targets\Microsoft.iOS.Sdk.ImplicitNamespaceImports.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.2\26.2.10233\targets\Microsoft.iOS.Sdk.ImplicitNamespaceImports.props
 ============================================================================================================================================
 -->
   <!--
@@ -1285,7 +1285,7 @@ C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.2\26.2.10233\targets\
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
@@ -1547,14 +1547,14 @@ C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net9.0_26.2\26.2.9008\Sdk\AutoIm
 ============================================================================================================================================
   <Import Project="AutoImport.props" Sdk="Microsoft.NET.SDK.WorkloadAutoImportPropsLocator">
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.iOS.Sdk.DefaultItems.props">
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.0\26.0.11017\targets\Microsoft.iOS.Sdk.DefaultItems.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.0\26.0.11017\targets\Microsoft.iOS.Sdk.DefaultItems.props
 ============================================================================================================================================
 -->
   <!--
@@ -1620,14 +1620,14 @@ C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.0\26.0.11017\targets\
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.iOS.Sdk.ImplicitNamespaceImports.props">
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.0\26.0.11017\targets\Microsoft.iOS.Sdk.ImplicitNamespaceImports.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.0\26.0.11017\targets\Microsoft.iOS.Sdk.ImplicitNamespaceImports.props
 ============================================================================================================================================
 -->
   <!--
@@ -1660,7 +1660,7 @@ C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.0\26.0.11017\targets\
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
@@ -1672,14 +1672,14 @@ C:\Program Files\dotnet\packs\Microsoft.iOS.Sdk.net10.0_26.0\26.0.11017\Sdk\Auto
 ============================================================================================================================================
   <Import Project="AutoImport.props" Sdk="Microsoft.NET.SDK.WorkloadAutoImportPropsLocator">
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.MacCatalyst.Sdk.DefaultItems.props">
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.2\26.2.10233\targets\Microsoft.MacCatalyst.Sdk.DefaultItems.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.2\26.2.10233\targets\Microsoft.MacCatalyst.Sdk.DefaultItems.props
 ============================================================================================================================================
 -->
   <!--
@@ -1745,14 +1745,14 @@ C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.2\26.2.10233\
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.MacCatalyst.Sdk.ImplicitNamespaceImports.props">
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.2\26.2.10233\targets\Microsoft.MacCatalyst.Sdk.ImplicitNamespaceImports.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.2\26.2.10233\targets\Microsoft.MacCatalyst.Sdk.ImplicitNamespaceImports.props
 ============================================================================================================================================
 -->
   <!--
@@ -1785,7 +1785,7 @@ C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.2\26.2.10233\
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
@@ -2047,14 +2047,14 @@ C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net9.0_26.2\26.2.9008\Sd
 ============================================================================================================================================
   <Import Project="AutoImport.props" Sdk="Microsoft.NET.SDK.WorkloadAutoImportPropsLocator">
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.MacCatalyst.Sdk.DefaultItems.props">
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.0\26.0.11017\targets\Microsoft.MacCatalyst.Sdk.DefaultItems.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.0\26.0.11017\targets\Microsoft.MacCatalyst.Sdk.DefaultItems.props
 ============================================================================================================================================
 -->
   <!--
@@ -2120,14 +2120,14 @@ C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.0\26.0.11017\
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.MacCatalyst.Sdk.ImplicitNamespaceImports.props">
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.0\26.0.11017\targets\Microsoft.MacCatalyst.Sdk.ImplicitNamespaceImports.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.0\26.0.11017\targets\Microsoft.MacCatalyst.Sdk.ImplicitNamespaceImports.props
 ============================================================================================================================================
 -->
   <!--
@@ -2160,7 +2160,7 @@ C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.0\26.0.11017\
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
@@ -2172,14 +2172,14 @@ C:\Program Files\dotnet\packs\Microsoft.MacCatalyst.Sdk.net10.0_26.0\26.0.11017\
 ============================================================================================================================================
   <Import Project="AutoImport.props" Sdk="Microsoft.NET.SDK.WorkloadAutoImportPropsLocator">
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.macOS.Sdk.DefaultItems.props">
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.2\26.2.10233\targets\Microsoft.macOS.Sdk.DefaultItems.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.2\26.2.10233\targets\Microsoft.macOS.Sdk.DefaultItems.props
 ============================================================================================================================================
 -->
   <!--
@@ -2245,14 +2245,14 @@ C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.2\26.2.10233\target
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.macOS.Sdk.ImplicitNamespaceImports.props">
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.2\26.2.10233\targets\Microsoft.macOS.Sdk.ImplicitNamespaceImports.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.2\26.2.10233\targets\Microsoft.macOS.Sdk.ImplicitNamespaceImports.props
 ============================================================================================================================================
 -->
   <!--
@@ -2285,7 +2285,7 @@ C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.2\26.2.10233\target
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
@@ -2547,14 +2547,14 @@ C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net9.0_26.2\26.2.9008\Sdk\Auto
 ============================================================================================================================================
   <Import Project="AutoImport.props" Sdk="Microsoft.NET.SDK.WorkloadAutoImportPropsLocator">
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.macOS.Sdk.DefaultItems.props">
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.0\26.0.11017\targets\Microsoft.macOS.Sdk.DefaultItems.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.0\26.0.11017\targets\Microsoft.macOS.Sdk.DefaultItems.props
 ============================================================================================================================================
 -->
   <!--
@@ -2620,14 +2620,14 @@ C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.0\26.0.11017\target
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.macOS.Sdk.ImplicitNamespaceImports.props">
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.0\26.0.11017\targets\Microsoft.macOS.Sdk.ImplicitNamespaceImports.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.0\26.0.11017\targets\Microsoft.macOS.Sdk.ImplicitNamespaceImports.props
 ============================================================================================================================================
 -->
   <!--
@@ -2660,7 +2660,7 @@ C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.0\26.0.11017\target
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.macOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
@@ -2696,14 +2696,14 @@ C:\Program Files\dotnet\packs\Microsoft.Maui.Sdk\9.0.120\Sdk\AutoImport.props
 ============================================================================================================================================
   <Import Project="AutoImport.props" Sdk="Microsoft.NET.SDK.WorkloadAutoImportPropsLocator">
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.tvOS.Sdk.DefaultItems.props">
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.2\26.2.10233\targets\Microsoft.tvOS.Sdk.DefaultItems.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.2\26.2.10233\targets\Microsoft.tvOS.Sdk.DefaultItems.props
 ============================================================================================================================================
 -->
   <!--
@@ -2769,14 +2769,14 @@ C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.2\26.2.10233\targets
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.tvOS.Sdk.ImplicitNamespaceImports.props">
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.2\26.2.10233\targets\Microsoft.tvOS.Sdk.ImplicitNamespaceImports.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.2\26.2.10233\targets\Microsoft.tvOS.Sdk.ImplicitNamespaceImports.props
 ============================================================================================================================================
 -->
   <!--
@@ -2809,7 +2809,7 @@ C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.2\26.2.10233\targets
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.2\26.2.10233\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.2\26.2.10233\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
@@ -3071,14 +3071,14 @@ C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net9.0_26.2\26.2.9008\Sdk\AutoI
 ============================================================================================================================================
   <Import Project="AutoImport.props" Sdk="Microsoft.NET.SDK.WorkloadAutoImportPropsLocator">
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.tvOS.Sdk.DefaultItems.props">
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.0\26.0.11017\targets\Microsoft.tvOS.Sdk.DefaultItems.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.0\26.0.11017\targets\Microsoft.tvOS.Sdk.DefaultItems.props
 ============================================================================================================================================
 -->
   <!--
@@ -3144,14 +3144,14 @@ C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.0\26.0.11017\targets
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
 ============================================================================================================================================
   <Import Project="..\targets\Microsoft.tvOS.Sdk.ImplicitNamespaceImports.props">
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.0\26.0.11017\targets\Microsoft.tvOS.Sdk.ImplicitNamespaceImports.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.0\26.0.11017\targets\Microsoft.tvOS.Sdk.ImplicitNamespaceImports.props
 ============================================================================================================================================
 -->
   <!--
@@ -3184,7 +3184,7 @@ C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.0\26.0.11017\targets
 ============================================================================================================================================
   </Import>
 
-C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net10.0_26.0\26.0.11017\Sdk\AutoImport.props
+C:\Program Files\dotnet\packs\Microsoft.tvOS.Sdk.net11.0_26.0\26.0.11017\Sdk\AutoImport.props
 ============================================================================================================================================
 -->
   <!--
@@ -3201,7 +3201,7 @@ C:\Program Files\dotnet\packs\Microsoft.NET.Runtime.WebAssembly.Sdk\10.0.8\Sdk\A
 -->
   <!-- Licensed to the .NET Foundation under one or more agreements. The .NET Foundation licenses this file to you under the MIT license. -->
   <PropertyGroup>
-    <WasmNativeWorkload Condition="'$(WasmNativeWorkload)' == ''">net10.0</WasmNativeWorkload>
+    <WasmNativeWorkload Condition="'$(WasmNativeWorkload)' == ''">net11.0</WasmNativeWorkload>
     <WasmNativeWorkload10>true</WasmNativeWorkload10>
   </PropertyGroup>
   <!--
@@ -3259,7 +3259,7 @@ Copyright (c) .NET Foundation. All rights reserved.
      This is used by VS to show the list of frameworks to which projects can be retargeted. -->
   <!-- .NET Core App -->
   <!-- Conditional inclusion ensures customers using new SDKs with older VS versions do not see unsupported target frameworks.
-         For example, net10.0 is not supported in VS 17.14 and should only appear when using MSBuild 18.0.0 or higher (VS 18.0.0+). -->
+         For example, net11.0 is not supported in VS 17.14 and should only appear when using MSBuild 18.0.0 or higher (VS 18.0.0+). -->
   <ItemGroup>
     <SupportedNETCoreAppTargetFramework Include=".NETCoreApp,Version=v1.0" DisplayName=".NET Core 1.0" Alias="netcoreapp1.0" />
     <SupportedNETCoreAppTargetFramework Include=".NETCoreApp,Version=v1.1" DisplayName=".NET Core 1.1" Alias="netcoreapp1.1" />
@@ -3273,7 +3273,7 @@ Copyright (c) .NET Foundation. All rights reserved.
     <SupportedNETCoreAppTargetFramework Include=".NETCoreApp,Version=v7.0" DisplayName=".NET 7.0" Alias="net7.0" />
     <SupportedNETCoreAppTargetFramework Include=".NETCoreApp,Version=v8.0" DisplayName=".NET 8.0" Alias="net8.0" />
     <SupportedNETCoreAppTargetFramework Include=".NETCoreApp,Version=v9.0" DisplayName=".NET 9.0" Alias="net9.0" />
-    <SupportedNETCoreAppTargetFramework Include=".NETCoreApp,Version=v10.0" DisplayName=".NET 10.0" Alias="net10.0" Condition="$([MSBuild]::VersionGreaterThanOrEquals($(MSBuildVersion), '18.0.0'))" />
+    <SupportedNETCoreAppTargetFramework Include=".NETCoreApp,Version=v10.0" DisplayName=".NET 11.0" Alias="net11.0" Condition="$([MSBuild]::VersionGreaterThanOrEquals($(MSBuildVersion), '18.0.0'))" />
   </ItemGroup>
   <PropertyGroup>
     <!-- This is for a better error experience when using an older VS (with an older SDK) to target a newer TFM. The value should be the min VS version for N+1 version-->
@@ -4483,12 +4483,12 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.ios\26.2.10233\
 -->
   <!-- Load the correct workload depending on the TargetPlatformVersion -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'iOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0')) And ('$(TargetPlatformVersion)' == '26.0' Or ('$(TargetPlatformVersion)' == '' And '$(OutputType)' == 'Library' And '$(IsAppExtension)' != 'true' And '$(UseFloatingTargetPlatformVersion)' != 'true' And '$(BundleOriginalResources)' != 'false'))">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net10.0_26.0" />-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Windows.Sdk.Aliased.net10.0_26.0" Condition=" $([MSBuild]::IsOSPlatform('windows'))" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net11.0_26.0" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Windows.Sdk.Aliased.net11.0_26.0" Condition=" $([MSBuild]::IsOSPlatform('windows'))" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'iOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0')) And '$(TargetPlatformVersion)' == '26.2'">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net10.0_26.2" />-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Windows.Sdk.Aliased.net10.0_26.2" Condition=" $([MSBuild]::IsOSPlatform('windows'))" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net11.0_26.2" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Windows.Sdk.Aliased.net11.0_26.2" Condition=" $([MSBuild]::IsOSPlatform('windows'))" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'iOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '9.0')) And '$(TargetPlatformVersion)' == '18.0'">-->
   <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net9.0_18.0" />-->
@@ -4500,8 +4500,8 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.ios\26.2.10233\
   <!--</ImportGroup>-->
   <!-- If no TargetPlatformVersion is specified, load a default workload depending on the target framework version, and that workload will validate the TargetPlatformVersion value and show an error if applicable -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'iOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0'))">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net10.0_26.2" />-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Windows.Sdk.Aliased.net10.0_26.2" Condition=" $([MSBuild]::IsOSPlatform('windows'))" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net11.0_26.2" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Windows.Sdk.Aliased.net11.0_26.2" Condition=" $([MSBuild]::IsOSPlatform('windows'))" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'iOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '9.0'))">-->
   <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net9.0_26.2" />-->
@@ -4509,8 +4509,8 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.ios\26.2.10233\
   <!--</ImportGroup>-->
   <!-- Detect if the target framework version is outside our supported range, and show the corresponding error -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'iOS' And '$(UsingAppleNETSdk)' != 'true'">-->
-  <!--<Import Project="Sdk-eol.props" Sdk="Microsoft.iOS.Sdk.net10.0_26.2" Condition=" $([MSBuild]::VersionLessThan($(TargetFrameworkVersion), '9.0'))" />-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net10.0_26.2" Condition=" $([MSBuild]::VersionGreaterThan($(TargetFrameworkVersion), '10.0'))" />-->
+  <!--<Import Project="Sdk-eol.props" Sdk="Microsoft.iOS.Sdk.net11.0_26.2" Condition=" $([MSBuild]::VersionLessThan($(TargetFrameworkVersion), '9.0'))" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.iOS.Sdk.net11.0_26.2" Condition=" $([MSBuild]::VersionGreaterThan($(TargetFrameworkVersion), '10.0'))" />-->
   <!--</ImportGroup>-->
   <ItemGroup Condition=" '$(TargetFrameworkIdentifier)' == '.NETCoreApp' and $([MSBuild]::VersionGreaterThanOrEquals($(TargetFrameworkVersion), '6.0')) ">
     <SdkSupportedTargetPlatformIdentifier Include="ios" DisplayName="iOS" />
@@ -4529,10 +4529,10 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.maccatalyst\26.
 -->
   <!-- Load the correct workload depending on the TargetPlatformVersion -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'MacCatalyst' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0')) And ('$(TargetPlatformVersion)' == '26.0' Or ('$(TargetPlatformVersion)' == '' And '$(OutputType)' == 'Library' And '$(IsAppExtension)' != 'true' And '$(UseFloatingTargetPlatformVersion)' != 'true' And '$(BundleOriginalResources)' != 'false'))">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net10.0_26.0" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net11.0_26.0" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'MacCatalyst' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0')) And '$(TargetPlatformVersion)' == '26.2'">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net10.0_26.2" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net11.0_26.2" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'MacCatalyst' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '9.0')) And '$(TargetPlatformVersion)' == '18.0'">-->
   <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net9.0_18.0" />-->
@@ -4542,15 +4542,15 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.maccatalyst\26.
   <!--</ImportGroup>-->
   <!-- If no TargetPlatformVersion is specified, load a default workload depending on the target framework version, and that workload will validate the TargetPlatformVersion value and show an error if applicable -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'MacCatalyst' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0'))">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net10.0_26.2" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net11.0_26.2" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'MacCatalyst' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '9.0'))">-->
   <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net9.0_26.2" />-->
   <!--</ImportGroup>-->
   <!-- Detect if the target framework version is outside our supported range, and show the corresponding error -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'MacCatalyst' And '$(UsingAppleNETSdk)' != 'true'">-->
-  <!--<Import Project="Sdk-eol.props" Sdk="Microsoft.MacCatalyst.Sdk.net10.0_26.2" Condition=" $([MSBuild]::VersionLessThan($(TargetFrameworkVersion), '9.0'))" />-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net10.0_26.2" Condition=" $([MSBuild]::VersionGreaterThan($(TargetFrameworkVersion), '10.0'))" />-->
+  <!--<Import Project="Sdk-eol.props" Sdk="Microsoft.MacCatalyst.Sdk.net11.0_26.2" Condition=" $([MSBuild]::VersionLessThan($(TargetFrameworkVersion), '9.0'))" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.MacCatalyst.Sdk.net11.0_26.2" Condition=" $([MSBuild]::VersionGreaterThan($(TargetFrameworkVersion), '10.0'))" />-->
   <!--</ImportGroup>-->
   <ItemGroup Condition=" '$(TargetFrameworkIdentifier)' == '.NETCoreApp' and $([MSBuild]::VersionGreaterThanOrEquals($(TargetFrameworkVersion), '6.0')) ">
     <SdkSupportedTargetPlatformIdentifier Include="maccatalyst" DisplayName="MacCatalyst" />
@@ -4569,10 +4569,10 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.macos\26.2.1023
 -->
   <!-- Load the correct workload depending on the TargetPlatformVersion -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'macOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0')) And ('$(TargetPlatformVersion)' == '26.0' Or ('$(TargetPlatformVersion)' == '' And '$(OutputType)' == 'Library' And '$(IsAppExtension)' != 'true' And '$(UseFloatingTargetPlatformVersion)' != 'true' And '$(BundleOriginalResources)' != 'false'))">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net10.0_26.0" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net11.0_26.0" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'macOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0')) And '$(TargetPlatformVersion)' == '26.2'">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net10.0_26.2" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net11.0_26.2" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'macOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '9.0')) And '$(TargetPlatformVersion)' == '15.0'">-->
   <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net9.0_15.0" />-->
@@ -4582,15 +4582,15 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.macos\26.2.1023
   <!--</ImportGroup>-->
   <!-- If no TargetPlatformVersion is specified, load a default workload depending on the target framework version, and that workload will validate the TargetPlatformVersion value and show an error if applicable -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'macOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0'))">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net10.0_26.2" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net11.0_26.2" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'macOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '9.0'))">-->
   <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net9.0_26.2" />-->
   <!--</ImportGroup>-->
   <!-- Detect if the target framework version is outside our supported range, and show the corresponding error -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'macOS' And '$(UsingAppleNETSdk)' != 'true'">-->
-  <!--<Import Project="Sdk-eol.props" Sdk="Microsoft.macOS.Sdk.net10.0_26.2" Condition=" $([MSBuild]::VersionLessThan($(TargetFrameworkVersion), '9.0'))" />-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net10.0_26.2" Condition=" $([MSBuild]::VersionGreaterThan($(TargetFrameworkVersion), '10.0'))" />-->
+  <!--<Import Project="Sdk-eol.props" Sdk="Microsoft.macOS.Sdk.net11.0_26.2" Condition=" $([MSBuild]::VersionLessThan($(TargetFrameworkVersion), '9.0'))" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.macOS.Sdk.net11.0_26.2" Condition=" $([MSBuild]::VersionGreaterThan($(TargetFrameworkVersion), '10.0'))" />-->
   <!--</ImportGroup>-->
   <ItemGroup Condition=" '$(TargetFrameworkIdentifier)' == '.NETCoreApp' and $([MSBuild]::VersionGreaterThanOrEquals($(TargetFrameworkVersion), '6.0')) ">
     <SdkSupportedTargetPlatformIdentifier Include="macos" DisplayName="macOS" />
@@ -4647,10 +4647,10 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.tvos\26.2.10233
 -->
   <!-- Load the correct workload depending on the TargetPlatformVersion -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'tvOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0')) And ('$(TargetPlatformVersion)' == '26.0' Or ('$(TargetPlatformVersion)' == '' And '$(OutputType)' == 'Library' And '$(IsAppExtension)' != 'true' And '$(UseFloatingTargetPlatformVersion)' != 'true' And '$(BundleOriginalResources)' != 'false'))">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net10.0_26.0" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net11.0_26.0" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'tvOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0')) And '$(TargetPlatformVersion)' == '26.2'">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net10.0_26.2" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net11.0_26.2" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'tvOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '9.0')) And '$(TargetPlatformVersion)' == '18.0'">-->
   <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net9.0_18.0" />-->
@@ -4660,15 +4660,15 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.sdk.tvos\26.2.10233
   <!--</ImportGroup>-->
   <!-- If no TargetPlatformVersion is specified, load a default workload depending on the target framework version, and that workload will validate the TargetPlatformVersion value and show an error if applicable -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'tvOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '10.0'))">-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net10.0_26.2" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net11.0_26.2" />-->
   <!--</ImportGroup>-->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'tvOS' And '$(UsingAppleNETSdk)' != 'true' And $([MSBuild]::VersionEquals($(TargetFrameworkVersion), '9.0'))">-->
   <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net9.0_26.2" />-->
   <!--</ImportGroup>-->
   <!-- Detect if the target framework version is outside our supported range, and show the corresponding error -->
   <!--<ImportGroup Condition=" '$(TargetPlatformIdentifier)' == 'tvOS' And '$(UsingAppleNETSdk)' != 'true'">-->
-  <!--<Import Project="Sdk-eol.props" Sdk="Microsoft.tvOS.Sdk.net10.0_26.2" Condition=" $([MSBuild]::VersionLessThan($(TargetFrameworkVersion), '9.0'))" />-->
-  <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net10.0_26.2" Condition=" $([MSBuild]::VersionGreaterThan($(TargetFrameworkVersion), '10.0'))" />-->
+  <!--<Import Project="Sdk-eol.props" Sdk="Microsoft.tvOS.Sdk.net11.0_26.2" Condition=" $([MSBuild]::VersionLessThan($(TargetFrameworkVersion), '9.0'))" />-->
+  <!--<Import Project="Sdk.props" Sdk="Microsoft.tvOS.Sdk.net11.0_26.2" Condition=" $([MSBuild]::VersionGreaterThan($(TargetFrameworkVersion), '10.0'))" />-->
   <!--</ImportGroup>-->
   <ItemGroup Condition=" '$(TargetFrameworkIdentifier)' == '.NETCoreApp' and $([MSBuild]::VersionGreaterThanOrEquals($(TargetFrameworkVersion), '6.0')) ">
     <SdkSupportedTargetPlatformIdentifier Include="tvos" DisplayName="tvOS" />
@@ -4693,7 +4693,7 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.workload.mono.toolc
     <_RuntimePackInWorkloadVersion7>7.0.20</_RuntimePackInWorkloadVersion7>
     <_RuntimePackInWorkloadVersion6>6.0.36</_RuntimePackInWorkloadVersion6>
     <TargetsCurrent Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and $([MSBuild]::VersionEquals('$(TargetFrameworkVersion)', '10.0'))">true</TargetsCurrent>
-    <!-- Disabled until next release: force net10.0 to use the current targets until the SDK can target net11.0 -->
+    <!-- Disabled until next release: force net11.0 to use the current targets until the SDK can target net11.0 -->
     <!--
     <TreatPreviousAsCurrent Condition="'$(TreatPreviousAsCurrent)' == ''">true</TreatPreviousAsCurrent>
     <TargetsCurrent Condition="'$(TreatPreviousAsCurrent)' == 'true' and '$(TargetFrameworkIdentifier)' == '.NETCoreApp' and $([MSBuild]::VersionGreaterThanOrEquals('$(TargetFrameworkVersion)', '10.0'))">true</TargetsCurrent>
@@ -4853,13 +4853,13 @@ C:\Program Files\dotnet\sdk-manifests\10.0.100\microsoft.net.workload.mono.toolc
   <ItemGroup Condition="'$(TargetsCurrent)' == 'true' and '$(_MonoWorkloadTargetsMobile)' == 'true'">
     <KnownRuntimePack Update="@(KnownRuntimePack)">
       <!-- FIXMEWASI: workaround for now -->
-      <RuntimePackRuntimeIdentifiers Condition="'%(KnownRuntimePack.TargetFramework)' == 'net10.0' and '$(RuntimeIdentifier)' == 'wasi-wasm'">%(RuntimePackRuntimeIdentifiers);wasi-wasm</RuntimePackRuntimeIdentifiers>
-      <LatestRuntimeFrameworkVersion Condition="'%(KnownRuntimePack.TargetFramework)' == 'net10.0' and '%(KnownRuntimePack.RuntimePackLabels)' == 'Mono'">$(_MonoWorkloadRuntimePackPackageVersion)</LatestRuntimeFrameworkVersion>
+      <RuntimePackRuntimeIdentifiers Condition="'%(KnownRuntimePack.TargetFramework)' == 'net11.0' and '$(RuntimeIdentifier)' == 'wasi-wasm'">%(RuntimePackRuntimeIdentifiers);wasi-wasm</RuntimePackRuntimeIdentifiers>
+      <LatestRuntimeFrameworkVersion Condition="'%(KnownRuntimePack.TargetFramework)' == 'net11.0' and '%(KnownRuntimePack.RuntimePackLabels)' == 'Mono'">$(_MonoWorkloadRuntimePackPackageVersion)</LatestRuntimeFrameworkVersion>
       <!-- Overrides for wasm threading support -->
-      <RuntimePackNamePatterns Condition="'%(KnownRuntimePack.TargetFramework)' == 'net10.0' and '$(RuntimeIdentifier)' == 'browser-wasm' and '$(WasmEnableThreads)' == 'true'">Microsoft.NETCore.App.Runtime.Mono.multithread.**RID**</RuntimePackNamePatterns>
+      <RuntimePackNamePatterns Condition="'%(KnownRuntimePack.TargetFramework)' == 'net11.0' and '$(RuntimeIdentifier)' == 'browser-wasm' and '$(WasmEnableThreads)' == 'true'">Microsoft.NETCore.App.Runtime.Mono.multithread.**RID**</RuntimePackNamePatterns>
     </KnownRuntimePack>
     <KnownFrameworkReference Update="Microsoft.NETCore.App">
-      <TargetingPackVersion Condition="'%(KnownFrameworkReference.TargetFramework)' == 'net10.0'">$(_MonoWorkloadRuntimePackPackageVersion)</TargetingPackVersion>
+      <TargetingPackVersion Condition="'%(KnownFrameworkReference.TargetFramework)' == 'net11.0'">$(_MonoWorkloadRuntimePackPackageVersion)</TargetingPackVersion>
     </KnownFrameworkReference>
   </ItemGroup>
   <!--
@@ -11540,11 +11540,11 @@ Copyright (c) .NET Foundation. All rights reserved.
     <NuGetAudit Condition=" '$(NuGetAudit)' == '' ">true</NuGetAudit>
     <!-- Report all severity vulnerabilities (low severity and higher). Allowed values are: low, moderate, high, critical -->
     <NuGetAuditLevel Condition=" '$(NuGetAuditLevel)' == '' ">low</NuGetAuditLevel>
-    <!-- Report known vulnerabilities on direct and transitive dependencies for .NET 10 and higher, direct only otherwise -->
+    <!-- Report known vulnerabilities on direct and transitive dependencies for .NET 11 and higher, direct only otherwise -->
     <NuGetAuditMode Condition=" '$(NuGetAuditMode)' == ''&#xD;&#xA;                    AND '$(NuGetExeSkipSdkAnalysisLevelCheck)' != 'true'&#xD;&#xA;                    AND '$(TargetFrameworkIdentifier)' == '.NETCoreApp'&#xD;&#xA;                    AND $([MSBuild]::VersionGreaterThanOrEquals('$(TargetFrameworkVersion)', '10.0'))">all</NuGetAuditMode>
     <NuGetAuditMode Condition=" '$(NuGetAuditMode)' == '' ">direct</NuGetAuditMode>
   </PropertyGroup>
-  <!-- Package pruning is enabled for all projects targeting .NET 10 or greater, including multi-targeted projects. -->
+  <!-- Package pruning is enabled for all projects targeting .NET 11 or greater, including multi-targeted projects. -->
   <PropertyGroup xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <!-- We only set the RestoreEnablePackagePruning default for single TFM projects. 
     For multi-targeted projects that requires knowing the other inner builds, so we rely on RestorePackagePruningDefault. -->
@@ -12499,7 +12499,7 @@ Copyright (c) .NET Foundation. All rights reserved.
 -->
   <PropertyGroup xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <_TargetFrameworkVersionWithoutV>$(TargetFrameworkVersion.TrimStart('vV'))</_TargetFrameworkVersionWithoutV>
-    <MicrosoftNETBuildExtensionsTasksAssembly Condition="'$(MicrosoftNETBuildExtensionsTasksAssembly)' == '' AND '$(MSBuildRuntimeType)' == 'Core'">$(MSBuildThisFileDirectory)\tools\net10.0\Microsoft.NET.Build.Extensions.Tasks.dll</MicrosoftNETBuildExtensionsTasksAssembly>
+    <MicrosoftNETBuildExtensionsTasksAssembly Condition="'$(MicrosoftNETBuildExtensionsTasksAssembly)' == '' AND '$(MSBuildRuntimeType)' == 'Core'">$(MSBuildThisFileDirectory)\tools\net11.0\Microsoft.NET.Build.Extensions.Tasks.dll</MicrosoftNETBuildExtensionsTasksAssembly>
     <MicrosoftNETBuildExtensionsTasksAssembly Condition="'$(MicrosoftNETBuildExtensionsTasksAssembly)' == ''">$(MSBuildThisFileDirectory)\tools\net472\Microsoft.NET.Build.Extensions.Tasks.dll</MicrosoftNETBuildExtensionsTasksAssembly>
     <!-- Include conflict resolution targets for NETFramework and allow other frameworks to opt-in -->
     <ResolveAssemblyConflicts Condition="'$(ResolveAssemblyConflicts)' == '' AND '$(TargetFrameworkIdentifier)' == '.NETFramework'">true</ResolveAssemblyConflicts>
@@ -13466,7 +13466,7 @@ Copyright (c) .NET Foundation. All rights reserved.
   <!-- This file is imported by both cross-targeting and inner builds. Set properties that need to be available to both here. -->
   <PropertyGroup xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <MicrosoftNETBuildTasksDirectoryRoot>$(MSBuildThisFileDirectory)..\tools\</MicrosoftNETBuildTasksDirectoryRoot>
-    <MicrosoftNETBuildTasksTFM Condition=" '$(MSBuildRuntimeType)' == 'Core'">net10.0</MicrosoftNETBuildTasksTFM>
+    <MicrosoftNETBuildTasksTFM Condition=" '$(MSBuildRuntimeType)' == 'Core'">net11.0</MicrosoftNETBuildTasksTFM>
     <MicrosoftNETBuildTasksTFM Condition=" '$(MicrosoftNETBuildTasksTFM)' == ''">net472</MicrosoftNETBuildTasksTFM>
     <MicrosoftNETBuildTasksDirectory>$(MicrosoftNETBuildTasksDirectoryRoot)$(MicrosoftNETBuildTasksTFM)\</MicrosoftNETBuildTasksDirectory>
     <MicrosoftNETBuildTasksAssembly>$(MicrosoftNETBuildTasksDirectory)Microsoft.NET.Build.Tasks.dll</MicrosoftNETBuildTasksAssembly>
@@ -14495,7 +14495,7 @@ Copyright (c) .NET Foundation. All rights reserved.
     <InterceptorsPreviewNamespaces Condition="'$(EnableRequestDelegateGenerator)' == 'true'">$(InterceptorsPreviewNamespaces);Microsoft.AspNetCore.Http.Generated</InterceptorsPreviewNamespaces>
     <!-- Set the namespaces emitted by the ConfigurationBindingGenerator for interception when applicable. -->
     <InterceptorsPreviewNamespaces Condition="'$(EnableConfigurationBindingGenerator)' == 'true'">$(InterceptorsPreviewNamespaces);Microsoft.Extensions.Configuration.Binder.SourceGeneration</InterceptorsPreviewNamespaces>
-    <!-- Set the namespaces emitted by the ValidationsGenerator for interception when applicable (.NET 10 and above). -->
+    <!-- Set the namespaces emitted by the ValidationsGenerator for interception when applicable (.NET 11 and above). -->
     <InterceptorsPreviewNamespaces Condition="'$(_TargetFrameworkVersionWithoutV)' != '' and $([MSBuild]::VersionGreaterThanOrEquals('$(_TargetFrameworkVersionWithoutV)', '10.0'))">$(InterceptorsPreviewNamespaces);Microsoft.Extensions.Validation.Generated</InterceptorsPreviewNamespaces>
   </PropertyGroup>
   <Target Name="ResolveOffByDefaultAnalyzers" AfterTargets="ResolveTargetingPackAssets" Condition="'@(FrameworkReference)' != ''">
@@ -18566,7 +18566,7 @@ Copyright (c) .NET Foundation. All rights reserved.
 -->
   <PropertyGroup Condition="'$(UseApiCompatPackage)' != 'true'">
     <DotNetApiCompatTaskAssembly Condition="'$(MSBuildRuntimeType)' != 'Core'">$(MSBuildThisFileDirectory)..\tools\net472\Microsoft.DotNet.ApiCompat.Task.dll</DotNetApiCompatTaskAssembly>
-    <DotNetApiCompatTaskAssembly Condition="'$(MSBuildRuntimeType)' == 'Core'">$(MSBuildThisFileDirectory)..\tools\net10.0\Microsoft.DotNet.ApiCompat.Task.dll</DotNetApiCompatTaskAssembly>
+    <DotNetApiCompatTaskAssembly Condition="'$(MSBuildRuntimeType)' == 'Core'">$(MSBuildThisFileDirectory)..\tools\net11.0\Microsoft.DotNet.ApiCompat.Task.dll</DotNetApiCompatTaskAssembly>
   </PropertyGroup>
   <ItemGroup Condition="'$(EnablePackageValidation)' == 'true' and&#xD;&#xA;                        '$(IsPackable)' == 'true' and&#xD;&#xA;                        '$(DisablePackageBaselineValidation)' != 'true' and&#xD;&#xA;                        '$(PackageValidationBaselinePath)' == '' and&#xD;&#xA;                        '$(PackageValidationBaselineVersion)' != ''">
     <PackageDownload Include="$([MSBuild]::ValueOrDefault('$(PackageValidationBaselineName)', '$(PackageId)'))" Version="[$(PackageValidationBaselineVersion)]" />
@@ -19064,7 +19064,7 @@ C:\Program Files\dotnet\sdk\10.0.204\Containers\build\Microsoft.NET.Build.Contai
     <!-- A flag representing this package existing in a project.  -->
     <SDKContainerSupportEnabled>true</SDKContainerSupportEnabled>
     <ContainerTaskFolderName>tasks</ContainerTaskFolderName>
-    <ContainerTaskFramework Condition="'$(MSBuildRuntimeType)' == 'Core'">net10.0</ContainerTaskFramework>
+    <ContainerTaskFramework Condition="'$(MSBuildRuntimeType)' == 'Core'">net11.0</ContainerTaskFramework>
     <ContainerTaskFramework Condition="'$(MSBuildRuntimeType)' == 'Full'">net472</ContainerTaskFramework>
     <ContainerizeFolderName>containerize</ContainerizeFolderName>
     <!--The folder where the custom task will be present. It points to inside the nuget package. -->

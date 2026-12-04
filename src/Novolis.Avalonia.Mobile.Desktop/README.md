@@ -14,7 +14,7 @@ Windows desktop implementations of [`Novolis.Avalonia.Mobile`](../Novolis.Avalon
 dotnet add package Novolis.Avalonia.Mobile.Desktop
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`), Avalonia, Windows. References `Novolis.Avalonia.Mobile`.
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`), Avalonia, Windows. References `Novolis.Avalonia.Mobile`.
 
 ## Quick start
 

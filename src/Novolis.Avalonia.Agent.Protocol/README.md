@@ -14,7 +14,7 @@ MessagePack DTOs, LocalIpc framing helpers, and `UiAgentClient` for the Avalonia
 dotnet add package Novolis.Avalonia.Agent.Protocol
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`).
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`).
 
 ## Endpoint
 

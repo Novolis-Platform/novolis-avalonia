@@ -14,7 +14,7 @@ Embeds a **Raylib** viewport inside Avalonia via a hidden GLFW window and RGBA f
 dotnet add package Novolis.Avalonia.Raylib
 ```
 
-**Prerequisites:** Avalonia 12+, .NET 10, `Novolis.Raylib.Runtime` (native raylib per RID).
+**Prerequisites:** Avalonia 12+, .NET 11, `Novolis.Raylib.Runtime` (native raylib per RID).
 
 ## Quick start
 

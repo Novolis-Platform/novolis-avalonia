@@ -34,7 +34,7 @@ Also: `new → setstudioworkspace draft2d → addrect → extrudeprofile → set
 dotnet add package Novolis.Avalonia.Cad
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`), Avalonia. References `Novolis.Cad.Primitives`, `Novolis.Math.Geometry`, and related Avalonia packages.
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`), Avalonia. References `Novolis.Cad.Primitives`, `Novolis.Math.Geometry`, and related Avalonia packages.
 
 ## Quick start
 

@@ -10,7 +10,7 @@ owns the actual notification, file reveal, and installer/package handoff.
 dotnet add package Novolis.Avalonia.Updates
 ```
 
-Requires .NET 10, Avalonia, `Novolis.Registry.Updates`, and
+Requires .NET 11, Avalonia, `Novolis.Registry.Updates`, and
 `Novolis.Avalonia.GraphicalProfile`.
 
 ## Quick start
