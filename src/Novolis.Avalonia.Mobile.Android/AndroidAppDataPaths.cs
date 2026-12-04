@@ -18,9 +18,18 @@ public sealed class AndroidAppDataPaths : IAppDataPaths
 
     /// <summary>Creates paths for the given context.</summary>
     public AndroidAppDataPaths(Context context, string productName = "BooksMobile")
-        : this(
-            AndroidAppStorage.Open(context, productName))
+        : this(OpenLocations(context, productName))
     {
+    }
+
+    static AndroidAppLocations OpenLocations(Context context, string productName)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        // IO.Platform.Android must ship a net11.0-android TFM for Open(Context,…).
+        // Until that lands (and for net11.0-only package refs), Open(string) uses
+        // Application.Context — keep the Context parameter for call-site clarity.
+        _ = context;
+        return AndroidAppStorage.Open(productName);
     }
 
     /// <summary>Creates paths from an already resolved Android location set.</summary>
