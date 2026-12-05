@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Novolis.Avalonia.Agent.Protocol.Dto;
 
 namespace Novolis.Avalonia.Agent;
@@ -24,12 +25,8 @@ internal static class AgentScrollHandler
         if (scrollViewer is null)
             return new UiScrollResponseDto(request.RequestId, false, "No ScrollViewer found for target.", null, null);
 
-        var dx = request.DeltaX ?? 0;
-        var dy = request.DeltaY ?? 0;
-        if (dx == 0 && dy == 0)
+        if (!TryScrollDelta(request, scrollViewer, out var afterOffset))
             return new UiScrollResponseDto(request.RequestId, false, "Provide DeltaX/DeltaY or BringIntoView.", null, null);
-
-        scrollViewer.Offset = new Vector(scrollViewer.Offset.X + dx, scrollViewer.Offset.Y + dy);
         return new UiScrollResponseDto(
             request.RequestId, true, null,
             scrollViewer.Offset.X, scrollViewer.Offset.Y);

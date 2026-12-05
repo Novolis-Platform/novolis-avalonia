@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 using Novolis.Avalonia.Agent.Protocol.Dto;
 
 namespace Novolis.Avalonia.Agent;
@@ -12,20 +11,26 @@ internal static class AgentTypeHandler
         if (request.Text is null)
             return null;
 
-        if (target is TextBox textBox)
+        return target switch
         {
-            textBox.Text = request.Clear
-                ? request.Text
-                : (textBox.Text ?? string.Empty) + request.Text;
-            return null;
-        }
+            TextBox textBox => ApplyTextBox(textBox, request),
+            TextBlock => new UiTypeResponseDto(request.RequestId, false, "Cannot type into TextBlock."),
+            ContentControl { Content: string } contentControl => ApplyContentString(contentControl, request),
+            _ => null
+        };
+    }
 
-        if (target is TextBlock)
-            return new UiTypeResponseDto(request.RequestId, false, "Cannot type into TextBlock.");
+    static UiTypeResponseDto? ApplyTextBox(TextBox textBox, UiTypeRequestDto request)
+    {
+        textBox.Text = request.Clear
+            ? request.Text
+            : (textBox.Text ?? string.Empty) + request.Text;
+        return null;
+    }
 
-        if (target is ContentControl { Content: string } contentControl)
-            contentControl.Content = request.Text;
-
+    static UiTypeResponseDto? ApplyContentString(ContentControl contentControl, UiTypeRequestDto request)
+    {
+        contentControl.Content = request.Text;
         return null;
     }
 

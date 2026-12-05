@@ -8,23 +8,46 @@ internal static class AgentPrimaryClickInvoker
 {
     internal static void Invoke(Control target)
     {
-        switch (target)
-        {
-            case CheckBox check:
-                check.IsChecked = !(check.IsChecked ?? false);
-                break;
-            case ToggleButton toggle:
-                toggle.IsChecked = !(toggle.IsChecked ?? false);
-                break;
-            case Button button:
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                break;
-            case MenuItem menu:
-                menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                break;
-            default:
-                target.Focus();
-                break;
-        }
+        if (TryToggleCheck(target))
+            return;
+        if (TryToggleButton(target))
+            return;
+        if (TryRaiseButtonClick(target))
+            return;
+        if (TryRaiseMenuClick(target))
+            return;
+        target.Focus();
+    }
+
+    static bool TryToggleCheck(Control target)
+    {
+        if (target is not CheckBox check)
+            return false;
+        check.IsChecked = !(check.IsChecked ?? false);
+        return true;
+    }
+
+    static bool TryToggleButton(Control target)
+    {
+        if (target is not ToggleButton toggle)
+            return false;
+        toggle.IsChecked = !(toggle.IsChecked ?? false);
+        return true;
+    }
+
+    static bool TryRaiseButtonClick(Control target)
+    {
+        if (target is not Button button)
+            return false;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        return true;
+    }
+
+    static bool TryRaiseMenuClick(Control target)
+    {
+        if (target is not MenuItem menu)
+            return false;
+        menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        return true;
     }
 }

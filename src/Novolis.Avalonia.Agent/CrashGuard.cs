@@ -25,13 +25,12 @@ public static class CrashGuard
     /// <summary>Install AppDomain + TaskScheduler handlers. Call once at process start.</summary>
     public static void Install(string appName)
     {
-        if (string.IsNullOrWhiteSpace(appName))
-            throw new ArgumentException("App name required.", nameof(appName));
+        if (!CrashGuardInstallState.TryBeginInstall(appName, out var error))
+            throw new ArgumentException(error, nameof(appName));
 
         _appName = appName.Trim();
-        if (_installed)
+        if (!CrashGuardInstallState.TryClaimInstall(ref _installed))
             return;
-        _installed = true;
 
         CrashGuardInstall.RegisterAppDomainHandlers();
     }

@@ -180,7 +180,7 @@ internal static class AgentTreeWalker
         return path;
     }
 
-    private static UiBoundsDto GetWindowBounds(Window window, Control control)
+    internal static UiBoundsDto GetWindowBounds(Window window, Control control)
     {
         var topLeft = control.TranslatePoint(new Point(0, 0), window) ?? new Point(0, 0);
         return new UiBoundsDto(topLeft.X, topLeft.Y, control.Bounds.Width, control.Bounds.Height);
