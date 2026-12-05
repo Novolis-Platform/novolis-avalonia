@@ -124,7 +124,7 @@ internal static class AgentTreeWalker
 
             // Emit compact list-item rows under agent-tagged lists so agents can read options without Select.
             if (AgentProperties.GetId(control) is not null)
-                AppendItemNodes(window, control, id, path, nodes);
+                AgentListItemNodesAppender.Append(window, control, id, path, nodes);
         }
 
         var siblingCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -134,73 +134,6 @@ internal static class AgentTreeWalker
             siblingCounts.TryGetValue(typeName, out var index);
             siblingCounts[typeName] = index + 1;
             Walk(window, child, $"{path}/{typeName}[{index}]", interactiveOnly, nodes);
-        }
-    }
-
-    private static void AppendItemNodes(
-        Window window,
-        Control control,
-        string parentId,
-        string path,
-        List<UiTreeNodeDto> nodes)
-    {
-        try
-        {
-            if (control is ListBox list)
-            {
-                for (var i = 0; i < list.ItemCount && i < 64; i++)
-                {
-                    var text = AgentInput.ItemTextAt(list, i) ?? "";
-                    nodes.Add(new UiTreeNodeDto(
-                        $"{parentId}[{i}]",
-                        AgentRoleNames.ListItem,
-                        "ListItem",
-                        GetWindowBounds(window, list),
-                        list.IsEnabled,
-                        list.IsVisible,
-                        list.SelectedIndex == i,
-                        text,
-                        $"{path}/Item[{i}]"));
-                }
-            }
-            else if (control is ComboBox combo)
-            {
-                for (var i = 0; i < combo.ItemCount && i < 64; i++)
-                {
-                    var text = AgentInput.ItemTextAt(combo, i) ?? "";
-                    nodes.Add(new UiTreeNodeDto(
-                        $"{parentId}[{i}]",
-                        AgentRoleNames.ListItem,
-                        "ComboItem",
-                        GetWindowBounds(window, combo),
-                        combo.IsEnabled,
-                        combo.IsVisible,
-                        combo.SelectedIndex == i,
-                        text,
-                        $"{path}/Item[{i}]"));
-                }
-            }
-            else if (control is TabControl tabs)
-            {
-                for (var i = 0; i < tabs.ItemCount && i < 32; i++)
-                {
-                    var text = AgentInput.TabHeaderAt(tabs, i) ?? "";
-                    nodes.Add(new UiTreeNodeDto(
-                        $"{parentId}[{i}]",
-                        "tab",
-                        "TabItem",
-                        GetWindowBounds(window, tabs),
-                        tabs.IsEnabled,
-                        tabs.IsVisible,
-                        tabs.SelectedIndex == i,
-                        text,
-                        $"{path}/Tab[{i}]"));
-                }
-            }
-        }
-        catch
-        {
-            // ignore item enumeration faults
         }
     }
 

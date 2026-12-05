@@ -14,7 +14,7 @@ namespace Novolis.Avalonia.Controls.Sketch;
 /// Paint-light sketch surface: pen, line, spline, box, circle, speech bubble, text, text box,
 /// eraser, select with rotate, fuse groups, grid snap, meetup, Gridify, and image paste.
 /// </summary>
-public sealed partial class SketchControl : Control
+public sealed class SketchControl : Control
 {
     const double MinSampleDistance = 2.0;
     const double HitToleranceScreen = 8.0;
@@ -271,44 +271,72 @@ public sealed partial class SketchControl : Control
         ArgumentNullException.ThrowIfNull(imageBytes);
         if (imageBytes.Length == 0)
             return null;
-
-        Bitmap bitmap;
-        try
-        {
-            using var ms = new MemoryStream(imageBytes);
-            bitmap = new Bitmap(ms);
-        }
-        catch
-        {
+        if (!TryDecodePastedBitmap(imageBytes, out var bitmap))
             return null;
-        }
 
         maxEdge = Math.Max(16, maxEdge);
-        var pw = Math.Max(1.0, bitmap.PixelSize.Width);
-        var ph = Math.Max(1.0, bitmap.PixelSize.Height);
-        var scale = Math.Min(1.0, maxEdge / Math.Max(pw, ph));
-        var w = pw * scale;
-        var h = ph * scale;
-        var left = centerWorld.X - w * 0.5;
-        var top = centerWorld.Y - h * 0.5;
-
-        string b64;
-        try
-        {
-            using var png = new MemoryStream();
-            bitmap.Save(png, PngBitmapEncoderOptions.Default);
-            b64 = Convert.ToBase64String(png.ToArray());
-        }
-        catch
+        var placement = ComputeImagePlacement(bitmap, centerWorld, maxEdge);
+        if (!TryEncodePngBase64(bitmap, out var b64))
         {
             bitmap.Dispose();
             return null;
         }
 
+        var stroke = CreatePastedImageStroke(bitmap, b64, placement);
+        PublishPastedImage(stroke);
+        return stroke;
+    }
+
+    static bool TryDecodePastedBitmap(byte[] imageBytes, out Bitmap bitmap)
+    {
+        try
+        {
+            using var ms = new MemoryStream(imageBytes);
+            bitmap = new Bitmap(ms);
+            return true;
+        }
+        catch
+        {
+            bitmap = null!;
+            return false;
+        }
+    }
+
+    (double Left, double Top, double Width, double Height) ComputeImagePlacement(
+        Bitmap bitmap,
+        SketchPoint centerWorld,
+        double maxEdge)
+    {
+        var pw = Math.Max(1.0, bitmap.PixelSize.Width);
+        var ph = Math.Max(1.0, bitmap.PixelSize.Height);
+        var scale = Math.Min(1.0, maxEdge / Math.Max(pw, ph));
+        var w = pw * scale;
+        var h = ph * scale;
+        return (centerWorld.X - w * 0.5, centerWorld.Y - h * 0.5, w, h);
+    }
+
+    static bool TryEncodePngBase64(Bitmap bitmap, out string b64)
+    {
+        try
+        {
+            using var png = new MemoryStream();
+            bitmap.Save(png, PngBitmapEncoderOptions.Default);
+            b64 = Convert.ToBase64String(png.ToArray());
+            return true;
+        }
+        catch
+        {
+            b64 = "";
+            return false;
+        }
+    }
+
+    StrokeShape CreatePastedImageStroke(Bitmap bitmap, string b64, (double Left, double Top, double Width, double Height) placement)
+    {
         var id = Guid.NewGuid().ToString("N");
         _imageCache[id] = bitmap;
-
-        var stroke = new StrokeShape
+        var (left, top, w, h) = placement;
+        return new StrokeShape
         {
             Id = id,
             Kind = SketchElementKind.Image,
@@ -325,13 +353,15 @@ public sealed partial class SketchControl : Control
                 new SketchPoint(left, top)
             ]
         };
+    }
 
+    void PublishPastedImage(StrokeShape stroke)
+    {
         EnsureDocument().AddStroke(stroke);
         EnsureDocument().Select(stroke.Id);
         RaiseSelectionIfNeeded();
         DocumentChanged?.Invoke();
         InvalidateVisual();
-        return stroke;
     }
 
     /// <summary>World-space point at the center of the current viewport.</summary>
@@ -406,79 +436,6 @@ public sealed partial class SketchControl : Control
         InvalidateVisual();
     }
 
-    /// <inheritdoc />
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        if (_textEditor is not null)
-            return;
-
-        if (e.Key == Key.Space)
-        {
-            _spaceDown = true;
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.Escape)
-        {
-            CancelInProgressDrawing();
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.Enter && Tool is SketchTool.Line or SketchTool.Spline
-            && (_draft is { Count: > 0 } || _splineControls is { Count: > 0 }))
-        {
-            CompleteDrawing(closeShape: e.KeyModifiers.HasFlag(KeyModifiers.Control)
-                                        || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-            e.Handled = true;
-            return;
-        }
-
-        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
-        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-
-        if (ctrl && e.Key == Key.Z)
-        {
-            Undo();
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.Y)
-        {
-            Redo();
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.A && Tool == SketchTool.Select)
-        {
-            EnsureDocument().SetSelection(EnsureDocument().Elements.Select(x => x.Id));
-            RaiseSelectionIfNeeded();
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.G)
-        {
-            if (shift)
-                UngroupSelection();
-            else
-                FuseSelection();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key is Key.Delete or Key.Back)
-        {
-            EnsureDocument().DeleteSelection();
-            InvalidateVisual();
-            e.Handled = true;
-        }
-    }
 
     /// <inheritdoc />
     protected override void OnKeyUp(KeyEventArgs e)
@@ -500,140 +457,45 @@ public sealed partial class SketchControl : Control
     }
 
     /// <inheritdoc />
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        _ = TryEndTextEditOnPress();
 
-        Focus();
-        var screen = e.GetPosition(this);
-        var props = e.GetCurrentPoint(this).Properties;
-        _lastScreen = screen;
-
-        if (TryBeginPan(e, screen, props))
-            return;
-
-        if (!props.IsLeftButtonPressed)
-            return;
-
-        var doc = EnsureDocument();
-        var world = SnapPointer(ScreenToWorld(screen));
-        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
-
-        if (TryHandleToolPress(e, world, screen))
-            return;
-
-        if (TryHandleSelectionPress(e, doc, world, screen, shift, ctrl))
-            return;
-
-        BeginMarquee(e, doc, screen, shift, ctrl);
-    }
-
-    /// <inheritdoc />
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        var screen = e.GetPosition(this);
-        var raw = ScreenToWorld(screen);
-        var world = SnapPointer(raw);
-        _hoverWorld = world;
-
-        var skipMeetupHint = _dragMode == DragMode.Draw && Tool == SketchTool.Pen;
-        _meetupHint = !skipMeetupHint && MeetupEnabled
-            ? SketchMeetup.FindNearestVertex(EnsureDocument().Elements, raw, MeetupWorldRadius())
-            : null;
-
-        if (_panning && _lastScreen is { } lastPan)
-        {
-            _offsetX += screen.X - lastPan.X;
-            _offsetY += screen.Y - lastPan.Y;
-            _lastScreen = screen;
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-
-        if (_dragMode == DragMode.Draw && _draft is not null)
-        {
-            if (_draft.Count == 0 || Distance(_draft[^1], world) >= MinSampleDistance / Math.Max(_scale, 0.01))
-                _draft.Add(world);
-            _lastScreen = screen;
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-
-        if (_dragMode == DragMode.ShapeDrag && _draft is { Count: >= 2 })
-        {
-            _draft = BuildShapeDraft(_dragStartWorld, world, e.KeyModifiers);
-            _lastScreen = screen;
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-
-        if (_dragMode == DragMode.Erase)
-        {
-            EraseAt(world);
-            _lastScreen = screen;
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-
-        if (_dragMode == DragMode.Marquee)
-        {
-            var x = Math.Min(_marqueeStartScreen.X, screen.X);
-            var y = Math.Min(_marqueeStartScreen.Y, screen.Y);
-            _marqueeScreen = new Rect(x, y, Math.Abs(screen.X - _marqueeStartScreen.X), Math.Abs(screen.Y - _marqueeStartScreen.Y));
-            _lastScreen = screen;
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-
-        if ((_dragMode is DragMode.Move or DragMode.Resize or DragMode.Rotate)
-            && _dragOriginalPoints is not null)
-        {
-            ApplyLiveDrag(world);
-            _lastScreen = screen;
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-
-        if (Tool is SketchTool.Line or SketchTool.Spline)
-            InvalidateVisual();
-
-        _lastScreen = screen;
-    }
 
     /// <inheritdoc />
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        if (_dragMode == DragMode.Draw && _draft is { Count: > 0 })
-        {
-            CommitPolyline(SketchPrimitives.SmoothPolyline(_draft, iterations: 1));
-        }
-        else if (_dragMode == DragMode.ShapeDrag && _draft is { Count: >= 2 })
-        {
-            if (Tool == SketchTool.TextBox)
-                CommitTextBox(_draft);
-            else
-                CommitPolyline(_draft);
-        }
-        else if (_dragMode == DragMode.Erase)
-        {
-            FlushEraserBatch();
-        }
-        else if (_dragMode == DragMode.Marquee)
-        {
-            FinishMarquee();
-        }
-        else if (_dragMode is DragMode.Move or DragMode.Resize or DragMode.Rotate)
-        {
-            DocumentChanged?.Invoke();
-        }
+        CommitActivePointerDrag();
+        ResetPointerDragState();
+        e.Pointer.Capture(null);
+        InvalidateVisual();
+        e.Handled = true;
+    }
 
+    void CommitActivePointerDrag()
+    {
+        switch (_dragMode)
+        {
+            case DragMode.Draw when _draft is { Count: > 0 }:
+                CommitPolyline(SketchPrimitives.SmoothPolyline(_draft, iterations: 1));
+                break;
+            case DragMode.ShapeDrag when _draft is { Count: >= 2 }:
+                if (Tool == SketchTool.TextBox)
+                    CommitTextBox(_draft);
+                else
+                    CommitPolyline(_draft);
+                break;
+            case DragMode.Erase:
+                FlushEraserBatch();
+                break;
+            case DragMode.Marquee:
+                FinishMarquee();
+                break;
+            case DragMode.Move or DragMode.Resize or DragMode.Rotate:
+                DocumentChanged?.Invoke();
+                break;
+        }
+    }
+
+    void ResetPointerDragState()
+    {
         _dragMode = DragMode.None;
         _dragOriginalPoints = null;
         _dragOriginalRotations = null;
@@ -642,69 +504,9 @@ public sealed partial class SketchControl : Control
         _eraserBatch = null;
         _panning = false;
         _lastScreen = null;
-        e.Pointer.Capture(null);
-        InvalidateVisual();
-        e.Handled = true;
     }
 
     /// <inheritdoc />
-    public override void Render(DrawingContext context)
-    {
-        base.Render(context);
-        context.FillRectangle(BackgroundBrush, new Rect(Bounds.Size));
-
-        var doc = EnsureDocument();
-        if (doc.Grid.Visible)
-            DrawGrid(context, doc.Grid.Size);
-
-        foreach (var stroke in doc.Elements)
-        {
-            if (!doc.IsLayerVisible(stroke.LayerId))
-                continue;
-            DrawElement(context, stroke);
-        }
-
-        var draftPen = CreateStrokePen(
-            new ImmutableSolidColorBrush(ParseColor(StrokeColor)),
-            Math.Max(0.15, StrokeWidth * _scale),
-            StrokeStyle);
-
-        if (_draft is { Count: > 0 } && Tool != SketchTool.TextBox)
-            DrawPolyline(context, _draft, draftPen);
-        else if (_draft is { Count: >= 2 } && Tool == SketchTool.TextBox)
-        {
-            var b = SketchBounds.FromPoints(_draft);
-            var tl = WorldToScreen(new SketchPoint(b.X, b.Y));
-            var br = WorldToScreen(new SketchPoint(b.Right, b.Bottom));
-            context.DrawRectangle(null, draftPen,
-                new Rect(Math.Min(tl.X, br.X), Math.Min(tl.Y, br.Y), Math.Abs(br.X - tl.X), Math.Abs(br.Y - tl.Y)));
-        }
-
-        if (Tool == SketchTool.Spline && _splineControls is { Count: > 0 })
-        {
-            DrawPolyline(context, _splineControls, RubberPen);
-            var preview = SketchPrimitives.CatmullRom(_splineControls);
-            if (preview.Count > 1)
-                DrawPolyline(context, preview, draftPen);
-            if (_hoverWorld is { } hover)
-                context.DrawLine(RubberPen, WorldToScreen(_splineControls[^1]), WorldToScreen(hover));
-        }
-        else if (Tool == SketchTool.Line && _draft is { Count: > 0 } && _hoverWorld is { } lineHover)
-        {
-            context.DrawLine(RubberPen, WorldToScreen(_draft[^1]), WorldToScreen(lineHover));
-        }
-
-        if (_marqueeScreen is { } marquee && marquee.Width + marquee.Height > 0)
-            context.DrawRectangle(null, MarqueePen, marquee);
-
-        DrawSelections(context, doc);
-
-        if (_meetupHint is { } meet)
-            DrawMeetupMarker(context, meet);
-        else if (SnapEnabled && _hoverWorld is { } snapPt
-                 && Tool is not SketchTool.Select)
-            DrawSnapMarker(context, snapPt);
-    }
 
     List<SketchPoint> BuildShapeDraft(SketchPoint start, SketchPoint end, KeyModifiers modifiers)
     {
@@ -855,56 +657,58 @@ public sealed partial class SketchControl : Control
 
     void EndTextEdit(bool commit)
     {
-        if (_endingTextEdit)
-            return;
-        if (_textEditor is null && _textPopup is null)
+        if (_endingTextEdit || (_textEditor is null && _textPopup is null))
             return;
 
         _endingTextEdit = true;
         try
         {
-            var editor = _textEditor;
-            var popup = _textPopup;
+            var editor = DetachTextEditorUi();
             var id = _editingElementId;
-
-            if (editor is not null)
-            {
-                editor.KeyDown -= OnTextEditorKeyDown;
-                editor.LostFocus -= OnTextEditorLostFocus;
-            }
-
-            if (popup is not null)
-            {
-                popup.Closed -= OnTextPopupClosed;
-                popup.IsOpen = false;
-                LogicalChildren.Remove(popup);
-                VisualChildren.Remove(popup);
-            }
-
             _textEditor = null;
             _textPopup = null;
             _editingElementId = null;
-
-            if (!commit || id is null || editor is null)
-                return;
-
-            var text = editor.Text ?? "";
-            var doc = EnsureDocument();
-            var el = doc.Find(id);
-            if (el is null)
-                return;
-
-            if (string.Equals(el.Text, text, StringComparison.Ordinal))
-                return;
-
-            doc.Mutate(() => el.Text = text);
-            DocumentChanged?.Invoke();
-            InvalidateVisual();
+            if (commit)
+                CommitTextEditorContent(editor, id);
         }
         finally
         {
             _endingTextEdit = false;
         }
+    }
+
+    TextBox? DetachTextEditorUi()
+    {
+        var editor = _textEditor;
+        if (editor is not null)
+        {
+            editor.KeyDown -= OnTextEditorKeyDown;
+            editor.LostFocus -= OnTextEditorLostFocus;
+        }
+
+        if (_textPopup is { } popup)
+        {
+            popup.Closed -= OnTextPopupClosed;
+            popup.IsOpen = false;
+            LogicalChildren.Remove(popup);
+            VisualChildren.Remove(popup);
+        }
+
+        return editor;
+    }
+
+    void CommitTextEditorContent(TextBox? editor, string? id)
+    {
+        if (id is null || editor is null)
+            return;
+        var text = editor.Text ?? "";
+        var doc = EnsureDocument();
+        var element = doc.Find(id);
+        if (element is null || string.Equals(element.Text, text, StringComparison.Ordinal))
+            return;
+        doc.Mutate(() => element.Text = text);
+        DocumentChanged?.Invoke();
+        InvalidateVisual();
     }
 
     void HandleVertexClick(SketchPoint world, int clickCount)
@@ -1058,178 +862,8 @@ public sealed partial class SketchControl : Control
         _eraserBatch = null;
     }
 
-    void FinishMarquee()
-    {
-        var doc = EnsureDocument();
-        if (_marqueeScreen is not { } box)
-            return;
-
-        if (box.Width < MarqueeStartSlop && box.Height < MarqueeStartSlop)
-        {
-            if (!_marqueeAdditive)
-                doc.Select(null);
-            RaiseSelectionIfNeeded();
-            return;
-        }
-
-        var worldA = ScreenToWorld(box.TopLeft);
-        var worldB = ScreenToWorld(box.BottomRight);
-        var left = Math.Min(worldA.X, worldB.X);
-        var top = Math.Min(worldA.Y, worldB.Y);
-        var right = Math.Max(worldA.X, worldB.X);
-        var bottom = Math.Max(worldA.Y, worldB.Y);
-        var worldBox = new SketchRect(left, top, right - left, bottom - top);
-
-        var hits = new List<string>();
-        foreach (var stroke in doc.Elements)
-        {
-            if (stroke.Points.Count == 0)
-                continue;
-            if (RectsIntersect(worldBox, ElementWorldBounds(stroke)))
-                hits.Add(stroke.Id);
-        }
-
-        if (_marqueeAdditive)
-            doc.SetSelection(doc.Selection.Concat(hits).Distinct(StringComparer.Ordinal));
-        else
-            doc.SetSelection(hits);
-
-        RaiseSelectionIfNeeded();
-    }
-
     static bool RectsIntersect(SketchRect a, SketchRect b) =>
         a.X <= b.Right && a.Right >= b.X && a.Y <= b.Bottom && a.Bottom >= b.Y;
-
-    void BeginGeometryDrag(SketchDocument doc, DragMode mode, SketchPoint world)
-    {
-        _dragMode = mode;
-        _dragStartWorld = world;
-        _dragOriginalPoints = new Dictionary<string, List<SketchPoint>>(StringComparer.Ordinal);
-        _dragOriginalRotations = new Dictionary<string, double>(StringComparer.Ordinal);
-
-        var targets = doc.Elements
-            .Where(e => doc.Selection.Contains(e.Id) && !doc.IsLayerLocked(e.LayerId))
-            .ToList();
-        if (targets.Count == 0)
-            return;
-
-        doc.Checkpoint();
-        foreach (var t in targets)
-        {
-            _dragOriginalPoints[t.Id] = [.. t.Points];
-            _dragOriginalRotations[t.Id] = t.RotationDegrees;
-        }
-
-        SketchRect? union = null;
-        foreach (var t in targets)
-        {
-            var b = ElementWorldBounds(t);
-            union = union is null ? b : Union(union.Value, b);
-        }
-
-        _dragUnionBounds = union;
-    }
-
-    void ApplyLiveDrag(SketchPoint world)
-    {
-        var doc = EnsureDocument();
-        if (_dragOriginalPoints is null)
-            return;
-
-        switch (_dragMode)
-        {
-            case DragMode.Move:
-                ApplyLiveMoveDrag(doc, world);
-                break;
-            case DragMode.Rotate:
-                ApplyLiveRotateDrag(doc, world);
-                break;
-            default:
-                ApplyLiveResizeDrag(doc, world);
-                break;
-        }
-    }
-
-    void ApplyLiveMoveDrag(SketchDocument doc, SketchPoint world)
-    {
-        var dx = world.X - _dragStartWorld.X;
-        var dy = world.Y - _dragStartWorld.Y;
-        if (SnapEnabled)
-        {
-            var g = Math.Max(1e-9, GridSize);
-            dx = Math.Round(dx / g) * g;
-            dy = Math.Round(dy / g) * g;
-        }
-
-        foreach (var (id, original) in _dragOriginalPoints!)
-        {
-            var stroke = doc.Find(id);
-            if (stroke is null)
-                continue;
-            stroke.Points = original.Select(p => new SketchPoint(p.X + dx, p.Y + dy)).ToList();
-        }
-    }
-
-    void ApplyLiveRotateDrag(SketchDocument doc, SketchPoint world)
-    {
-        if (_dragUnionBounds is not { } rotUnion || _dragOriginalRotations is null)
-            return;
-
-        var center = rotUnion.Center;
-        var startAngle = Math.Atan2(_dragStartWorld.Y - center.Y, _dragStartWorld.X - center.X);
-        var curAngle = Math.Atan2(world.Y - center.Y, world.X - center.X);
-        var deltaDeg = (curAngle - startAngle) * 180.0 / Math.PI;
-        foreach (var (id, _) in _dragOriginalPoints!)
-        {
-            var stroke = doc.Find(id);
-            if (stroke is null)
-                continue;
-            stroke.RotationDegrees = _dragOriginalRotations[id] + deltaDeg;
-        }
-    }
-
-    void ApplyLiveResizeDrag(SketchDocument doc, SketchPoint world)
-    {
-        if (_dragUnionBounds is not { } oldUnion)
-            return;
-
-        var newBounds = ResizeBounds(oldUnion, _activeGrip, world);
-        if (SnapEnabled)
-            newBounds = SnapRect(newBounds);
-
-        foreach (var (id, original) in _dragOriginalPoints!)
-        {
-            var stroke = doc.Find(id);
-            if (stroke is null)
-                continue;
-            stroke.Points = [.. original];
-            SketchBounds.ApplyBoundsTransform(stroke.Points, oldUnion, newBounds);
-        }
-    }
-
-    SketchRect ResizeBounds(SketchRect old, GripKind grip, SketchPoint cursor)
-    {
-        var left = old.X;
-        var top = old.Y;
-        var right = old.Right;
-        var bottom = old.Bottom;
-
-        switch (grip)
-        {
-            case GripKind.NW: left = cursor.X; top = cursor.Y; break;
-            case GripKind.N: top = cursor.Y; break;
-            case GripKind.NE: right = cursor.X; top = cursor.Y; break;
-            case GripKind.E: right = cursor.X; break;
-            case GripKind.SE: right = cursor.X; bottom = cursor.Y; break;
-            case GripKind.S: bottom = cursor.Y; break;
-            case GripKind.SW: left = cursor.X; bottom = cursor.Y; break;
-            case GripKind.W: left = cursor.X; break;
-        }
-
-        if (right < left) (left, right) = (right, left);
-        if (bottom < top) (top, bottom) = (bottom, top);
-        return new SketchRect(left, top, Math.Max(1e-6, right - left), Math.Max(1e-6, bottom - top));
-    }
 
     SketchRect SnapRect(SketchRect r)
     {
@@ -1329,33 +963,6 @@ public sealed partial class SketchControl : Control
     static SketchRect ElementWorldBounds(StrokeShape stroke) =>
         SketchBounds.RotatedAabb(stroke.Points, stroke.RotationDegrees);
 
-    void DrawGrid(DrawingContext context, double step)
-    {
-        step = Math.Max(1, step);
-        var topLeft = ScreenToWorld(new Point(0, 0));
-        var bottomRight = ScreenToWorld(new Point(Bounds.Width, Bounds.Height));
-        var minX = Math.Min(topLeft.X, bottomRight.X);
-        var maxX = Math.Max(topLeft.X, bottomRight.X);
-        var minY = Math.Min(topLeft.Y, bottomRight.Y);
-        var maxY = Math.Max(topLeft.Y, bottomRight.Y);
-        var startX = Math.Floor(minX / step) * step;
-        var startY = Math.Floor(minY / step) * step;
-
-        for (var x = startX; x <= maxX + step; x += step)
-        {
-            var major = Math.Abs(Math.Round(x / step) % 5) < 1e-9;
-            context.DrawLine(major ? GridMajorPen : GridPen,
-                WorldToScreen(new SketchPoint(x, minY)), WorldToScreen(new SketchPoint(x, maxY)));
-        }
-
-        for (var y = startY; y <= maxY + step; y += step)
-        {
-            var major = Math.Abs(Math.Round(y / step) % 5) < 1e-9;
-            context.DrawLine(major ? GridMajorPen : GridPen,
-                WorldToScreen(new SketchPoint(minX, y)), WorldToScreen(new SketchPoint(maxX, y)));
-        }
-    }
-
     void DrawElement(DrawingContext context, StrokeShape stroke)
     {
         if (stroke.Points.Count == 0)
@@ -1385,48 +992,6 @@ public sealed partial class SketchControl : Control
         var center = SketchBounds.LocalCenter(stroke.Points);
         using (context.PushTransform(BuildWorldRotation(center, stroke.RotationDegrees)))
             DrawPolyline(context, stroke.Points, pen, fill, stroke.Closed || IsNearlyClosed(stroke.Points));
-    }
-
-    void DrawTextElement(DrawingContext context, StrokeShape stroke)
-    {
-        var bounds = SketchBounds.FromPoints(stroke.Points);
-        var center = bounds.Center;
-        using (context.PushTransform(BuildWorldRotation(center, stroke.RotationDegrees)))
-        {
-            if (stroke.Kind == SketchElementKind.TextBox)
-            {
-                var thickness = Math.Max(0.15, stroke.StrokeWidth * _scale);
-                var pen = CreateStrokePen(
-                    new ImmutableSolidColorBrush(ParseColor(stroke.StrokeColor)),
-                    thickness,
-                    stroke.StrokeStyle);
-                IBrush? fill = null;
-                if (!string.IsNullOrWhiteSpace(stroke.FillColor))
-                    fill = new ImmutableSolidColorBrush(ParseColor(stroke.FillColor));
-                var tl = WorldToScreen(new SketchPoint(bounds.X, bounds.Y));
-                var br = WorldToScreen(new SketchPoint(bounds.Right, bounds.Bottom));
-                var rect = new Rect(Math.Min(tl.X, br.X), Math.Min(tl.Y, br.Y), Math.Abs(br.X - tl.X), Math.Abs(br.Y - tl.Y));
-                context.DrawRectangle(fill, pen, rect);
-            }
-
-            if (_editingElementId == stroke.Id)
-                return;
-
-            var text = string.IsNullOrEmpty(stroke.Text) ? " " : stroke.Text;
-            var fontSize = Math.Max(8, stroke.FontSize * _scale);
-            var ft = new FormattedText(
-                text,
-                CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"),
-                fontSize,
-                new ImmutableSolidColorBrush(ParseColor(stroke.StrokeColor)));
-
-            var origin = stroke.Kind == SketchElementKind.Text
-                ? WorldToScreen(stroke.Points[0])
-                : WorldToScreen(new SketchPoint(bounds.X + 4, bounds.Y + 4));
-            context.DrawText(ft, origin);
-        }
     }
 
     void DrawImageElement(DrawingContext context, StrokeShape stroke)
@@ -1735,6 +1300,854 @@ public sealed partial class SketchControl : Control
 
     static string SelectionKey(SketchDocument doc) =>
         string.Join('\u001f', doc.Selection.OrderBy(x => x, StringComparer.Ordinal));
+
+    /// <inheritdoc />
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (_textEditor is not null)
+            return;
+
+        if (TryHandleSpaceKey(e))
+            return;
+
+        if (TryHandleEscapeKey(e))
+            return;
+
+        if (TryHandleDrawingCompleteKey(e))
+            return;
+
+        if (TryHandleUndoRedoKey(e))
+            return;
+
+        if (TryHandleSelectAllKey(e))
+            return;
+
+        if (TryHandleGroupKey(e))
+            return;
+
+        TryHandleDeleteKey(e);
+    }
+
+    bool TryHandleSpaceKey(KeyEventArgs e)
+    {
+        if (e.Key != Key.Space)
+            return false;
+        _spaceDown = true;
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandleEscapeKey(KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape)
+            return false;
+        CancelInProgressDrawing();
+        InvalidateVisual();
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandleDrawingCompleteKey(KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || Tool is not (SketchTool.Line or SketchTool.Spline))
+            return false;
+        if (_draft is not { Count: > 0 } && _splineControls is not { Count: > 0 })
+            return false;
+        CompleteDrawing(closeShape: e.KeyModifiers.HasFlag(KeyModifiers.Control)
+                                    || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandleUndoRedoKey(KeyEventArgs e)
+    {
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        if (ctrl && e.Key == Key.Z)
+        {
+            Undo();
+            e.Handled = true;
+            return true;
+        }
+
+        if (ctrl && e.Key == Key.Y)
+        {
+            Redo();
+            e.Handled = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    bool TryHandleSelectAllKey(KeyEventArgs e)
+    {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.Key != Key.A || Tool != SketchTool.Select)
+            return false;
+        EnsureDocument().SetSelection(EnsureDocument().Elements.Select(x => x.Id));
+        RaiseSelectionIfNeeded();
+        InvalidateVisual();
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandleGroupKey(KeyEventArgs e)
+    {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.Key != Key.G)
+            return false;
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            UngroupSelection();
+        else
+            FuseSelection();
+        e.Handled = true;
+        return true;
+    }
+
+    void TryHandleDeleteKey(KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Delete or Key.Back))
+            return;
+        EnsureDocument().DeleteSelection();
+        InvalidateVisual();
+        e.Handled = true;
+    }
+    /// <inheritdoc />
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        var screen = e.GetPosition(this);
+        var raw = ScreenToWorld(screen);
+        var world = SnapPointer(raw);
+        UpdateHoverHints(raw, world);
+        if (DispatchPointerMove(screen, world, e))
+            return;
+        if (Tool is SketchTool.Line or SketchTool.Spline)
+            InvalidateVisual();
+        _lastScreen = screen;
+    }
+
+    bool DispatchPointerMove(Point screen, SketchPoint world, PointerEventArgs e) =>
+        (_panning && TryHandlePointerPan(screen, e))
+        || TryHandlePointerDraw(screen, world, e)
+        || TryHandlePointerShapeDrag(screen, world, e)
+        || TryHandlePointerErase(screen, world, e)
+        || TryHandlePointerMarquee(screen, e)
+        || TryHandlePointerGeometryDrag(screen, world, e);
+
+    void UpdateHoverHints(SketchPoint raw, SketchPoint world)
+    {
+        _hoverWorld = world;
+        var skipMeetupHint = _dragMode == DragMode.Draw && Tool == SketchTool.Pen;
+        _meetupHint = !skipMeetupHint && MeetupEnabled
+            ? SketchMeetup.FindNearestVertex(EnsureDocument().Elements, raw, MeetupWorldRadius())
+            : null;
+    }
+
+    bool TryHandlePointerPan(Point screen, PointerEventArgs e)
+    {
+        if (!_panning || _lastScreen is not { } lastPan)
+            return false;
+        _offsetX += screen.X - lastPan.X;
+        _offsetY += screen.Y - lastPan.Y;
+        _lastScreen = screen;
+        InvalidateVisual();
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandlePointerDraw(Point screen, SketchPoint world, PointerEventArgs e)
+    {
+        if (_dragMode != DragMode.Draw || _draft is null)
+            return false;
+        if (_draft.Count == 0 || Distance(_draft[^1], world) >= MinSampleDistance / Math.Max(_scale, 0.01))
+            _draft.Add(world);
+        _lastScreen = screen;
+        InvalidateVisual();
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandlePointerShapeDrag(Point screen, SketchPoint world, PointerEventArgs e)
+    {
+        if (_dragMode != DragMode.ShapeDrag || _draft is not { Count: >= 2 })
+            return false;
+        _draft = BuildShapeDraft(_dragStartWorld, world, e.KeyModifiers);
+        _lastScreen = screen;
+        InvalidateVisual();
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandlePointerErase(Point screen, SketchPoint world, PointerEventArgs e)
+    {
+        if (_dragMode != DragMode.Erase)
+            return false;
+        EraseAt(world);
+        _lastScreen = screen;
+        InvalidateVisual();
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandlePointerMarquee(Point screen, PointerEventArgs e)
+    {
+        if (_dragMode != DragMode.Marquee)
+            return false;
+        var x = Math.Min(_marqueeStartScreen.X, screen.X);
+        var y = Math.Min(_marqueeStartScreen.Y, screen.Y);
+        _marqueeScreen = new Rect(
+            x,
+            y,
+            Math.Abs(screen.X - _marqueeStartScreen.X),
+            Math.Abs(screen.Y - _marqueeStartScreen.Y));
+        _lastScreen = screen;
+        InvalidateVisual();
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandlePointerGeometryDrag(Point screen, SketchPoint world, PointerEventArgs e)
+    {
+        if (_dragMode is not (DragMode.Move or DragMode.Resize or DragMode.Rotate) || _dragOriginalPoints is null)
+            return false;
+        ApplyLiveDrag(world);
+        _lastScreen = screen;
+        InvalidateVisual();
+        e.Handled = true;
+        return true;
+    }
+
+    /// <inheritdoc />
+    public override void Render(DrawingContext context)
+    {
+        base.Render(context);
+        context.FillRectangle(BackgroundBrush, new Rect(Bounds.Size));
+
+        var doc = EnsureDocument();
+        if (doc.Grid.Visible)
+            DrawGrid(context, doc.Grid.Size);
+
+        RenderDocumentStrokes(context, doc);
+        RenderDraftOverlay(context);
+        RenderToolPreviews(context);
+        RenderSelectionChrome(context, doc);
+        RenderPointerHints(context);
+    }
+
+    void RenderDocumentStrokes(DrawingContext context, SketchDocument doc)
+    {
+        foreach (var stroke in doc.Elements)
+        {
+            if (doc.IsLayerVisible(stroke.LayerId))
+                DrawElement(context, stroke);
+        }
+    }
+
+    void RenderDraftOverlay(DrawingContext context)
+    {
+        var draftPen = CreateStrokePen(
+            new ImmutableSolidColorBrush(ParseColor(StrokeColor)),
+            Math.Max(0.15, StrokeWidth * _scale),
+            StrokeStyle);
+
+        if (_draft is { Count: > 0 } && Tool != SketchTool.TextBox)
+            DrawPolyline(context, _draft, draftPen);
+        else if (_draft is { Count: >= 2 } && Tool == SketchTool.TextBox)
+            DrawDraftTextBox(context, _draft, draftPen);
+    }
+
+    void DrawDraftTextBox(DrawingContext context, IReadOnlyList<SketchPoint> draft, IPen pen)
+    {
+        var b = SketchBounds.FromPoints(draft);
+        var tl = WorldToScreen(new SketchPoint(b.X, b.Y));
+        var br = WorldToScreen(new SketchPoint(b.Right, b.Bottom));
+        context.DrawRectangle(null, pen,
+            new Rect(Math.Min(tl.X, br.X), Math.Min(tl.Y, br.Y), Math.Abs(br.X - tl.X), Math.Abs(br.Y - tl.Y)));
+    }
+
+    void RenderToolPreviews(DrawingContext context)
+    {
+        var draftPen = CreateStrokePen(
+            new ImmutableSolidColorBrush(ParseColor(StrokeColor)),
+            Math.Max(0.15, StrokeWidth * _scale),
+            StrokeStyle);
+
+        if (Tool == SketchTool.Spline && _splineControls is { Count: > 0 })
+            DrawSplinePreview(context, draftPen);
+        else if (Tool == SketchTool.Line && _draft is { Count: > 0 } && _hoverWorld is { } lineHover)
+            context.DrawLine(RubberPen, WorldToScreen(_draft[^1]), WorldToScreen(lineHover));
+
+        if (_marqueeScreen is { } marquee && marquee.Width + marquee.Height > 0)
+            context.DrawRectangle(null, MarqueePen, marquee);
+    }
+
+    void DrawSplinePreview(DrawingContext context, IPen draftPen)
+    {
+        if (_splineControls is not { Count: > 0 })
+            return;
+        DrawPolyline(context, _splineControls, RubberPen);
+        var preview = SketchPrimitives.CatmullRom(_splineControls);
+        if (preview.Count > 1)
+            DrawPolyline(context, preview, draftPen);
+        if (_hoverWorld is { } hover)
+            context.DrawLine(RubberPen, WorldToScreen(_splineControls[^1]), WorldToScreen(hover));
+    }
+
+    void RenderSelectionChrome(DrawingContext context, SketchDocument doc) =>
+        DrawSelections(context, doc);
+
+    void RenderPointerHints(DrawingContext context)
+    {
+        if (_meetupHint is { } meet)
+            DrawMeetupMarker(context, meet);
+        else if (SnapEnabled && _hoverWorld is { } snapPt && Tool is not SketchTool.Select)
+            DrawSnapMarker(context, snapPt);
+    }
+
+    void BeginGeometryDrag(SketchDocument doc, DragMode mode, SketchPoint world)
+    {
+        _dragMode = mode;
+        _dragStartWorld = world;
+        _dragOriginalPoints = new Dictionary<string, List<SketchPoint>>(StringComparer.Ordinal);
+        _dragOriginalRotations = new Dictionary<string, double>(StringComparer.Ordinal);
+
+        var targets = SelectedDraggableElements(doc);
+        if (targets.Count == 0)
+            return;
+
+        doc.Checkpoint();
+        CaptureDragSnapshots(targets);
+        _dragUnionBounds = UnionBounds(targets);
+    }
+
+    List<StrokeShape> SelectedDraggableElements(SketchDocument doc) =>
+        doc.Elements
+            .Where(e => doc.Selection.Contains(e.Id) && !doc.IsLayerLocked(e.LayerId))
+            .ToList();
+
+    void CaptureDragSnapshots(IReadOnlyList<StrokeShape> targets)
+    {
+        foreach (var target in targets)
+        {
+            _dragOriginalPoints![target.Id] = [.. target.Points];
+            _dragOriginalRotations![target.Id] = target.RotationDegrees;
+        }
+    }
+
+    SketchRect? UnionBounds(IReadOnlyList<StrokeShape> targets)
+    {
+        SketchRect? union = null;
+        foreach (var target in targets)
+        {
+            var bounds = ElementWorldBounds(target);
+            union = union is null ? bounds : Union(union.Value, bounds);
+        }
+
+        return union;
+    }
+
+    void ApplyLiveDrag(SketchPoint world)
+    {
+        var doc = EnsureDocument();
+        if (_dragOriginalPoints is null)
+            return;
+
+        switch (_dragMode)
+        {
+            case DragMode.Move:
+                ApplyLiveMoveDrag(doc, world);
+                break;
+            case DragMode.Rotate:
+                ApplyLiveRotateDrag(doc, world);
+                break;
+            default:
+                ApplyLiveResizeDrag(doc, world);
+                break;
+        }
+    }
+
+    void ApplyLiveMoveDrag(SketchDocument doc, SketchPoint world)
+    {
+        var (dx, dy) = ComputeMoveDelta(world);
+        foreach (var (id, original) in _dragOriginalPoints!)
+            ApplyTranslation(doc, id, original, dx, dy);
+    }
+
+    (double Dx, double Dy) ComputeMoveDelta(SketchPoint world)
+    {
+        var dx = world.X - _dragStartWorld.X;
+        var dy = world.Y - _dragStartWorld.Y;
+        if (!SnapEnabled)
+            return (dx, dy);
+        var g = Math.Max(1e-9, GridSize);
+        return (Math.Round(dx / g) * g, Math.Round(dy / g) * g);
+    }
+
+    void ApplyTranslation(SketchDocument doc, string id, List<SketchPoint> original, double dx, double dy)
+    {
+        var stroke = doc.Find(id);
+        if (stroke is null)
+            return;
+        stroke.Points = original.Select(p => new SketchPoint(p.X + dx, p.Y + dy)).ToList();
+    }
+
+    void ApplyLiveRotateDrag(SketchDocument doc, SketchPoint world)
+    {
+        if (_dragUnionBounds is not { } rotUnion || _dragOriginalRotations is null)
+            return;
+
+        var deltaDeg = RotationDeltaDegrees(rotUnion.Center, world);
+        foreach (var (id, _) in _dragOriginalPoints!)
+            ApplyRotation(doc, id, deltaDeg);
+    }
+
+    double RotationDeltaDegrees(SketchPoint center, SketchPoint world)
+    {
+        var startAngle = Math.Atan2(_dragStartWorld.Y - center.Y, _dragStartWorld.X - center.X);
+        var curAngle = Math.Atan2(world.Y - center.Y, world.X - center.X);
+        return (curAngle - startAngle) * 180.0 / Math.PI;
+    }
+
+    void ApplyRotation(SketchDocument doc, string id, double deltaDeg)
+    {
+        var stroke = doc.Find(id);
+        if (stroke is null)
+            return;
+        stroke.RotationDegrees = _dragOriginalRotations![id] + deltaDeg;
+    }
+
+    void ApplyLiveResizeDrag(SketchDocument doc, SketchPoint world)
+    {
+        if (_dragUnionBounds is not { } oldUnion)
+            return;
+
+        var newBounds = ResizeBounds(oldUnion, _activeGrip, world);
+        if (SnapEnabled)
+            newBounds = SnapRect(newBounds);
+
+        foreach (var (id, original) in _dragOriginalPoints!)
+            ApplyBoundsResize(doc, id, original, oldUnion, newBounds);
+    }
+
+    void ApplyBoundsResize(
+        SketchDocument doc,
+        string id,
+        List<SketchPoint> original,
+        SketchRect oldUnion,
+        SketchRect newBounds)
+    {
+        var stroke = doc.Find(id);
+        if (stroke is null)
+            return;
+        stroke.Points = [.. original];
+        SketchBounds.ApplyBoundsTransform(stroke.Points, oldUnion, newBounds);
+    }
+
+    SketchRect ResizeBounds(SketchRect old, GripKind grip, SketchPoint cursor)
+    {
+        var edges = ResizeEdges.From(old);
+        edges.ApplyGrip(grip, cursor);
+        return edges.ToRect();
+    }
+
+    sealed class ResizeEdges
+    {
+        double _left;
+        double _top;
+        double _right;
+        double _bottom;
+
+        public static ResizeEdges From(SketchRect rect)
+        {
+            return new ResizeEdges
+            {
+                _left = rect.X,
+                _top = rect.Y,
+                _right = rect.Right,
+                _bottom = rect.Bottom,
+            };
+        }
+
+        public void ApplyGrip(GripKind grip, SketchPoint cursor)
+        {
+            switch (grip)
+            {
+                case GripKind.NW: _left = cursor.X; _top = cursor.Y; break;
+                case GripKind.N: _top = cursor.Y; break;
+                case GripKind.NE: _right = cursor.X; _top = cursor.Y; break;
+                case GripKind.E: _right = cursor.X; break;
+                case GripKind.SE: _right = cursor.X; _bottom = cursor.Y; break;
+                case GripKind.S: _bottom = cursor.Y; break;
+                case GripKind.SW: _left = cursor.X; _bottom = cursor.Y; break;
+                case GripKind.W: _left = cursor.X; break;
+            }
+        }
+
+        public SketchRect ToRect()
+        {
+            var left = _left;
+            var top = _top;
+            var right = _right;
+            var bottom = _bottom;
+            if (right < left) (left, right) = (right, left);
+            if (bottom < top) (top, bottom) = (bottom, top);
+            return new SketchRect(left, top, Math.Max(1e-6, right - left), Math.Max(1e-6, bottom - top));
+        }
+    }
+
+    void FinishMarquee()
+    {
+        var doc = EnsureDocument();
+        if (_marqueeScreen is not { } box)
+            return;
+
+        if (TryClearTinyMarquee(doc, box))
+            return;
+
+        var hits = CollectMarqueeHits(doc, box);
+        ApplyMarqueeSelection(doc, hits);
+        RaiseSelectionIfNeeded();
+    }
+
+    bool TryClearTinyMarquee(SketchDocument doc, Rect box)
+    {
+        if (box.Width >= MarqueeStartSlop || box.Height >= MarqueeStartSlop)
+            return false;
+        if (!_marqueeAdditive)
+            doc.Select(null);
+        RaiseSelectionIfNeeded();
+        return true;
+    }
+
+    List<string> CollectMarqueeHits(SketchDocument doc, Rect box)
+    {
+        var worldBox = ScreenRectToWorld(box);
+        var hits = new List<string>();
+        foreach (var stroke in doc.Elements)
+        {
+            if (stroke.Points.Count == 0)
+                continue;
+            if (RectsIntersect(worldBox, ElementWorldBounds(stroke)))
+                hits.Add(stroke.Id);
+        }
+
+        return hits;
+    }
+
+    SketchRect ScreenRectToWorld(Rect box)
+    {
+        var worldA = ScreenToWorld(box.TopLeft);
+        var worldB = ScreenToWorld(box.BottomRight);
+        var left = Math.Min(worldA.X, worldB.X);
+        var top = Math.Min(worldA.Y, worldB.Y);
+        var right = Math.Max(worldA.X, worldB.X);
+        var bottom = Math.Max(worldA.Y, worldB.Y);
+        return new SketchRect(left, top, right - left, bottom - top);
+    }
+
+    void ApplyMarqueeSelection(SketchDocument doc, List<string> hits)
+    {
+        if (_marqueeAdditive)
+            doc.SetSelection(doc.Selection.Concat(hits).Distinct(StringComparer.Ordinal));
+        else
+            doc.SetSelection(hits);
+    }
+
+    void DrawGrid(DrawingContext context, double step)
+    {
+        step = Math.Max(1, step);
+        var (minX, maxX, minY, maxY) = VisibleWorldExtents();
+        var startX = Math.Floor(minX / step) * step;
+        var startY = Math.Floor(minY / step) * step;
+        DrawGridAxis(context, step, startX, maxX, minY, maxY, vertical: true);
+        DrawGridAxis(context, step, startY, maxY, minX, maxX, vertical: false);
+    }
+
+    (double MinX, double MaxX, double MinY, double MaxY) VisibleWorldExtents()
+    {
+        var topLeft = ScreenToWorld(new Point(0, 0));
+        var bottomRight = ScreenToWorld(new Point(Bounds.Width, Bounds.Height));
+        return (
+            Math.Min(topLeft.X, bottomRight.X),
+            Math.Max(topLeft.X, bottomRight.X),
+            Math.Min(topLeft.Y, bottomRight.Y),
+            Math.Max(topLeft.Y, bottomRight.Y));
+    }
+
+    void DrawGridAxis(
+        DrawingContext context,
+        double step,
+        double start,
+        double end,
+        double fixedMin,
+        double fixedMax,
+        bool vertical)
+    {
+        for (var value = start; value <= end + step; value += step)
+        {
+            var major = Math.Abs(Math.Round(value / step) % 5) < 1e-9;
+            var pen = major ? GridMajorPen : GridPen;
+            if (vertical)
+            {
+                context.DrawLine(pen,
+                    WorldToScreen(new SketchPoint(value, fixedMin)),
+                    WorldToScreen(new SketchPoint(value, fixedMax)));
+            }
+            else
+            {
+                context.DrawLine(pen,
+                    WorldToScreen(new SketchPoint(fixedMin, value)),
+                    WorldToScreen(new SketchPoint(fixedMax, value)));
+            }
+        }
+    }
+
+    void DrawTextElement(DrawingContext context, StrokeShape stroke)
+    {
+        var bounds = SketchBounds.FromPoints(stroke.Points);
+        var center = bounds.Center;
+        using (context.PushTransform(BuildWorldRotation(center, stroke.RotationDegrees)))
+        {
+            if (stroke.Kind == SketchElementKind.TextBox)
+                DrawTextBoxChrome(context, stroke, bounds);
+            if (_editingElementId == stroke.Id)
+                return;
+            DrawTextGlyph(context, stroke, bounds);
+        }
+    }
+
+    void DrawTextBoxChrome(DrawingContext context, StrokeShape stroke, SketchRect bounds)
+    {
+        var thickness = Math.Max(0.15, stroke.StrokeWidth * _scale);
+        var pen = CreateStrokePen(
+            new ImmutableSolidColorBrush(ParseColor(stroke.StrokeColor)),
+            thickness,
+            stroke.StrokeStyle);
+        IBrush? fill = null;
+        if (!string.IsNullOrWhiteSpace(stroke.FillColor))
+            fill = new ImmutableSolidColorBrush(ParseColor(stroke.FillColor));
+        var tl = WorldToScreen(new SketchPoint(bounds.X, bounds.Y));
+        var br = WorldToScreen(new SketchPoint(bounds.Right, bounds.Bottom));
+        var rect = new Rect(Math.Min(tl.X, br.X), Math.Min(tl.Y, br.Y), Math.Abs(br.X - tl.X), Math.Abs(br.Y - tl.Y));
+        context.DrawRectangle(fill, pen, rect);
+    }
+
+    void DrawTextGlyph(DrawingContext context, StrokeShape stroke, SketchRect bounds)
+    {
+        var text = string.IsNullOrEmpty(stroke.Text) ? " " : stroke.Text;
+        var fontSize = Math.Max(8, stroke.FontSize * _scale);
+        var ft = new FormattedText(
+            text,
+            CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Segoe UI"),
+            fontSize,
+            new ImmutableSolidColorBrush(ParseColor(stroke.StrokeColor)));
+        var origin = stroke.Kind == SketchElementKind.Text
+            ? WorldToScreen(stroke.Points[0])
+            : WorldToScreen(new SketchPoint(bounds.X + 4, bounds.Y + 4));
+        context.DrawText(ft, origin);
+    }
+    bool TryEndTextEditOnPress()
+    {
+        if (_textEditor is null)
+            return false;
+        EndTextEdit(commit: true);
+        InvalidateVisual();
+        return true;
+    }
+
+    bool TryBeginPan(PointerPressedEventArgs e, Point screen, PointerPointProperties props)
+    {
+        if (!props.IsMiddleButtonPressed && !(_spaceDown && props.IsLeftButtonPressed))
+            return false;
+        _panning = true;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryHandleToolPress(
+        PointerPressedEventArgs e,
+        SketchPoint world,
+        Point screen)
+    {
+        return Tool switch
+        {
+            SketchTool.Pen => BeginPenPress(e, world),
+            SketchTool.Line or SketchTool.Spline => BeginVertexToolPress(e, world),
+            SketchTool.Rect or SketchTool.Ellipse or SketchTool.SpeechBubble or SketchTool.TextBox =>
+                BeginShapeDragPress(e, world),
+            SketchTool.Text => PlaceTextToolPress(e, world),
+            SketchTool.Eraser => BeginEraserPress(e, world),
+            SketchTool.Fill => BeginFillPress(e, screen),
+            _ => false,
+        };
+    }
+
+    bool BeginPenPress(PointerPressedEventArgs e, SketchPoint world)
+    {
+        _draft = [world];
+        _dragMode = DragMode.Draw;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        InvalidateVisual();
+        return true;
+    }
+
+    bool BeginVertexToolPress(PointerPressedEventArgs e, SketchPoint world)
+    {
+        HandleVertexClick(world, e.ClickCount);
+        e.Handled = true;
+        InvalidateVisual();
+        return true;
+    }
+
+    bool BeginShapeDragPress(PointerPressedEventArgs e, SketchPoint world)
+    {
+        _draft = [world, world];
+        _dragMode = DragMode.ShapeDrag;
+        _dragStartWorld = world;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        InvalidateVisual();
+        return true;
+    }
+
+    bool PlaceTextToolPress(PointerPressedEventArgs e, SketchPoint world)
+    {
+        PlaceTextLabel(world);
+        e.Handled = true;
+        return true;
+    }
+
+    bool BeginEraserPress(PointerPressedEventArgs e, SketchPoint world)
+    {
+        _eraserBatch = [];
+        EraseAt(world);
+        _dragMode = DragMode.Erase;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        InvalidateVisual();
+        return true;
+    }
+
+    bool BeginFillPress(PointerPressedEventArgs e, Point screen)
+    {
+        ApplyPaintBucket(screen);
+        e.Handled = true;
+        InvalidateVisual();
+        return true;
+    }
+
+    bool TryHandleSelectionPress(
+        PointerPressedEventArgs e,
+        SketchDocument doc,
+        SketchPoint world,
+        Point screen,
+        bool shift,
+        bool ctrl)
+    {
+        if (TryBeginGripDrag(e, doc, world, screen))
+            return true;
+
+        var hit = HitTestStroke(screen);
+        if (hit is null)
+            return false;
+
+        if (TryBeginTextEditOnHit(e, doc, hit))
+            return true;
+
+        ApplyStrokeSelection(doc, hit, shift, ctrl);
+        RaiseSelectionIfNeeded();
+        if (doc.Selection.Contains(hit.Id))
+            BeginGeometryDrag(doc, DragMode.Move, world);
+
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        InvalidateVisual();
+        return true;
+    }
+
+    bool TryBeginGripDrag(PointerPressedEventArgs e, SketchDocument doc, SketchPoint world, Point screen)
+    {
+        if (TryHitRotateGrip(screen))
+        {
+            BeginGeometryDrag(doc, DragMode.Rotate, world);
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return true;
+        }
+
+        if (!TryHitGrip(screen, out var grip, out _))
+            return false;
+        BeginGeometryDrag(doc, DragMode.Resize, world);
+        _activeGrip = grip;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        return true;
+    }
+
+    bool TryBeginTextEditOnHit(PointerPressedEventArgs e, SketchDocument doc, StrokeShape hit)
+    {
+        if (e.ClickCount < 2 || hit.Kind is not (SketchElementKind.Text or SketchElementKind.TextBox))
+            return false;
+        doc.Select(hit.Id);
+        RaiseSelectionIfNeeded();
+        BeginTextEdit(hit);
+        e.Handled = true;
+        InvalidateVisual();
+        return true;
+    }
+
+    static void ApplyStrokeSelection(SketchDocument doc, StrokeShape hit, bool shift, bool ctrl)
+    {
+        if (shift || ctrl)
+            doc.ToggleSelection(hit.Id);
+        else if (!doc.Selection.Contains(hit.Id))
+            doc.Select(hit.Id);
+    }
+
+    /// <inheritdoc />
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        _ = TryEndTextEditOnPress();
+        Focus();
+        var screen = e.GetPosition(this);
+        var props = e.GetCurrentPoint(this).Properties;
+        _lastScreen = screen;
+        if (TryBeginPan(e, screen, props))
+            return;
+        if (!props.IsLeftButtonPressed)
+            return;
+        RouteLeftButtonPress(e, screen);
+    }
+
+    void RouteLeftButtonPress(PointerPressedEventArgs e, Point screen)
+    {
+        var doc = EnsureDocument();
+        var world = SnapPointer(ScreenToWorld(screen));
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        if (TryHandleToolPress(e, world, screen))
+            return;
+        if (TryHandleSelectionPress(e, doc, world, screen, shift, ctrl))
+            return;
+        BeginMarquee(e, doc, screen, shift, ctrl);
+    }
+
+    void BeginMarquee(PointerPressedEventArgs e, SketchDocument doc, Point screen, bool shift, bool ctrl)
+    {
+        _dragMode = DragMode.Marquee;
+        _marqueeStartScreen = screen;
+        _marqueeScreen = new Rect(screen, screen);
+        _marqueeAdditive = shift || ctrl;
+        if (!_marqueeAdditive)
+            doc.Select(null);
+        RaiseSelectionIfNeeded();
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        InvalidateVisual();
+    }
+
 
     enum DragMode
     {

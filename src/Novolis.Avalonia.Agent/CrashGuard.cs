@@ -33,18 +33,7 @@ public static class CrashGuard
             return;
         _installed = true;
 
-        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-        {
-            var ex = e.ExceptionObject as Exception
-                     ?? new Exception(e.ExceptionObject?.ToString() ?? "Unknown unhandled exception");
-            Report(ex, "AppDomain.UnhandledException", openEditor: true, writeMiniDump: true);
-        };
-
-        TaskScheduler.UnobservedTaskException += (_, e) =>
-        {
-            Report(e.Exception, "TaskScheduler.UnobservedTaskException", openEditor: true, writeMiniDump: false);
-            e.SetObserved();
-        };
+        CrashGuardInstall.RegisterAppDomainHandlers();
     }
 
     /// <summary>UI-thread faults: log + Notepad, mark handled so the window stays up.</summary>

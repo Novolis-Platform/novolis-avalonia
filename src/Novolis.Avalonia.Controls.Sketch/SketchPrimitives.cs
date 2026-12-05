@@ -132,45 +132,93 @@ public static class SketchPrimitives
     public static List<SketchPoint> SpeechBubble(SketchPoint a, SketchPoint b, int cornerSegments = 4)
     {
         cornerSegments = Math.Clamp(cornerSegments, 2, 12);
-        var left = Math.Min(a.X, b.X);
-        var top = Math.Min(a.Y, b.Y);
-        var right = Math.Max(a.X, b.X);
-        var bottom = Math.Max(a.Y, b.Y);
-        var w = Math.Max(1e-6, right - left);
-        var h = Math.Max(1e-6, bottom - top);
-        var r = Math.Min(w, h) * 0.18;
-        var bodyBottom = bottom - Math.Min(h * 0.22, Math.Max(8, h * 0.15));
-        if (bodyBottom <= top + r * 2)
-            bodyBottom = top + (bottom - top) * 0.75;
-
+        var frame = SpeechBubbleFrame.From(a, b);
+        var bodyBottom = frame.ResolveBodyBottom();
         var pts = new List<SketchPoint>(cornerSegments * 4 + 8);
-        void Arc(double cx, double cy, double startDeg, double endDeg)
-        {
-            for (var i = 0; i <= cornerSegments; i++)
-            {
-                var t = startDeg + (endDeg - startDeg) * (i / (double)cornerSegments);
-                var rad = t * Math.PI / 180.0;
-                pts.Add(new SketchPoint(cx + r * Math.Cos(rad), cy + r * Math.Sin(rad)));
-            }
-        }
-
-        // Top-left → top-right → bottom-right → tail → bottom-left → close
-        Arc(left + r, top + r, 180, 270);
-        Arc(right - r, top + r, 270, 360);
-        Arc(right - r, bodyBottom - r, 0, 90);
-
-        var tailBaseL = left + w * 0.18;
-        var tailBaseR = left + w * 0.32;
-        var tipX = left + w * 0.12;
-        var tipY = bottom;
-        pts.Add(new SketchPoint(tailBaseR, bodyBottom));
-        pts.Add(new SketchPoint(tipX, tipY));
-        pts.Add(new SketchPoint(tailBaseL, bodyBottom));
-
-        Arc(left + r, bodyBottom - r, 90, 180);
-
+        AppendSpeechBubbleOutline(pts, frame, bodyBottom, cornerSegments);
         if (pts.Count > 0)
             pts.Add(pts[0]);
         return pts;
+    }
+
+    static void AppendSpeechBubbleOutline(
+        List<SketchPoint> pts,
+        SpeechBubbleFrame frame,
+        double bodyBottom,
+        int cornerSegments)
+    {
+        AppendCornerArc(pts, frame.Left + frame.Radius, frame.Top + frame.Radius, frame.Radius, 180, 270, cornerSegments);
+        AppendCornerArc(pts, frame.Right - frame.Radius, frame.Top + frame.Radius, frame.Radius, 270, 360, cornerSegments);
+        AppendCornerArc(pts, frame.Right - frame.Radius, bodyBottom - frame.Radius, frame.Radius, 0, 90, cornerSegments);
+        AppendSpeechTail(pts, frame, bodyBottom);
+        AppendCornerArc(pts, frame.Left + frame.Radius, bodyBottom - frame.Radius, frame.Radius, 90, 180, cornerSegments);
+    }
+
+    static void AppendCornerArc(
+        List<SketchPoint> pts,
+        double cx,
+        double cy,
+        double radius,
+        double startDeg,
+        double endDeg,
+        int cornerSegments)
+    {
+        for (var i = 0; i <= cornerSegments; i++)
+        {
+            var t = startDeg + (endDeg - startDeg) * (i / (double)cornerSegments);
+            var rad = t * Math.PI / 180.0;
+            pts.Add(new SketchPoint(cx + radius * Math.Cos(rad), cy + radius * Math.Sin(rad)));
+        }
+    }
+
+    static void AppendSpeechTail(List<SketchPoint> pts, SpeechBubbleFrame frame, double bodyBottom)
+    {
+        var tailBaseL = frame.Left + frame.Width * 0.18;
+        var tailBaseR = frame.Left + frame.Width * 0.32;
+        var tipX = frame.Left + frame.Width * 0.12;
+        pts.Add(new SketchPoint(tailBaseR, bodyBottom));
+        pts.Add(new SketchPoint(tipX, frame.Bottom));
+        pts.Add(new SketchPoint(tailBaseL, bodyBottom));
+    }
+
+    readonly struct SpeechBubbleFrame
+    {
+        public double Left { get; }
+        public double Top { get; }
+        public double Right { get; }
+        public double Bottom { get; }
+        public double Width { get; }
+        public double Height { get; }
+        public double Radius { get; }
+
+        public static SpeechBubbleFrame From(SketchPoint a, SketchPoint b)
+        {
+            var left = Math.Min(a.X, b.X);
+            var top = Math.Min(a.Y, b.Y);
+            var right = Math.Max(a.X, b.X);
+            var bottom = Math.Max(a.Y, b.Y);
+            var width = Math.Max(1e-6, right - left);
+            var height = Math.Max(1e-6, bottom - top);
+            return new SpeechBubbleFrame(left, top, right, bottom, width, height, Math.Min(width, height) * 0.18);
+        }
+
+        SpeechBubbleFrame(double left, double top, double right, double bottom, double width, double height, double radius)
+        {
+            Left = left;
+            Top = top;
+            Right = right;
+            Bottom = bottom;
+            Width = width;
+            Height = height;
+            Radius = radius;
+        }
+
+        public double ResolveBodyBottom()
+        {
+            var bodyBottom = Bottom - Math.Min(Height * 0.22, Math.Max(8, Height * 0.15));
+            if (bodyBottom <= Top + Radius * 2)
+                bodyBottom = Top + (Bottom - Top) * 0.75;
+            return bodyBottom;
+        }
     }
 }

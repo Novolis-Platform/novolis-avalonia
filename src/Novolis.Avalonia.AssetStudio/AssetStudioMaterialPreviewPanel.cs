@@ -74,32 +74,57 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
         SetPreview(graph, compilation);
     }
 
-    private void SetPreview(
-        MaterialGraph? graph,
-        VisualIR? compilation)
+    private void SetPreview(MaterialGraph? graph, VisualIR? compilation)
     {
         if (graph is null && _asset is null)
         {
-            _summary.Text = "Select a material to preview it on a sphere, strip, or asset.";
-            _image.Source = null;
-            _image.IsVisible = false;
+            ShowIdlePreviewPrompt();
             return;
         }
 
+        _summary.Text = BuildPreviewSummary(graph, compilation);
+        if (!IsSupportedPreviewTarget(out var target))
+        {
+            AppendUnsupportedTargetMessage();
+            HidePreviewImage();
+            return;
+        }
+
+        if (compilation is null)
+        {
+            HidePreviewImage();
+            return;
+        }
+
+        if (!TryAppendCompileBlockMessage(compilation))
+        {
+            HidePreviewImage();
+            return;
+        }
+
+        SchedulePreviewRender(compilation);
+    }
+
+    void ShowIdlePreviewPrompt()
+    {
+        _summary.Text = "Select a material to preview it on a sphere, strip, or asset.";
+        HidePreviewImage();
+    }
+
+    void HidePreviewImage()
+    {
+        _image.Source = null;
+        _image.IsVisible = false;
+    }
+
+    string BuildPreviewSummary(MaterialGraph? graph, VisualIR? compilation)
+    {
         var channels = graph is null || graph.Channels.Length == 0
             ? "no bound channels"
-            : string.Join(
-                ", ",
-                graph.Channels.Select(channel => channel.Channel.ToString()));
+            : string.Join(", ", graph.Channels.Select(channel => channel.Channel.ToString()));
         var target = _target.SelectedItem?.ToString() ?? "Path Trace";
-        var compileStatus = compilation is null
-            ? "not compiled"
-            : compilation.Success
-                ? "compile ready"
-                : compilation.IsValid
-                    ? "compile approximate"
-                    : "compile needs attention";
-        _summary.Text = _asset is { } asset
+        var compileStatus = DescribeCompileStatus(compilation);
+        return _asset is { } asset
             ? $"{asset.DisplayName} · {target} · {compileStatus}\n" +
               $"Material slots: {asset.MaterialSlots.Length}\n" +
               "Asset viewport: softbox path trace"
@@ -107,108 +132,103 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
               $"Channels: {channels}\n" +
               "Preview shape: " +
               (_shape.SelectedItem?.ToString() ?? "Material Sphere");
+    }
 
-        if (target is not ("CPU Reference" or "Path Trace" or "Deterministic Path Trace"))
-        {
-            _summary.Text +=
-                "\nUnsupported · this target has no registered execution path.";
-            _image.Source = null;
-            _image.IsVisible = false;
-            return;
-        }
+    static string DescribeCompileStatus(VisualIR? compilation) =>
+        compilation is null
+            ? "not compiled"
+            : compilation.Success
+                ? "compile ready"
+                : compilation.IsValid
+                    ? "compile approximate"
+                    : "compile needs attention";
 
-        if (compilation is null)
-        {
-            _image.Source = null;
-            _image.IsVisible = false;
-            return;
-        }
+    bool IsSupportedPreviewTarget(out string target)
+    {
+        target = _target.SelectedItem?.ToString() ?? "Path Trace";
+        return target is "CPU Reference" or "Path Trace" or "Deterministic Path Trace";
+    }
 
-        if (!compilation.IsValid)
-        {
-            var errors = string.Join(
-                " · ",
-                compilation.Diagnostics
-                    .Where(diagnostic =>
-                        diagnostic.Severity == VisualDiagnosticSeverity.Error)
-                    .Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")
-                    .Take(3));
-            _summary.Text += string.IsNullOrWhiteSpace(errors)
-                ? "\nPreview blocked · compile has errors."
-                : $"\nPreview blocked · {errors}";
-            _image.Source = null;
-            _image.IsVisible = false;
-            return;
-        }
+    void AppendUnsupportedTargetMessage() =>
+        _summary.Text += "\nUnsupported · this target has no registered execution path.";
 
+    bool TryAppendCompileBlockMessage(VisualIR compilation)
+    {
+        if (compilation.IsValid)
+            return true;
+        var errors = string.Join(
+            " · ",
+            compilation.Diagnostics
+                .Where(diagnostic => diagnostic.Severity == VisualDiagnosticSeverity.Error)
+                .Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")
+                .Take(3));
+        _summary.Text += string.IsNullOrWhiteSpace(errors)
+            ? "\nPreview blocked · compile has errors."
+            : $"\nPreview blocked · {errors}";
+        return false;
+    }
+
+    void SchedulePreviewRender(VisualIR compilation)
+    {
         var version = ++_renderVersion;
         _summary.Text += "\nRendering path-trace preview…";
         var shape = _shape.SelectedItem?.ToString() ?? "Material Sphere";
         var assetSnapshot = _asset;
         var instanceSnapshot = _assetInstance;
-        _ = Task.Run<object>(() =>
-            {
-                try
-                {
-                    return assetSnapshot is null
-                        ? AssetStudioActualPreviewRenderer.Render(
-                            compilation,
-                            shape,
-                            width: 480,
-                            height: 360)
-                        : AssetStudioActualPreviewRenderer.RenderAsset(
-                            compilation,
-                            assetSnapshot,
-                            instanceSnapshot,
-                            width: 480,
-                            height: 360);
-                }
-                catch (Exception exception)
-                {
-                    return exception;
-                }
-            })
-            .ContinueWith(
-                task =>
-                {
-                    if (version != _renderVersion)
-                    {
-                        return;
-                    }
+        _ = Task.Run(() => RunPreviewRender(compilation, shape, assetSnapshot, instanceSnapshot))
+            .ContinueWith(task => ApplyPreviewRenderResult(task, version), TaskScheduler.Default);
+    }
 
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (version != _renderVersion)
-                        {
-                            return;
-                        }
+    object RunPreviewRender(
+        VisualIR compilation,
+        string shape,
+        AssetRecipe? assetSnapshot,
+        AssetInstance? instanceSnapshot)
+    {
+        try
+        {
+            return assetSnapshot is null
+                ? AssetStudioActualPreviewRenderer.Render(compilation, shape, width: 480, height: 360)
+                : AssetStudioActualPreviewRenderer.RenderAsset(
+                    compilation,
+                    assetSnapshot,
+                    instanceSnapshot,
+                    width: 480,
+                    height: 360);
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
 
-                        if (task.Result is Exception exception)
-                        {
-                            _image.Source = null;
-                            _image.IsVisible = false;
-                            _summary.Text +=
-                                $"\nThumbnail unavailable · {exception.GetBaseException().Message}";
-                            return;
-                        }
+    void ApplyPreviewRenderResult(Task<object> task, int version)
+    {
+        if (version != _renderVersion)
+            return;
+        Dispatcher.UIThread.Post(() => CompletePreviewRender(task, version));
+    }
 
-                        var png = (byte[])task.Result;
-                        using var stream = new MemoryStream(png, writable: false);
-                        _image.Source = new Bitmap(stream);
-                        _image.IsVisible = true;
-                        // Drop the transient "Rendering…" line once the frame lands.
-                        var lines = (_summary.Text ?? string.Empty)
-                            .Split('\n')
-                            .Where(line =>
-                                !line.StartsWith(
-                                    "Rendering path-trace preview",
-                                    StringComparison.Ordinal))
-                            .ToArray();
-                        _summary.Text = string.Join('\n', lines) +
-                                        $"\nPreview ready · {png.Length} byte PNG";
-                    });
-                },
-                TaskScheduler.Default);
+    void CompletePreviewRender(Task<object> task, int version)
+    {
+        if (version != _renderVersion)
+            return;
+        if (task.Result is Exception exception)
+        {
+            HidePreviewImage();
+            _summary.Text += $"\nThumbnail unavailable · {exception.GetBaseException().Message}";
+            return;
+        }
+
+        var png = (byte[])task.Result;
+        using var stream = new MemoryStream(png, writable: false);
+        _image.Source = new Bitmap(stream);
+        _image.IsVisible = true;
+        var lines = (_summary.Text ?? string.Empty)
+            .Split('\n')
+            .Where(line => !line.StartsWith("Rendering path-trace preview", StringComparison.Ordinal))
+            .ToArray();
+        _summary.Text = string.Join('\n', lines) + $"\nPreview ready · {png.Length} byte PNG";
     }
 
     private static Control CreateContent(

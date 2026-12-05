@@ -347,7 +347,7 @@ public sealed class AssetStudioMaterialInspectorPanel : AssetStudioPanel
             $"assetstudio.material.parameter.{parameter.Id}");
         void Commit()
         {
-            if (TryParseValue(template, value.Text, out var parsed))
+            if (AssetStudioVisualValueParser.TryParse(template, value.Text, out var parsed))
             {
                 ParameterChanged?.Invoke(
                     this,
@@ -452,72 +452,4 @@ public sealed class AssetStudioMaterialInspectorPanel : AssetStudioPanel
                 0,
                 255));
 
-    private static bool TryParseValue(
-        VisualValue template,
-        string? text,
-        out VisualValue value)
-    {
-        value = template;
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return false;
-        }
-
-        var culture = System.Globalization.CultureInfo.InvariantCulture;
-        switch (template)
-        {
-            case ScalarValue scalar when double.TryParse(
-                text,
-                System.Globalization.NumberStyles.Float,
-                culture,
-                out var number):
-                value = new ScalarValue(number, scalar.Unit);
-                return true;
-            case IntegerValue integer when long.TryParse(
-                text,
-                System.Globalization.NumberStyles.Integer,
-                culture,
-                out var whole):
-                value = new IntegerValue(whole, integer.Unit);
-                return true;
-            case BooleanValue when bool.TryParse(text, out var boolean):
-                value = new BooleanValue(boolean);
-                return true;
-            case TextValue:
-                value = new TextValue(text);
-                return true;
-            case ColorValue color:
-                var parts = text.Split(
-                    ',',
-                    StringSplitOptions.TrimEntries |
-                    StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length is < 3 or > 4 ||
-                    parts.Any(
-                        part => !double.TryParse(
-                            part,
-                            System.Globalization.NumberStyles.Float,
-                            culture,
-                            out _)))
-                {
-                    return false;
-                }
-
-                var values = parts
-                    .Select(
-                        part => double.Parse(
-                            part,
-                            System.Globalization.NumberStyles.Float,
-                            culture))
-                    .ToArray();
-                value = new ColorValue(
-                    values[0],
-                    values[1],
-                    values[2],
-                    values.Length == 4 ? values[3] : color.Alpha,
-                    color.ColorSpace);
-                return true;
-            default:
-                return false;
-        }
-    }
 }

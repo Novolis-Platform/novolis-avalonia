@@ -314,72 +314,143 @@ public sealed class AssetStudioGraphPanel : AssetStudioPanel
         }
 
         var nodes = recipe.Nodes.OrderBy(node => node.Id).ToArray();
-        var descriptors = nodes.ToDictionary(
+        var descriptors = BuildDescriptorMap(nodes, registry);
+        var outputNames = BuildOutputNameMap(recipe);
+        var layouts = ComputeNodeLayouts(nodes, recipe, descriptors, outputNames, out var maxX, out var maxY);
+        _canvas.Width = maxX;
+        _canvas.Height = maxY;
+        ApplyViewTransform();
+        AddConnectionLines(recipe, layouts);
+        AddNodeCards(recipe, nodes, layouts, outputNames);
+    }
+
+    private static Dictionary<NodeId, VisualNodeDescriptor?> BuildDescriptorMap(
+        VisualNode[] nodes,
+        VisualNodeRegistry registry) =>
+        nodes.ToDictionary(
             node => node.Id,
-            node => registry.TryGetDescriptor(node.TypeId, out var descriptor)
-                ? descriptor
-                : null);
+            node => registry.TryGetDescriptor(node.TypeId, out var descriptor) ? descriptor : null);
+
+    private static Dictionary<NodeId, string[]> BuildOutputNameMap(VisualRecipe recipe) =>
+        recipe.Outputs
+            .GroupBy(output => output.Source.NodeId)
+            .ToDictionary(group => group.Key, group => group.Select(output => output.Name).ToArray());
+
+    private Dictionary<NodeId, GraphNodeLayout> ComputeNodeLayouts(
+        VisualNode[] nodes,
+        VisualRecipe recipe,
+        Dictionary<NodeId, VisualNodeDescriptor?> descriptors,
+        Dictionary<NodeId, string[]> outputNames,
+        out double canvasWidth,
+        out double canvasHeight)
+    {
+        var metrics = GraphLayoutMetrics.Default;
         var layers = ComputeLayers(nodes, recipe);
         var layouts = new Dictionary<NodeId, GraphNodeLayout>();
-        var outputNames = recipe.Outputs
-            .GroupBy(output => output.Source.NodeId)
-            .ToDictionary(
-                group => group.Key,
-                group => group.Select(output => output.Name).ToArray());
-        const double nodeWidth = 238;
-        const double columnGap = 92;
-        const double rowGap = 28;
-        const double margin = 26;
-
-        var maxX = 0d;
-        var maxY = 0d;
+        var extent = new GraphCanvasExtent();
         foreach (var layer in layers.OrderBy(pair => pair.Key))
+            LayoutLayerRow(
+                layer.Value,
+                layer.Key,
+                descriptors,
+                outputNames,
+                layouts,
+                metrics,
+                ref extent);
+
+        canvasWidth = extent.MaxX + metrics.Margin;
+        canvasHeight = extent.MaxY + metrics.Margin;
+        return layouts;
+    }
+
+    private void LayoutLayerRow(
+        IReadOnlyList<VisualNode> layerNodes,
+        int layerIndex,
+        Dictionary<NodeId, VisualNodeDescriptor?> descriptors,
+        Dictionary<NodeId, string[]> outputNames,
+        Dictionary<NodeId, GraphNodeLayout> layouts,
+        GraphLayoutMetrics metrics,
+        ref GraphCanvasExtent extent)
+    {
+        var y = metrics.Margin;
+        foreach (var node in layerNodes)
         {
-            var y = margin;
-            foreach (var node in layer.Value)
-            {
-                var descriptor = descriptors[node.Id];
-                var ports = descriptor?.Ports
-                    .OrderBy(port => port.Direction)
-                    .ThenBy(port => port.Id.Value, StringComparer.Ordinal)
-                    .ToArray() ?? [];
-                var height = global::System.Math.Max(
-                    112,
-                    70 + ports.Length * 23 + node.Values.Count * 18 +
-                    (outputNames.TryGetValue(node.Id, out var names) ? names.Length * 18 : 0));
-                var layout = new GraphNodeLayout(
-                    node,
-                    descriptor,
-                    margin + layer.Key * (nodeWidth + columnGap),
-                    y,
-                    nodeWidth,
-                    height,
-                    ports);
-                if (_nodePositions.TryGetValue(node.Id, out var position))
-                {
-                    layout = layout.WithPosition(position.X, position.Y);
-                }
-                layouts[node.Id] = layout;
-                y += height + rowGap;
-                maxX = global::System.Math.Max(maxX, layout.X + nodeWidth);
-                maxY = global::System.Math.Max(maxY, layout.Y + height);
-            }
+            var layout = CreateNodeLayout(node, layerIndex, descriptors, outputNames, metrics, y);
+            layouts[node.Id] = layout;
+            y += layout.Height + metrics.RowGap;
+            extent.Include(layout, metrics.NodeWidth);
         }
+    }
 
-        _canvas.Width = maxX + margin;
-        _canvas.Height = maxY + margin;
-        ApplyViewTransform();
+    private GraphNodeLayout CreateNodeLayout(
+        VisualNode node,
+        int layerIndex,
+        Dictionary<NodeId, VisualNodeDescriptor?> descriptors,
+        Dictionary<NodeId, string[]> outputNames,
+        GraphLayoutMetrics metrics,
+        double y)
+    {
+        var descriptor = descriptors[node.Id];
+        var ports = OrderPorts(descriptor);
+        var height = NodeCardHeight(node, ports, outputNames);
+        var layout = new GraphNodeLayout(
+            node,
+            descriptor,
+            metrics.Margin + layerIndex * (metrics.NodeWidth + metrics.ColumnGap),
+            y,
+            metrics.NodeWidth,
+            height,
+            ports);
+        return ApplySavedPosition(node.Id, layout);
+    }
 
+    private GraphNodeLayout ApplySavedPosition(NodeId nodeId, GraphNodeLayout layout) =>
+        _nodePositions.TryGetValue(nodeId, out var position)
+            ? layout.WithPosition(position.X, position.Y)
+            : layout;
+
+    private readonly struct GraphLayoutMetrics
+    {
+        public static GraphLayoutMetrics Default { get; } = new();
+
+        public double NodeWidth => 238;
+        public double ColumnGap => 92;
+        public double RowGap => 28;
+        public double Margin => 26;
+    }
+
+    private struct GraphCanvasExtent
+    {
+        public double MaxX;
+        public double MaxY;
+
+        public void Include(GraphNodeLayout layout, double nodeWidth)
+        {
+            MaxX = global::System.Math.Max(MaxX, layout.X + nodeWidth);
+            MaxY = global::System.Math.Max(MaxY, layout.Y + layout.Height);
+        }
+    }
+    private static IReadOnlyList<VisualPortDescriptor> OrderPorts(VisualNodeDescriptor? descriptor) =>
+        descriptor?.Ports
+            .OrderBy(port => port.Direction)
+            .ThenBy(port => port.Id.Value, StringComparer.Ordinal)
+            .ToArray() ?? [];
+
+    private static double NodeCardHeight(
+        VisualNode node,
+        IReadOnlyList<VisualPortDescriptor> ports,
+        Dictionary<NodeId, string[]> outputNames)
+    {
+        var outputLines = outputNames.TryGetValue(node.Id, out var names) ? names.Length * 18 : 0;
+        return global::System.Math.Max(112, 70 + ports.Count * 23 + node.Values.Count * 18 + outputLines);
+    }
+
+    private void AddConnectionLines(VisualRecipe recipe, Dictionary<NodeId, GraphNodeLayout> layouts)
+    {
         foreach (var connection in recipe.Connections.OrderBy(connection => connection.Id))
         {
-            if (!layouts.TryGetValue(connection.Source.NodeId, out var source) ||
-                !layouts.TryGetValue(connection.Target.NodeId, out var target) ||
-                !source.TryGetPort(connection.Source.PortId, PortDirection.Output, out var sourcePoint) ||
-                !target.TryGetPort(connection.Target.PortId, PortDirection.Input, out var targetPoint))
-            {
+            if (!TryGetConnectionPoints(connection, layouts, out var sourcePoint, out var targetPoint))
                 continue;
-            }
-
             var line = new Line
             {
                 StartPoint = sourcePoint,
@@ -387,13 +458,31 @@ public sealed class AssetStudioGraphPanel : AssetStudioPanel
                 StrokeThickness = 2,
                 IsHitTestVisible = false,
             };
-            ProfileBinding.Bind(
-                line,
-                Shape.StrokeProperty,
-                Profile.AccentResourceKey);
+            ProfileBinding.Bind(line, Shape.StrokeProperty, Profile.AccentResourceKey);
             _canvas.Children.Insert(0, line);
         }
+    }
 
+    private static bool TryGetConnectionPoints(
+        VisualConnection connection,
+        Dictionary<NodeId, GraphNodeLayout> layouts,
+        out Point sourcePoint,
+        out Point targetPoint)
+    {
+        sourcePoint = default;
+        targetPoint = default;
+        return layouts.TryGetValue(connection.Source.NodeId, out var source)
+               && layouts.TryGetValue(connection.Target.NodeId, out var target)
+               && source.TryGetPort(connection.Source.PortId, PortDirection.Output, out sourcePoint)
+               && target.TryGetPort(connection.Target.PortId, PortDirection.Input, out targetPoint);
+    }
+
+    private void AddNodeCards(
+        VisualRecipe recipe,
+        VisualNode[] nodes,
+        Dictionary<NodeId, GraphNodeLayout> layouts,
+        Dictionary<NodeId, string[]> outputNames)
+    {
         var ordinal = 1;
         foreach (var node in nodes)
         {
@@ -402,46 +491,49 @@ public sealed class AssetStudioGraphPanel : AssetStudioPanel
                 layout,
                 ordinal++,
                 outputNames.TryGetValue(node.Id, out var names) ? names : []);
-            card.PointerPressed += (_, args) =>
-            {
-                SelectNode(node.Id);
-                if (args.GetCurrentPoint(card).Properties.PointerUpdateKind ==
-                    PointerUpdateKind.LeftButtonPressed)
-                {
-                    _dragNodeId = node.Id;
-                    _dragStart = args.GetPosition(_canvas);
-                    _dragOrigin = new Point(layout.X, layout.Y);
-                    args.Pointer.Capture(card);
-                }
-            };
-            card.PointerMoved += (_, args) =>
-            {
-                if (_dragNodeId != node.Id)
-                {
-                    return;
-                }
-
-                var delta = args.GetPosition(_canvas) - _dragStart;
-                Canvas.SetLeft(card, _dragOrigin.X + delta.X);
-                Canvas.SetTop(card, _dragOrigin.Y + delta.Y);
-            };
-            card.PointerReleased += (_, args) =>
-            {
-                if (_dragNodeId != node.Id)
-                {
-                    return;
-                }
-
-                var delta = args.GetPosition(_canvas) - _dragStart;
-                _nodePositions[node.Id] = _dragOrigin + delta;
-                _dragNodeId = null;
-                args.Pointer.Capture(null);
-                BuildGraph(recipe, _registry);
-            };
+            WireNodeCardDrag(recipe, node.Id, layout, card);
             Canvas.SetLeft(card, layout.X);
             Canvas.SetTop(card, layout.Y);
             _canvas.Children.Add(card);
         }
+    }
+
+    private void WireNodeCardDrag(VisualRecipe recipe, NodeId nodeId, GraphNodeLayout layout, Border card)
+    {
+        card.PointerPressed += (_, args) => OnNodeCardPressed(nodeId, layout, card, args);
+        card.PointerMoved += (_, args) => OnNodeCardMoved(nodeId, card, args);
+        card.PointerReleased += (_, args) => OnNodeCardReleased(recipe, nodeId, args);
+    }
+
+    private void OnNodeCardPressed(NodeId nodeId, GraphNodeLayout layout, Border card, PointerPressedEventArgs args)
+    {
+        SelectNode(nodeId);
+        if (args.GetCurrentPoint(card).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+            return;
+        _dragNodeId = nodeId;
+        _dragStart = args.GetPosition(_canvas);
+        _dragOrigin = new Point(layout.X, layout.Y);
+        args.Pointer.Capture(card);
+    }
+
+    private void OnNodeCardMoved(NodeId nodeId, Border card, PointerEventArgs args)
+    {
+        if (_dragNodeId != nodeId)
+            return;
+        var delta = args.GetPosition(_canvas) - _dragStart;
+        Canvas.SetLeft(card, _dragOrigin.X + delta.X);
+        Canvas.SetTop(card, _dragOrigin.Y + delta.Y);
+    }
+
+    private void OnNodeCardReleased(VisualRecipe recipe, NodeId nodeId, PointerReleasedEventArgs args)
+    {
+        if (_dragNodeId != nodeId)
+            return;
+        var delta = args.GetPosition(_canvas) - _dragStart;
+        _nodePositions[nodeId] = _dragOrigin + delta;
+        _dragNodeId = null;
+        args.Pointer.Capture(null);
+        BuildGraph(recipe, _registry);
     }
 
     private void ApplyViewTransform()
@@ -537,58 +629,42 @@ public sealed class AssetStudioGraphPanel : AssetStudioPanel
         VisualRecipe recipe)
     {
         var nodeIds = nodes.Select(node => node.Id).ToHashSet();
+        var (incoming, outgoing) = BuildAdjacency(nodes, recipe, nodeIds);
+        var depth = AssignTopologicalDepth(nodes, incoming, outgoing);
+        return GroupNodesByDepth(nodes, depth);
+    }
+
+    private static (Dictionary<NodeId, int> Incoming, Dictionary<NodeId, List<NodeId>> Outgoing) BuildAdjacency(
+        IReadOnlyList<VisualNode> nodes,
+        VisualRecipe recipe,
+        HashSet<NodeId> nodeIds)
+    {
         var incoming = nodes.ToDictionary(node => node.Id, _ => 0);
         var outgoing = nodes.ToDictionary(node => node.Id, _ => new List<NodeId>());
         foreach (var connection in recipe.Connections)
         {
-            if (!nodeIds.Contains(connection.Source.NodeId) ||
-                !nodeIds.Contains(connection.Target.NodeId))
-            {
+            if (!nodeIds.Contains(connection.Source.NodeId) || !nodeIds.Contains(connection.Target.NodeId))
                 continue;
-            }
-
             incoming[connection.Target.NodeId]++;
             outgoing[connection.Source.NodeId].Add(connection.Target.NodeId);
         }
 
-        var depth = nodes.ToDictionary(node => node.Id, _ => 0);
-        var ready = incoming
-            .Where(pair => pair.Value == 0)
-            .Select(pair => pair.Key)
-            .OrderBy(id => id)
-            .ToList();
-        var processed = new HashSet<NodeId>();
-        while (ready.Count > 0)
-        {
-            var current = ready[0];
-            ready.RemoveAt(0);
-            if (!processed.Add(current))
-            {
-                continue;
-            }
+        return (incoming, outgoing);
+    }
 
-            foreach (var target in outgoing[current].OrderBy(id => id))
-            {
-                depth[target] = global::System.Math.Max(
-                    depth[target],
-                    depth[current] + 1);
-                incoming[target]--;
-                if (incoming[target] == 0)
-                {
-                    ready.Add(target);
-                    ready.Sort();
-                }
-            }
-        }
+    private static Dictionary<NodeId, int> AssignTopologicalDepth(
+        IReadOnlyList<VisualNode> nodes,
+        Dictionary<NodeId, int> incoming,
+        Dictionary<NodeId, List<NodeId>> outgoing) =>
+        GraphTopologicalDepth.Assign(nodes, incoming, outgoing);
 
+    private static SortedDictionary<int, List<VisualNode>> GroupNodesByDepth(
+        IReadOnlyList<VisualNode> nodes,
+        Dictionary<NodeId, int> depth)
+    {
         var layers = new SortedDictionary<int, List<VisualNode>>();
         foreach (var node in nodes)
         {
-            if (!processed.Contains(node.Id))
-            {
-                depth[node.Id] = 0;
-            }
-
             if (!layers.TryGetValue(depth[node.Id], out var layer))
             {
                 layer = [];
@@ -599,10 +675,7 @@ public sealed class AssetStudioGraphPanel : AssetStudioPanel
         }
 
         foreach (var layer in layers.Values)
-        {
             layer.Sort((left, right) => left.Id.CompareTo(right.Id));
-        }
-
         return layers;
     }
 

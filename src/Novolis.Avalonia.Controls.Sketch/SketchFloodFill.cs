@@ -45,35 +45,59 @@ public static class SketchFloodFill
         double minY,
         double scale)
     {
-        var minFX = width;
-        var minFY = height;
-        var maxFX = 0;
-        var maxFY = 0;
+        if (!TryGetFilledExtents(filled, width, height, out var minFX, out var minFY, out var maxFX, out var maxFY))
+            return null;
+        return FilledBoundsRect(minX, minY, scale, minFX, minFY, maxFX, maxFY);
+    }
+
+    static bool TryGetFilledExtents(
+        bool[] filled,
+        int width,
+        int height,
+        out int minFX,
+        out int minFY,
+        out int maxFX,
+        out int maxFY)
+    {
+        minFX = width;
+        minFY = height;
+        maxFX = 0;
+        maxFY = 0;
         for (var y = 0; y < height; y++)
         {
             for (var x = 0; x < width; x++)
-            {
-                if (!filled[y * width + x])
-                    continue;
-                if (x < minFX) minFX = x;
-                if (y < minFY) minFY = y;
-                if (x > maxFX) maxFX = x;
-                if (y > maxFY) maxFY = y;
-            }
+                IncludeFilledPixel(filled, width, x, y, ref minFX, ref minFY, ref maxFX, ref maxFY);
         }
 
-        if (maxFX <= minFX || maxFY <= minFY)
-            return null;
-
-        return
-        [
-            new SketchPoint(minX + (minFX + 0.5) / scale, minY + (minFY + 0.5) / scale),
-            new SketchPoint(minX + (maxFX + 0.5) / scale, minY + (minFY + 0.5) / scale),
-            new SketchPoint(minX + (maxFX + 0.5) / scale, minY + (maxFY + 0.5) / scale),
-            new SketchPoint(minX + (minFX + 0.5) / scale, minY + (maxFY + 0.5) / scale),
-            new SketchPoint(minX + (minFX + 0.5) / scale, minY + (minFY + 0.5) / scale)
-        ];
+        return maxFX > minFX && maxFY > minFY;
     }
+
+    static void IncludeFilledPixel(
+        bool[] filled,
+        int width,
+        int x,
+        int y,
+        ref int minFX,
+        ref int minFY,
+        ref int maxFX,
+        ref int maxFY)
+    {
+        if (!filled[y * width + x])
+            return;
+        if (x < minFX) minFX = x;
+        if (y < minFY) minFY = y;
+        if (x > maxFX) maxFX = x;
+        if (y > maxFY) maxFY = y;
+    }
+
+    static SketchPoint[] FilledBoundsRect(double minX, double minY, double scale, int minFX, int minFY, int maxFX, int maxFY) =>
+    [
+        new SketchPoint(minX + (minFX + 0.5) / scale, minY + (minFY + 0.5) / scale),
+        new SketchPoint(minX + (maxFX + 0.5) / scale, minY + (minFY + 0.5) / scale),
+        new SketchPoint(minX + (maxFX + 0.5) / scale, minY + (maxFY + 0.5) / scale),
+        new SketchPoint(minX + (minFX + 0.5) / scale, minY + (maxFY + 0.5) / scale),
+        new SketchPoint(minX + (minFX + 0.5) / scale, minY + (minFY + 0.5) / scale)
+    ];
 
     internal static void Dilate(bool[] map, int width, int height)
     {
@@ -82,48 +106,69 @@ public static class SketchFloodFill
         {
             for (var x = 0; x < width; x++)
             {
-                if (!copy[y * width + x])
-                    continue;
-                for (var dy = -1; dy <= 1; dy++)
-                {
-                    for (var dx = -1; dx <= 1; dx++)
-                    {
-                        var xx = x + dx;
-                        var yy = y + dy;
-                        if ((uint)xx >= (uint)width || (uint)yy >= (uint)height)
-                            continue;
-                        map[yy * width + xx] = true;
-                    }
-                }
+                if (copy[y * width + x])
+                    DilateNeighborhood(map, width, height, x, y);
             }
         }
+    }
+
+    static void DilateNeighborhood(bool[] map, int width, int height, int x, int y)
+    {
+        for (var dy = -1; dy <= 1; dy++)
+        {
+            for (var dx = -1; dx <= 1; dx++)
+                SetDilated(map, width, height, x + dx, y + dy);
+        }
+    }
+
+    static void SetDilated(bool[] map, int width, int height, int xx, int yy)
+    {
+        if ((uint)xx >= (uint)width || (uint)yy >= (uint)height)
+            return;
+        map[yy * width + xx] = true;
     }
 
     internal static bool TryFindEmptyNear(bool[] barriers, int width, int height, int sx, int sy, out int x, out int y)
     {
         for (var r = 1; r <= 6; r++)
         {
-            for (var dy = -r; dy <= r; dy++)
+            if (TryFindEmptyInRing(barriers, width, height, sx, sy, r, out x, out y))
+                return true;
+        }
+
+        x = sx;
+        y = sy;
+        return false;
+    }
+
+    static bool TryFindEmptyInRing(bool[] barriers, int width, int height, int sx, int sy, int r, out int x, out int y)
+    {
+        for (var dy = -r; dy <= r; dy++)
+        {
+            for (var dx = -r; dx <= r; dx++)
             {
-                for (var dx = -r; dx <= r; dx++)
-                {
-                    var xx = sx + dx;
-                    var yy = sy + dy;
-                    if ((uint)xx >= (uint)width || (uint)yy >= (uint)height)
-                        continue;
-                    if (!barriers[yy * width + xx])
-                    {
-                        x = xx;
-                        y = yy;
-                        return true;
-                    }
-                }
+                if (TryBarrierCell(barriers, width, height, sx + dx, sy + dy, out x, out y))
+                    return true;
             }
         }
 
         x = sx;
         y = sy;
         return false;
+    }
+
+    static bool TryBarrierCell(bool[] barriers, int width, int height, int xx, int yy, out int x, out int y)
+    {
+        if ((uint)xx >= (uint)width || (uint)yy >= (uint)height || barriers[yy * width + xx])
+        {
+            x = xx;
+            y = yy;
+            return false;
+        }
+
+        x = xx;
+        y = yy;
+        return true;
     }
 
     internal static bool IsNearlyClosed(IReadOnlyList<SketchPoint> pts) =>
@@ -138,20 +183,7 @@ public static class SketchFloodFill
 
     internal static List<(int X, int Y)> TraceOuterContour(bool[] filled, int width, int height)
     {
-        var start = (-1, -1);
-        for (var y = 0; y < height && start.Item1 < 0; y++)
-        {
-            for (var x = 0; x < width; x++)
-            {
-                if (filled[y * width + x])
-                {
-                    start = (x, y);
-                    break;
-                }
-            }
-        }
-
-        if (start.Item1 < 0)
+        if (!TryFindContourStart(filled, width, height, out var startX, out var startY))
             return [];
 
         // Moore neighborhood clockwise from west.
@@ -161,37 +193,82 @@ public static class SketchFloodFill
             (-1, 0), (-1, -1), (0, -1), (1, -1)
         ];
 
+        return WalkOuterContour(filled, width, height, dirs, startX, startY);
+    }
+
+    static bool TryFindContourStart(bool[] filled, int width, int height, out int startX, out int startY)
+    {
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                if (!filled[y * width + x])
+                    continue;
+                startX = x;
+                startY = y;
+                return true;
+            }
+        }
+
+        startX = -1;
+        startY = -1;
+        return false;
+    }
+
+    static List<(int X, int Y)> WalkOuterContour(
+        bool[] filled,
+        int width,
+        int height,
+        ReadOnlySpan<(int Dx, int Dy)> dirs,
+        int startX,
+        int startY)
+    {
         var path = new List<(int X, int Y)>();
-        var (cx, cy) = start;
+        var cx = startX;
+        var cy = startY;
         var dir = 4; // came from west → look from west
         var guard = width * height * 4;
         do
         {
             path.Add((cx, cy));
-            var startDir = (dir + 6) % 8; // turn left relative to incoming
-            var found = false;
-            for (var k = 0; k < 8; k++)
-            {
-                var d = (startDir + k) % 8;
-                var nx = cx + dirs[d].Dx;
-                var ny = cy + dirs[d].Dy;
-                if ((uint)nx >= (uint)width || (uint)ny >= (uint)height)
-                    continue;
-                if (!filled[ny * width + nx])
-                    continue;
-                cx = nx;
-                cy = ny;
-                dir = d;
-                found = true;
-                break;
-            }
-
-            if (!found)
+            if (!TryContourStep(filled, width, height, dirs, cx, cy, dir, out cx, out cy, out dir))
                 break;
             guard--;
-        } while ((cx != start.Item1 || cy != start.Item2) && guard > 0);
+        } while ((cx != startX || cy != startY) && guard > 0);
 
         return path;
+    }
+
+    static bool TryContourStep(
+        bool[] filled,
+        int width,
+        int height,
+        ReadOnlySpan<(int Dx, int Dy)> dirs,
+        int cx,
+        int cy,
+        int dir,
+        out int nextX,
+        out int nextY,
+        out int nextDir)
+    {
+        var startDir = (dir + 6) % 8; // turn left relative to incoming
+        for (var k = 0; k < 8; k++)
+        {
+            var d = (startDir + k) % 8;
+            nextX = cx + dirs[d].Dx;
+            nextY = cy + dirs[d].Dy;
+            if ((uint)nextX >= (uint)width || (uint)nextY >= (uint)height)
+                continue;
+            if (!filled[nextY * width + nextX])
+                continue;
+            nextDir = d;
+            return true;
+        }
+
+        nextX = cx;
+        nextY = cy;
+        nextDir = dir;
+        return false;
     }
 
     internal static List<SketchPoint> Simplify(IReadOnlyList<SketchPoint> points, double epsilon)
@@ -224,26 +301,31 @@ public static class SketchFloodFill
         if (last <= first + 1)
             return;
 
-        var maxDist = 0.0;
-        var index = -1;
-        var a = points[first];
-        var b = points[last];
-        for (var i = first + 1; i < last; i++)
-        {
-            var d = PerpDistance(points[i], a, b);
-            if (d > maxDist)
-            {
-                maxDist = d;
-                index = i;
-            }
-        }
-
+        var index = FindFarthestPoint(points, first, last, out var maxDist);
         if (index < 0 || maxDist <= epsilon)
             return;
 
         keep[index] = true;
         SimplifySection(points, first, index, epsilon, keep);
         SimplifySection(points, index, last, epsilon, keep);
+    }
+
+    static int FindFarthestPoint(IReadOnlyList<SketchPoint> points, int first, int last, out double maxDist)
+    {
+        maxDist = 0.0;
+        var index = -1;
+        var a = points[first];
+        var b = points[last];
+        for (var i = first + 1; i < last; i++)
+        {
+            var d = PerpDistance(points[i], a, b);
+            if (d <= maxDist)
+                continue;
+            maxDist = d;
+            index = i;
+        }
+
+        return index;
     }
 
     static double PerpDistance(SketchPoint p, SketchPoint a, SketchPoint b)

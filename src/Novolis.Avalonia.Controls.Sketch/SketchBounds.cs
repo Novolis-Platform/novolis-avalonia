@@ -118,15 +118,25 @@ public static class SketchBounds
         var maxX = double.NegativeInfinity;
         var maxY = double.NegativeInfinity;
         foreach (var p in points)
-        {
-            var r = RotatePoint(p, center, rotationDegrees);
-            if (r.X < minX) minX = r.X;
-            if (r.Y < minY) minY = r.Y;
-            if (r.X > maxX) maxX = r.X;
-            if (r.Y > maxY) maxY = r.Y;
-        }
+            IncludeRotatedPoint(p, center, rotationDegrees, ref minX, ref minY, ref maxX, ref maxY);
 
         return new SketchRect(minX, minY, Math.Max(0, maxX - minX), Math.Max(0, maxY - minY));
+    }
+
+    static void IncludeRotatedPoint(
+        SketchPoint point,
+        SketchPoint center,
+        double rotationDegrees,
+        ref double minX,
+        ref double minY,
+        ref double maxX,
+        ref double maxY)
+    {
+        var r = RotatePoint(point, center, rotationDegrees);
+        if (r.X < minX) minX = r.X;
+        if (r.Y < minY) minY = r.Y;
+        if (r.X > maxX) maxX = r.X;
+        if (r.Y > maxY) maxY = r.Y;
     }
 
     /// <summary>

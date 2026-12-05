@@ -12,27 +12,11 @@ internal static class AgentInput
 {
     public static UiClickResponseDto Click(Window window, UiClickRequestDto request)
     {
-        Control? target = null;
-        string? clickedId = null;
-
-        if (!string.IsNullOrWhiteSpace(request.ControlId))
-        {
-            target = AgentTreeWalker.FindById(window, request.ControlId);
-            if (target is null)
-                return new UiClickResponseDto(request.RequestId, false, $"Control not found: {request.ControlId}", null);
-            clickedId = request.ControlId;
-        }
-        else if (request.X is double x && request.Y is double y)
-        {
-            target = AgentTreeWalker.HitTest(window, x, y);
-            if (target is null)
-                return new UiClickResponseDto(request.RequestId, false, $"No control at ({x}, {y}).", null);
-            clickedId = AgentProperties.GetId(target) ?? target.Name ?? target.GetType().Name;
-        }
-        else
-        {
-            return new UiClickResponseDto(request.RequestId, false, "Provide ControlId or X/Y.", null);
-        }
+        var (error, resolved) = AgentClickTargetResolver.Resolve(window, request);
+        if (error is not null)
+            return error;
+        var target = resolved!.Value.Target;
+        var clickedId = resolved.Value.ClickedId;
 
         if (!target.IsEnabled)
             return new UiClickResponseDto(request.RequestId, false, "Control is disabled.", clickedId);
@@ -54,7 +38,7 @@ internal static class AgentInput
         }
 
         for (var i = 0; i < clickCount; i++)
-            InvokePrimaryClick(target);
+            AgentPrimaryClickInvoker.Invoke(target);
 
         return new UiClickResponseDto(request.RequestId, true, null, clickedId);
     }
@@ -81,38 +65,11 @@ internal static class AgentInput
     {
         Control? target;
         if (!string.IsNullOrWhiteSpace(request.ControlId))
-        {
             target = AgentTreeWalker.FindById(window, request.ControlId);
-            if (target is null)
-                return new UiScrollResponseDto(request.RequestId, false, $"Control not found: {request.ControlId}", null, null);
-        }
         else
-        {
             target = window;
-        }
 
-        if (request.BringIntoView)
-        {
-            target.BringIntoView();
-            var viewer = FindScrollViewer(target);
-            return new UiScrollResponseDto(
-                request.RequestId, true, null,
-                viewer?.Offset.X, viewer?.Offset.Y);
-        }
-
-        var scrollViewer = FindScrollViewer(target);
-        if (scrollViewer is null)
-            return new UiScrollResponseDto(request.RequestId, false, "No ScrollViewer found for target.", null, null);
-
-        var dx = request.DeltaX ?? 0;
-        var dy = request.DeltaY ?? 0;
-        if (dx == 0 && dy == 0)
-            return new UiScrollResponseDto(request.RequestId, false, "Provide DeltaX/DeltaY or BringIntoView.", null, null);
-
-        scrollViewer.Offset = new Vector(scrollViewer.Offset.X + dx, scrollViewer.Offset.Y + dy);
-        return new UiScrollResponseDto(
-            request.RequestId, true, null,
-            scrollViewer.Offset.X, scrollViewer.Offset.Y);
+        return AgentScrollHandler.Execute(window, request, target);
     }
 
     public static UiSelectResponseDto Select(Window window, UiSelectRequestDto request)
@@ -160,71 +117,16 @@ internal static class AgentInput
 
         target.Focus();
 
-        if (request.Text is not null)
-        {
-            if (target is TextBox textBox)
-            {
-                textBox.Text = request.Clear
-                    ? request.Text
-                    : (textBox.Text ?? string.Empty) + request.Text;
-            }
-            else if (target is TextBlock)
-            {
-                return new UiTypeResponseDto(request.RequestId, false, "Cannot type into TextBlock.");
-            }
-            else if (target is ContentControl { Content: string } contentControl)
-            {
-                contentControl.Content = request.Text;
-            }
-        }
+        var textError = AgentTypeHandler.ApplyText(target, request);
+        if (textError is not null)
+            return textError;
 
-        if (request.Keys is { Length: > 0 })
-        {
-            foreach (var keyName in request.Keys)
-            {
-                if (!TryParseKey(keyName, out var key))
-                    return new UiTypeResponseDto(request.RequestId, false, $"Unknown key: {keyName}");
-
-                target.RaiseEvent(new KeyEventArgs
-                {
-                    RoutedEvent = InputElement.KeyDownEvent,
-                    Key = key
-                });
-                target.RaiseEvent(new KeyEventArgs
-                {
-                    RoutedEvent = InputElement.KeyUpEvent,
-                    Key = key
-                });
-            }
-        }
+        var keyError = AgentTypeHandler.RaiseKeys(target, request);
+        if (keyError is not null)
+            return keyError;
 
         return new UiTypeResponseDto(request.RequestId, true, null);
     }
-
-    private static void InvokePrimaryClick(Control target)
-    {
-        switch (target)
-        {
-            case CheckBox check:
-                check.IsChecked = !(check.IsChecked ?? false);
-                break;
-            case ToggleButton toggle:
-                toggle.IsChecked = !(toggle.IsChecked ?? false);
-                break;
-            case Button button:
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                break;
-            case MenuItem menu:
-                menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                break;
-            default:
-                target.Focus();
-                break;
-        }
-    }
-
-    private static ScrollViewer? FindScrollViewer(Control control) =>
-        control as ScrollViewer ?? control.FindAncestorOfType<ScrollViewer>();
 
     private static string NormalizeButton(string? button)
     {
@@ -329,29 +231,4 @@ internal static class AgentInput
             _ => item?.ToString()
         };
 
-    private static bool TryParseKey(string name, out Key key)
-    {
-        key = Key.None;
-        if (string.IsNullOrWhiteSpace(name))
-            return false;
-
-        if (Enum.TryParse(name, ignoreCase: true, out key) && key != Key.None)
-            return true;
-
-        key = name.Trim().ToLowerInvariant() switch
-        {
-            "enter" or "return" => Key.Enter,
-            "tab" => Key.Tab,
-            "escape" or "esc" => Key.Escape,
-            "space" => Key.Space,
-            "backspace" => Key.Back,
-            "delete" or "del" => Key.Delete,
-            "up" => Key.Up,
-            "down" => Key.Down,
-            "left" => Key.Left,
-            "right" => Key.Right,
-            _ => Key.None
-        };
-        return key != Key.None;
-    }
 }

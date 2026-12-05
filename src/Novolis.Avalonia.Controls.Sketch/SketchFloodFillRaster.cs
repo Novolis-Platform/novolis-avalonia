@@ -11,44 +11,61 @@ internal static class SketchFloodFillRaster
 
     internal static FloodFillRasterLayout CreateLayout(IReadOnlyList<StrokeShape> strokes, SketchPoint seed)
     {
+        var bounds = MeasureStrokeBounds(strokes, seed);
+        var pad = Math.Max(SketchFloodFill.PadWorld, bounds.MaxStrokeWidth * 2);
+        var minX = bounds.MinX - pad;
+        var minY = bounds.MinY - pad;
+        var maxX = bounds.MaxX + pad;
+        var maxY = bounds.MaxY + pad;
+        var (scale, width, height) = ComputeRasterSize(maxX - minX, maxY - minY);
+        return new FloodFillRasterLayout(minX, minY, scale, width, height);
+    }
+
+    static (double MinX, double MinY, double MaxX, double MaxY, double MaxStrokeWidth) MeasureStrokeBounds(
+        IReadOnlyList<StrokeShape> strokes,
+        SketchPoint seed)
+    {
         var minX = seed.X;
         var minY = seed.Y;
         var maxX = seed.X;
         var maxY = seed.Y;
         var maxWidth = 2.0;
-        foreach (var s in strokes)
+        foreach (var stroke in strokes)
         {
-            maxWidth = Math.Max(maxWidth, s.StrokeWidth);
-            foreach (var p in s.Points)
-            {
-                minX = Math.Min(minX, p.X);
-                minY = Math.Min(minY, p.Y);
-                maxX = Math.Max(maxX, p.X);
-                maxY = Math.Max(maxY, p.Y);
-            }
+            maxWidth = Math.Max(maxWidth, stroke.StrokeWidth);
+            foreach (var point in stroke.Points)
+                IncludePoint(point, ref minX, ref minY, ref maxX, ref maxY);
         }
 
-        var pad = Math.Max(SketchFloodFill.PadWorld, maxWidth * 2);
-        minX -= pad;
-        minY -= pad;
-        maxX += pad;
-        maxY += pad;
+        return (minX, minY, maxX, maxY, maxWidth);
+    }
 
-        var worldW = Math.Max(1e-6, maxX - minX);
-        var worldH = Math.Max(1e-6, maxY - minY);
-        var scale = Math.Min(SketchFloodFill.MaxDimension / worldW, SketchFloodFill.MaxDimension / worldH);
-        scale = Math.Clamp(scale, 0.5, 16);
+    static void IncludePoint(SketchPoint point, ref double minX, ref double minY, ref double maxX, ref double maxY)
+    {
+        minX = Math.Min(minX, point.X);
+        minY = Math.Min(minY, point.Y);
+        maxX = Math.Max(maxX, point.X);
+        maxY = Math.Max(maxY, point.Y);
+    }
+
+    static (double Scale, int Width, int Height) ComputeRasterSize(double worldW, double worldH)
+    {
+        worldW = Math.Max(1e-6, worldW);
+        worldH = Math.Max(1e-6, worldH);
+        var scale = Math.Clamp(
+            Math.Min(SketchFloodFill.MaxDimension / worldW, SketchFloodFill.MaxDimension / worldH),
+            0.5,
+            16);
         var width = Math.Max(3, (int)Math.Ceiling(worldW * scale));
         var height = Math.Max(3, (int)Math.Ceiling(worldH * scale));
-        if (width * height > SketchFloodFill.MaxPixels)
-        {
-            var shrink = Math.Sqrt((double)SketchFloodFill.MaxPixels / (width * height));
-            scale *= shrink;
-            width = Math.Max(3, (int)Math.Ceiling(worldW * scale));
-            height = Math.Max(3, (int)Math.Ceiling(worldH * scale));
-        }
+        if (width * height <= SketchFloodFill.MaxPixels)
+            return (scale, width, height);
 
-        return new FloodFillRasterLayout(minX, minY, scale, width, height);
+        var shrink = Math.Sqrt((double)SketchFloodFill.MaxPixels / (width * height));
+        scale *= shrink;
+        width = Math.Max(3, (int)Math.Ceiling(worldW * scale));
+        height = Math.Max(3, (int)Math.Ceiling(worldH * scale));
+        return (scale, width, height);
     }
 
     internal static bool[] BuildBarriers(FloodFillRasterLayout layout, IReadOnlyList<StrokeShape> strokes)
@@ -174,19 +191,22 @@ internal static class SketchFloodFillRaster
     {
         var r2 = radius * radius;
         for (var dy = -radius; dy <= radius; dy++)
+            StampRow(map, width, height, x, y, dy, radius, r2);
+    }
+
+    static void StampRow(bool[] map, int width, int height, int x, int y, int dy, int radius, int r2)
+    {
+        var yy = y + dy;
+        if ((uint)yy >= (uint)height)
+            return;
+        for (var dx = -radius; dx <= radius; dx++)
         {
-            var yy = y + dy;
-            if ((uint)yy >= (uint)height)
+            if (dx * dx + dy * dy > r2)
                 continue;
-            for (var dx = -radius; dx <= radius; dx++)
-            {
-                if (dx * dx + dy * dy > r2)
-                    continue;
-                var xx = x + dx;
-                if ((uint)xx >= (uint)width)
-                    continue;
-                map[yy * width + xx] = true;
-            }
+            var xx = x + dx;
+            if ((uint)xx >= (uint)width)
+                continue;
+            map[yy * width + xx] = true;
         }
     }
 

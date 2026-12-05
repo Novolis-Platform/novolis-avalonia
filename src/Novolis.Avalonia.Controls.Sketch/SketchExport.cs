@@ -36,83 +36,131 @@ public static class SketchExport
 
         foreach (var stroke in document.Elements)
         {
-            if (!document.IsLayerVisible(stroke.LayerId))
+            if (!document.IsLayerVisible(stroke.LayerId) || stroke.Points.Count == 0)
                 continue;
-            if (stroke.Points.Count == 0)
-                continue;
-
-            var rot = stroke.RotationDegrees;
-            var center = SketchBounds.FromPoints(stroke.Points).Center;
-            var transform = Math.Abs(rot) < 1e-9
-                ? ""
-                : $" transform=\"rotate({rot.ToString("0.###", CultureInfo.InvariantCulture)} {(center.X - ox).ToString("0.###", CultureInfo.InvariantCulture)} {(center.Y - oy).ToString("0.###", CultureInfo.InvariantCulture)})\"";
-
-            if (stroke.Kind == SketchElementKind.Image && !string.IsNullOrWhiteSpace(stroke.ImagePngBase64))
-            {
-                var box = SketchBounds.FromPoints(stroke.Points);
-                sb.Append(CultureInfo.InvariantCulture,
-                    $"  <image{transform} x=\"{box.X - ox:0.###}\" y=\"{box.Y - oy:0.###}\" width=\"{box.Width:0.###}\" height=\"{box.Height:0.###}\" href=\"data:image/png;base64,{stroke.ImagePngBase64}\"/>\n");
-                continue;
-            }
-
-            if (stroke.Kind is SketchElementKind.Text or SketchElementKind.TextBox)
-            {
-                var box = SketchBounds.FromPoints(stroke.Points);
-                var color = string.IsNullOrWhiteSpace(stroke.StrokeColor) ? "#1e1e1e" : stroke.StrokeColor;
-                if (stroke.Kind == SketchElementKind.TextBox)
-                {
-                    var fill = string.IsNullOrWhiteSpace(stroke.FillColor) ? "none" : EscapeXml(stroke.FillColor!);
-                    var width = stroke.StrokeWidth <= 0 ? 2 : stroke.StrokeWidth;
-                    sb.Append(CultureInfo.InvariantCulture,
-                        $"  <rect{transform} x=\"{box.X - ox:0.###}\" y=\"{box.Y - oy:0.###}\" width=\"{box.Width:0.###}\" height=\"{box.Height:0.###}\" fill=\"{fill}\" stroke=\"{EscapeXml(color)}\" stroke-width=\"{width:0.###}\"/>\n");
-                }
-
-                var text = EscapeXml(stroke.Text ?? "");
-                var fontSize = stroke.FontSize <= 0 ? 16 : stroke.FontSize;
-                var tx = stroke.Kind == SketchElementKind.Text ? stroke.Points[0].X - ox : box.X - ox + 4;
-                var ty = stroke.Kind == SketchElementKind.Text ? stroke.Points[0].Y - oy + fontSize : box.Y - oy + fontSize;
-                sb.Append(CultureInfo.InvariantCulture,
-                    $"  <text{transform} x=\"{tx:0.###}\" y=\"{ty:0.###}\" fill=\"{EscapeXml(color)}\" font-size=\"{fontSize:0.###}\" font-family=\"Segoe UI, sans-serif\">{text}</text>\n");
-                continue;
-            }
-
-            var strokeColor = string.IsNullOrWhiteSpace(stroke.StrokeColor) ? "#1e1e1e" : stroke.StrokeColor;
-            var strokeWidth = stroke.StrokeWidth <= 0 ? 2 : stroke.StrokeWidth;
-            if (stroke.Points.Count == 1)
-            {
-                var p = stroke.Points[0];
-                sb.Append(CultureInfo.InvariantCulture,
-                    $"  <circle{transform} cx=\"{p.X - ox:0.###}\" cy=\"{p.Y - oy:0.###}\" r=\"{Math.Max(0.25, strokeWidth * 0.5):0.###}\" fill=\"{EscapeXml(strokeColor)}\"/>\n");
-                continue;
-            }
-
-            var closed = stroke.Closed
-                         || (stroke.Points.Count >= 3
-                             && NearlyEqual(stroke.Points[0], stroke.Points[^1]));
-            var fillAttr = !string.IsNullOrWhiteSpace(stroke.FillColor) && closed
-                ? EscapeXml(stroke.FillColor!)
-                : "none";
-            var dash = SketchStrokeStyles.SvgDashArray(stroke.StrokeStyle, strokeWidth);
-            var dashAttr = dash is null ? "" : $" stroke-dasharray=\"{dash}\"";
-            var tag = closed ? "polygon" : "polyline";
-            sb.Append(CultureInfo.InvariantCulture,
-                $"  <{tag}{transform} fill=\"{fillAttr}\" stroke=\"{EscapeXml(strokeColor)}\" stroke-width=\"{strokeWidth:0.###}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dashAttr} points=\"");
-            var count = stroke.Points.Count;
-            if (closed && count >= 2 && NearlyEqual(stroke.Points[0], stroke.Points[^1]))
-                count--;
-            for (var i = 0; i < count; i++)
-            {
-                var p = stroke.Points[i];
-                if (i > 0)
-                    sb.Append(' ');
-                sb.Append(CultureInfo.InvariantCulture, $"{p.X - ox:0.###},{p.Y - oy:0.###}");
-            }
-
-            sb.Append("/>\n");
+            AppendStrokeSvg(sb, stroke, ox, oy);
         }
 
         sb.Append("</svg>\n");
         return sb.ToString();
+    }
+
+    static void AppendStrokeSvg(StringBuilder sb, StrokeShape stroke, double ox, double oy)
+    {
+        var transform = SvgRotationTransform(stroke, ox, oy);
+        if (stroke.Kind == SketchElementKind.Image)
+        {
+            AppendSvgImage(sb, stroke, ox, oy, transform);
+            return;
+        }
+
+        if (stroke.Kind is SketchElementKind.Text or SketchElementKind.TextBox)
+        {
+            AppendSvgText(sb, stroke, ox, oy, transform);
+            return;
+        }
+
+        AppendSvgVectorStroke(sb, stroke, ox, oy, transform);
+    }
+
+    static string SvgRotationTransform(StrokeShape stroke, double ox, double oy)
+    {
+        var rot = stroke.RotationDegrees;
+        if (Math.Abs(rot) < 1e-9)
+            return "";
+        var center = SketchBounds.FromPoints(stroke.Points).Center;
+        return $" transform=\"rotate({rot.ToString("0.###", CultureInfo.InvariantCulture)} {(center.X - ox).ToString("0.###", CultureInfo.InvariantCulture)} {(center.Y - oy).ToString("0.###", CultureInfo.InvariantCulture)})\"";
+    }
+
+    static void AppendSvgImage(StringBuilder sb, StrokeShape stroke, double ox, double oy, string transform)
+    {
+        if (string.IsNullOrWhiteSpace(stroke.ImagePngBase64))
+            return;
+        var box = SketchBounds.FromPoints(stroke.Points);
+        sb.Append(CultureInfo.InvariantCulture,
+            $"  <image{transform} x=\"{box.X - ox:0.###}\" y=\"{box.Y - oy:0.###}\" width=\"{box.Width:0.###}\" height=\"{box.Height:0.###}\" href=\"data:image/png;base64,{stroke.ImagePngBase64}\"/>\n");
+    }
+
+    static void AppendSvgText(StringBuilder sb, StrokeShape stroke, double ox, double oy, string transform)
+    {
+        var box = SketchBounds.FromPoints(stroke.Points);
+        var color = string.IsNullOrWhiteSpace(stroke.StrokeColor) ? "#1e1e1e" : stroke.StrokeColor;
+        if (stroke.Kind == SketchElementKind.TextBox)
+            AppendSvgTextBoxRect(sb, stroke, box, ox, oy, color, transform);
+
+        var text = EscapeXml(stroke.Text ?? "");
+        var fontSize = stroke.FontSize <= 0 ? 16 : stroke.FontSize;
+        var tx = stroke.Kind == SketchElementKind.Text ? stroke.Points[0].X - ox : box.X - ox + 4;
+        var ty = stroke.Kind == SketchElementKind.Text ? stroke.Points[0].Y - oy + fontSize : box.Y - oy + fontSize;
+        sb.Append(CultureInfo.InvariantCulture,
+            $"  <text{transform} x=\"{tx:0.###}\" y=\"{ty:0.###}\" fill=\"{EscapeXml(color)}\" font-size=\"{fontSize:0.###}\" font-family=\"Segoe UI, sans-serif\">{text}</text>\n");
+    }
+
+    static void AppendSvgTextBoxRect(
+        StringBuilder sb,
+        StrokeShape stroke,
+        SketchRect box,
+        double ox,
+        double oy,
+        string color,
+        string transform)
+    {
+        var fill = string.IsNullOrWhiteSpace(stroke.FillColor) ? "none" : EscapeXml(stroke.FillColor!);
+        var width = stroke.StrokeWidth <= 0 ? 2 : stroke.StrokeWidth;
+        sb.Append(CultureInfo.InvariantCulture,
+            $"  <rect{transform} x=\"{box.X - ox:0.###}\" y=\"{box.Y - oy:0.###}\" width=\"{box.Width:0.###}\" height=\"{box.Height:0.###}\" fill=\"{fill}\" stroke=\"{EscapeXml(color)}\" stroke-width=\"{width:0.###}\"/>\n");
+    }
+
+    static void AppendSvgVectorStroke(StringBuilder sb, StrokeShape stroke, double ox, double oy, string transform)
+    {
+        var strokeColor = string.IsNullOrWhiteSpace(stroke.StrokeColor) ? "#1e1e1e" : stroke.StrokeColor;
+        var strokeWidth = stroke.StrokeWidth <= 0 ? 2 : stroke.StrokeWidth;
+        if (stroke.Points.Count == 1)
+        {
+            var p = stroke.Points[0];
+            sb.Append(CultureInfo.InvariantCulture,
+                $"  <circle{transform} cx=\"{p.X - ox:0.###}\" cy=\"{p.Y - oy:0.###}\" r=\"{Math.Max(0.25, strokeWidth * 0.5):0.###}\" fill=\"{EscapeXml(strokeColor)}\"/>\n");
+            return;
+        }
+
+        AppendSvgPolyline(sb, stroke, ox, oy, transform, strokeColor, strokeWidth);
+    }
+
+    static void AppendSvgPolyline(
+        StringBuilder sb,
+        StrokeShape stroke,
+        double ox,
+        double oy,
+        string transform,
+        string strokeColor,
+        double strokeWidth)
+    {
+        var closed = stroke.Closed
+                     || (stroke.Points.Count >= 3 && NearlyEqual(stroke.Points[0], stroke.Points[^1]));
+        var fillAttr = !string.IsNullOrWhiteSpace(stroke.FillColor) && closed
+            ? EscapeXml(stroke.FillColor!)
+            : "none";
+        var dash = SketchStrokeStyles.SvgDashArray(stroke.StrokeStyle, strokeWidth);
+        var dashAttr = dash is null ? "" : $" stroke-dasharray=\"{dash}\"";
+        var tag = closed ? "polygon" : "polyline";
+        sb.Append(CultureInfo.InvariantCulture,
+            $"  <{tag}{transform} fill=\"{fillAttr}\" stroke=\"{EscapeXml(strokeColor)}\" stroke-width=\"{strokeWidth:0.###}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dashAttr} points=\"");
+        AppendSvgPointList(sb, stroke.Points, ox, oy, closed);
+        sb.Append("/>\n");
+    }
+
+    static void AppendSvgPointList(StringBuilder sb, IReadOnlyList<SketchPoint> points, double ox, double oy, bool closed)
+    {
+        var count = points.Count;
+        if (closed && count >= 2 && NearlyEqual(points[0], points[^1]))
+            count--;
+        for (var i = 0; i < count; i++)
+        {
+            var p = points[i];
+            if (i > 0)
+                sb.Append(' ');
+            sb.Append(CultureInfo.InvariantCulture, $"{p.X - ox:0.###},{p.Y - oy:0.###}");
+        }
     }
 
     /// <summary>Renders visible strokes to a PNG byte array.</summary>
@@ -240,44 +288,30 @@ public static class SketchExport
 
             foreach (var stroke in _document.Elements)
             {
-                if (!_document.IsLayerVisible(stroke.LayerId))
+                if (!_document.IsLayerVisible(stroke.LayerId) || stroke.Points.Count == 0)
                     continue;
-                if (stroke.Points.Count == 0)
-                    continue;
+                DrawExportedStroke(context, stroke);
+            }
+        }
 
-                var center = SketchBounds.FromPoints(stroke.Points).Center;
-                var screenCenter = Map(center);
-                using (PushRotation(context, screenCenter, stroke.RotationDegrees))
-                {
-                    if (stroke.Kind == SketchElementKind.Image)
-                    {
-                        DrawImage(context, stroke);
-                        continue;
-                    }
-
-                    if (stroke.Kind is SketchElementKind.Text or SketchElementKind.TextBox)
-                    {
-                        DrawText(context, stroke);
-                        continue;
-                    }
-
+        void DrawExportedStroke(DrawingContext context, StrokeShape stroke)
+        {
+            var center = SketchBounds.FromPoints(stroke.Points).Center;
+            var screenCenter = Map(center);
+            using (PushRotation(context, screenCenter, stroke.RotationDegrees))
+            {
+                if (stroke.Kind == SketchElementKind.Image)
+                    DrawImage(context, stroke);
+                else if (stroke.Kind is SketchElementKind.Text or SketchElementKind.TextBox)
+                    DrawText(context, stroke);
+                else
                     DrawStroke(context, stroke);
-                }
             }
         }
 
         void DrawStroke(DrawingContext context, StrokeShape stroke)
         {
-            Color color;
-            try
-            {
-                color = Color.Parse(string.IsNullOrWhiteSpace(stroke.StrokeColor) ? "#1e1e1e" : stroke.StrokeColor);
-            }
-            catch
-            {
-                color = Color.Parse("#1e1e1e");
-            }
-
+            var color = ParseStrokeColor(stroke.StrokeColor);
             var thickness = Math.Max(0.15, stroke.StrokeWidth * _scale);
             var pen = new ImmutablePen(
                 new ImmutableSolidColorBrush(color),
@@ -288,72 +322,112 @@ public static class SketchExport
 
             if (stroke.Points.Count == 1)
             {
-                var p = Map(stroke.Points[0]);
-                var r = Math.Max(0.5, thickness * 0.5);
-                context.DrawEllipse(pen.Brush, null, p, r, r);
+                DrawStrokeDot(context, stroke.Points[0], pen, thickness);
                 return;
             }
 
-            var closed = stroke.Closed
-                         || (stroke.Points.Count >= 3 && NearlyEqual(stroke.Points[0], stroke.Points[^1]));
-            IBrush? fill = null;
-            if (!string.IsNullOrWhiteSpace(stroke.FillColor) && closed)
-            {
-                try { fill = new ImmutableSolidColorBrush(Color.Parse(stroke.FillColor)); }
-                catch { fill = new ImmutableSolidColorBrush(color); }
-            }
+            var closed = IsClosedStroke(stroke);
+            var fill = TryParseFillBrush(stroke.FillColor, closed, color);
+            var screen = BuildScreenPolyline(stroke.Points, closed);
+            context.DrawGeometry(fill, pen, new PolylineGeometry(screen, isFilled: fill is not null));
+        }
 
-            var screen = new List<Point>(stroke.Points.Count + 1);
-            foreach (var pt in stroke.Points)
+        void DrawStrokeDot(DrawingContext context, SketchPoint world, IPen pen, double thickness)
+        {
+            var p = Map(world);
+            var r = Math.Max(0.5, thickness * 0.5);
+            context.DrawEllipse(pen.Brush, null, p, r, r);
+        }
+
+        static bool IsClosedStroke(StrokeShape stroke) =>
+            stroke.Closed
+            || (stroke.Points.Count >= 3 && NearlyEqual(stroke.Points[0], stroke.Points[^1]));
+
+        IBrush? TryParseFillBrush(string? fillColor, bool closed, Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(fillColor) || !closed)
+                return null;
+            try
+            {
+                return new ImmutableSolidColorBrush(Color.Parse(fillColor));
+            }
+            catch
+            {
+                return new ImmutableSolidColorBrush(fallback);
+            }
+        }
+
+        List<Point> BuildScreenPolyline(IReadOnlyList<SketchPoint> points, bool closed)
+        {
+            var screen = new List<Point>(points.Count + 1);
+            foreach (var pt in points)
                 screen.Add(Map(pt));
             if (closed && screen.Count >= 3)
-            {
-                var a = screen[0];
-                var b = screen[^1];
-                if (Math.Abs(a.X - b.X) > 0.5 || Math.Abs(a.Y - b.Y) > 0.5)
-                    screen.Add(a);
-            }
+                CloseScreenPolyline(screen);
+            return screen;
+        }
 
-            context.DrawGeometry(fill, pen, new PolylineGeometry(screen, isFilled: fill is not null));
+        void CloseScreenPolyline(List<Point> screen)
+        {
+            var a = screen[0];
+            var b = screen[^1];
+            if (Math.Abs(a.X - b.X) > 0.5 || Math.Abs(a.Y - b.Y) > 0.5)
+                screen.Add(a);
+        }
+
+        static Color ParseStrokeColor(string? strokeColor)
+        {
+            try
+            {
+                return Color.Parse(string.IsNullOrWhiteSpace(strokeColor) ? "#1e1e1e" : strokeColor);
+            }
+            catch
+            {
+                return Color.Parse("#1e1e1e");
+            }
         }
 
         void DrawText(DrawingContext context, StrokeShape stroke)
         {
             var box = SketchBounds.FromPoints(stroke.Points);
-            Color color;
-            try { color = Color.Parse(string.IsNullOrWhiteSpace(stroke.StrokeColor) ? "#1e1e1e" : stroke.StrokeColor); }
-            catch { color = Color.Parse("#1e1e1e"); }
-
+            var color = ParseStrokeColor(stroke.StrokeColor);
             if (stroke.Kind == SketchElementKind.TextBox)
-            {
-                var thickness = Math.Max(0.15, stroke.StrokeWidth * _scale);
-                var pen = new ImmutablePen(new ImmutableSolidColorBrush(color), thickness);
-                IBrush? fill = null;
-                if (!string.IsNullOrWhiteSpace(stroke.FillColor))
-                {
-                    try { fill = new ImmutableSolidColorBrush(Color.Parse(stroke.FillColor)); }
-                    catch { /* ignore */ }
-                }
+                DrawTextBoxFrame(context, stroke, box, color);
 
-                var tl = Map(new SketchPoint(box.X, box.Y));
-                var br = Map(new SketchPoint(box.Right, box.Bottom));
-                context.DrawRectangle(fill, pen,
-                    new Rect(Math.Min(tl.X, br.X), Math.Min(tl.Y, br.Y), Math.Abs(br.X - tl.X), Math.Abs(br.Y - tl.Y)));
+            var origin = stroke.Kind == SketchElementKind.Text
+                ? Map(stroke.Points[0])
+                : Map(new SketchPoint(box.X + 4, box.Y + 4));
+            context.DrawText(CreateFormattedText(stroke, color), origin);
+        }
+
+        void DrawTextBoxFrame(DrawingContext context, StrokeShape stroke, SketchRect box, Color color)
+        {
+            var thickness = Math.Max(0.15, stroke.StrokeWidth * _scale);
+            var pen = new ImmutablePen(new ImmutableSolidColorBrush(color), thickness);
+            IBrush? fill = null;
+            if (!string.IsNullOrWhiteSpace(stroke.FillColor))
+            {
+                try { fill = new ImmutableSolidColorBrush(Color.Parse(stroke.FillColor)); }
+                catch { /* ignore */ }
             }
 
+            var tl = Map(new SketchPoint(box.X, box.Y));
+            var br = Map(new SketchPoint(box.Right, box.Bottom));
+            context.DrawRectangle(fill, pen,
+                new Rect(Math.Min(tl.X, br.X), Math.Min(tl.Y, br.Y), Math.Abs(br.X - tl.X), Math.Abs(br.Y - tl.Y)));
+        }
+
+        FormattedText CreateFormattedText(StrokeShape stroke, Color color)
+        {
             var text = string.IsNullOrEmpty(stroke.Text) ? " " : stroke.Text;
             var fontSize = Math.Max(8, stroke.FontSize * _scale);
-            var ft = new FormattedText(
+            return new FormattedText(
                 text,
                 CultureInfo.CurrentCulture,
                 FlowDirection.LeftToRight,
                 new Typeface("Segoe UI"),
                 fontSize,
                 new ImmutableSolidColorBrush(color));
-            var origin = stroke.Kind == SketchElementKind.Text
-                ? Map(stroke.Points[0])
-                : Map(new SketchPoint(box.X + 4, box.Y + 4));
-            context.DrawText(ft, origin);
         }
 
         void DrawImage(DrawingContext context, StrokeShape stroke)

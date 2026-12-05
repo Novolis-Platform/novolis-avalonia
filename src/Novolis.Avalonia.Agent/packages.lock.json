@@ -58,7 +58,7 @@
         "type": "Project",
         "dependencies": {
           "MessagePack": "[3.1.12, )",
-          "Novolis.Transports.LocalIpc": "[2026.1.12.1, )"
+          "Novolis.Transports.LocalIpc": "[2027.0.1.1, )"
         }
       },
       "novolis.transports.localipc": {

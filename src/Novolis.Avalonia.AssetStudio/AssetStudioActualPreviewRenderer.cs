@@ -49,7 +49,7 @@ internal static class AssetStudioActualPreviewRenderer
                 material,
                 subject: static (builder, mat) =>
                 {
-                    AddUvSphere(builder, center: new Vector3(0f, 0.95f, 0f), radius: 0.95f, material: mat);
+                    UvSphereMeshBuilder.AddToScene(builder, center: new Vector3(0f, 0.95f, 0f), radius: 0.95f, material: mat);
                 },
                 subjectHalfHeight: 0.95f);
 
@@ -235,57 +235,6 @@ internal static class AssetStudioActualPreviewRenderer
             new Vector3(centerXz.X + pad, softboxY + 0.1f, centerXz.Z + pad));
     }
 
-    private static void AddUvSphere(
-        SceneBuilder builder,
-        Vector3 center,
-        float radius,
-        IMaterial material,
-        int segments = 28,
-        int rings = 16)
-    {
-        segments = System.Math.Max(8, segments);
-        rings = System.Math.Max(4, rings);
-        var verts = new List<Vector3>((rings + 1) * (segments + 1));
-        var indices = new List<int>(rings * segments * 6);
-        for (var ring = 0; ring <= rings; ring++)
-        {
-            var v = ring / (float)rings;
-            var phi = v * MathF.PI;
-            var y = MathF.Cos(phi);
-            var ringRadius = MathF.Sin(phi);
-            for (var seg = 0; seg <= segments; seg++)
-            {
-                var u = seg / (float)segments;
-                var theta = u * MathF.PI * 2f;
-                verts.Add(
-                    center + new Vector3(
-                        ringRadius * MathF.Cos(theta),
-                        y,
-                        ringRadius * MathF.Sin(theta)) * radius);
-            }
-        }
-
-        var stride = segments + 1;
-        for (var ring = 0; ring < rings; ring++)
-        {
-            for (var seg = 0; seg < segments; seg++)
-            {
-                var i0 = ring * stride + seg;
-                var i1 = i0 + 1;
-                var i2 = i0 + stride;
-                var i3 = i2 + 1;
-                indices.Add(i0);
-                indices.Add(i2);
-                indices.Add(i1);
-                indices.Add(i1);
-                indices.Add(i2);
-                indices.Add(i3);
-            }
-        }
-
-        builder.AddMesh(verts.ToArray(), indices.ToArray(), material);
-    }
-
     private static byte[] RenderScene(
         Scene scene,
         Vector3 minimum,
@@ -295,74 +244,90 @@ internal static class AssetStudioActualPreviewRenderer
     {
         width = System.Math.Max(64, width);
         height = System.Math.Max(64, height);
-        var compiled = SceneCompiler.Compile(scene);
+        var camera = BuildPreviewCamera(minimum, maximum, width, height);
+        var backend = CreatePreviewBackend(out var sampleCount, out var backendLabel);
+        try
+        {
+            return PathTraceSceneToPng(backend, scene, camera, sampleCount, backendLabel, width, height);
+        }
+        finally
+        {
+            if (backend is IDisposable disposable)
+                disposable.Dispose();
+        }
+    }
+
+    static CameraSnapshot BuildPreviewCamera(Vector3 minimum, Vector3 maximum, int width, int height)
+    {
         var center = (minimum + maximum) * 0.5f;
         var extent = maximum - minimum;
         var radius = MathF.Max(
             0.5f,
             MathF.Max(extent.X, MathF.Max(extent.Y, extent.Z)) * 0.5f);
         var distance = radius * 2.8f;
-        var camera = CameraSnapshot.LookAt(
+        return CameraSnapshot.LookAt(
             center + new Vector3(radius * 0.75f, radius * 0.55f, distance),
             center,
             Vector3.UnitY,
             42f,
             width / (float)height);
+    }
 
-        var backend = CreatePreviewBackend(out var sampleCount, out var backendLabel);
-        try
+    static byte[] PathTraceSceneToPng(
+        IRayTracingBackend backend,
+        Scene scene,
+        CameraSnapshot camera,
+        int sampleCount,
+        string backendLabel,
+        int width,
+        int height)
+    {
+        if (backend is ITraceDepthControl depth)
+            depth.MaxTraceDepth = PreviewMaxDepth;
+
+        var compiled = SceneCompiler.Compile(scene);
+        backend.ResizeAsync(width, height).GetAwaiter().GetResult();
+        backend.UploadSceneAsync(compiled).GetAwaiter().GetResult();
+        backend.ResetAccumulation();
+        RenderSamples(backend, camera, sampleCount);
+
+        if (!backend.Output.TryGetCpuPixels(out var pixels, out var renderedWidth, out var renderedHeight))
         {
-            if (backend is ITraceDepthControl depth)
-            {
-                depth.MaxTraceDepth = PreviewMaxDepth;
-            }
-
-            backend.ResizeAsync(width, height).GetAwaiter().GetResult();
-            backend.UploadSceneAsync(compiled).GetAwaiter().GetResult();
-            backend.ResetAccumulation();
-            RenderSamples(backend, camera, sampleCount);
-
-            if (!backend.Output.TryGetCpuPixels(
-                    out var pixels,
-                    out var renderedWidth,
-                    out var renderedHeight))
-            {
-                throw new InvalidOperationException(
-                    $"The preview backend ({backendLabel}) did not expose an image.");
-            }
-
-            var frame = pixels.ToArray();
-            if (sampleCount < PathTraceMildDenoise.MaxSampleCount)
-            {
-                var scratch = new Rgba32[frame.Length];
-                PathTraceMildDenoise.ApplyInPlace(
-                    frame,
-                    renderedWidth,
-                    renderedHeight,
-                    sampleCount,
-                    scratch);
-            }
-
-            var converted = ImmutableArray.CreateBuilder<VisualRgba32>(frame.Length);
-            foreach (var pixel in frame)
-            {
-                converted.Add(new VisualRgba32(pixel.R, pixel.G, pixel.B, pixel.A));
-            }
-
-            return new VisualBakeImage
-            {
-                Width = renderedWidth,
-                Height = renderedHeight,
-                Pixels = converted.ToImmutable(),
-            }.ToPng();
+            throw new InvalidOperationException(
+                $"The preview backend ({backendLabel}) did not expose an image.");
         }
-        finally
+
+        return EncodePreviewPng(pixels, renderedWidth, renderedHeight, sampleCount);
+    }
+
+    static byte[] EncodePreviewPng(
+        ReadOnlySpan<Rgba32> pixels,
+        int renderedWidth,
+        int renderedHeight,
+        int sampleCount)
+    {
+        var frame = pixels.ToArray();
+        if (sampleCount < PathTraceMildDenoise.MaxSampleCount)
         {
-            if (backend is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
+            var scratch = new Rgba32[frame.Length];
+            PathTraceMildDenoise.ApplyInPlace(frame, renderedWidth, renderedHeight, sampleCount, scratch);
         }
+
+        return VisualPixelsToPng(frame, renderedWidth, renderedHeight);
+    }
+
+    static byte[] VisualPixelsToPng(Rgba32[] frame, int renderedWidth, int renderedHeight)
+    {
+        var converted = ImmutableArray.CreateBuilder<VisualRgba32>(frame.Length);
+        foreach (var pixel in frame)
+            converted.Add(new VisualRgba32(pixel.R, pixel.G, pixel.B, pixel.A));
+
+        return new VisualBakeImage
+        {
+            Width = renderedWidth,
+            Height = renderedHeight,
+            Pixels = converted.ToImmutable(),
+        }.ToPng();
     }
 
     private static IRayTracingBackend CreatePreviewBackend(
