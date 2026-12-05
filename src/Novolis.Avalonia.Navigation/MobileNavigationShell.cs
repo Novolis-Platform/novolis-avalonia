@@ -274,43 +274,13 @@ public sealed class MobileNavigationShell : Grid
     Button CreateNodeButton(MobileMenuNode node, string automationId, bool primary = false)
     {
         var iconsOnly = primary && _navigation.GetPrimaryNodes().Count <= 3;
-        var label = iconsOnly
-            ? PrimaryGlyph(node)
-            : node.Label;
-        if (!primary && !string.IsNullOrWhiteSpace(node.Subtitle))
-            label += $"\n{node.Subtitle}";
-        if (!primary && node.Kind == MobileMenuNodeKind.Group)
-            label += "  ›";
-        if (node.Kind == MobileMenuNodeKind.Toggle)
-            label += node.IsChecked ? "  On" : "  Off";
-
+        var label = MobileNavigationNodeButtonComposer.BuildLabel(node, primary, iconsOnly);
         var button = CreateChromeButton(label, automationId, () => _navigation.Activate(node.Id));
-        button.HorizontalContentAlignment = primary
-            ? HorizontalAlignment.Center
-            : HorizontalAlignment.Left;
-        button.HorizontalAlignment = HorizontalAlignment.Stretch;
-        if (button.Content is TextBlock labelBlock)
-        {
-            labelBlock.TextAlignment = primary ? TextAlignment.Center : TextAlignment.Left;
-            labelBlock.HorizontalAlignment = HorizontalAlignment.Stretch;
-        }
-
+        MobileNavigationNodeButtonComposer.ApplyButtonAlignment(button, primary);
+        MobileNavigationNodeButtonComposer.ApplyLabelBlockAlignment(button, primary);
         if (primary)
-        {
-            button.Padding = new Thickness(iconsOnly ? 4 : 6, 6);
-            button.FontSize = iconsOnly
-                ? GraphicalProfileColors.NavigationSize
-                : GraphicalProfileColors.CaptionSize;
-        }
-
-        button.IsEnabled = node.IsEnabled;
-        button.Classes.Clear();
-        if (node.IsSelected)
-            button.Classes.Add("primary-button");
-        else if (primary)
-            button.Classes.Add("nav-button");
-        else
-            button.Classes.Add("action-button");
+            MobileNavigationNodeButtonComposer.ApplyPrimaryLayout(button, iconsOnly);
+        MobileNavigationNodeButtonComposer.ApplyStyleClasses(button, node, primary);
         BindBrush(
             button,
             Button.BackgroundProperty,
@@ -323,9 +293,7 @@ public sealed class MobileNavigationShell : Grid
             node.IsSelected ? Profile.OnAccentFillBrush : Profile.TextBrush);
         button.SetValue(
             AutomationProperties.NameProperty,
-            node.IsEnabled
-                ? node.Label
-                : $"{node.Label}. {node.DisabledReason ?? "Unavailable"}");
+            MobileNavigationNodeButtonComposer.AutomationName(node));
         return button;
     }
 
@@ -364,20 +332,6 @@ public sealed class MobileNavigationShell : Grid
             Profile.TextBrush);
         button.Click += (_, _) => action();
         return button;
-    }
-
-    static string PrimaryGlyph(MobileMenuNode node)
-    {
-        if (!string.IsNullOrWhiteSpace(node.IconKey))
-        {
-            var key = node.IconKey.Trim();
-            return key.Length <= 2 ? key.ToUpperInvariant() : key[..1].ToUpperInvariant();
-        }
-
-        var label = node.Label.Trim();
-        return string.IsNullOrEmpty(label)
-            ? "?"
-            : char.ToUpperInvariant(label[0]).ToString();
     }
 
     static void BindBrush(

@@ -14,6 +14,9 @@ public sealed class PianoRollControl : Control
     const int HighMidi = 96; // C7
     const double HeaderHeight = 28;
     const double KeyWidth = 58;
+
+    internal const double LayoutHeaderHeight = HeaderHeight;
+    internal const double LayoutKeyWidth = KeyWidth;
     const double ResizeHandle = 8;
 
     double _laneHeight = 16;
@@ -261,100 +264,103 @@ public sealed class PianoRollControl : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (_score is null)
-            return;
+        PianoRollPointerPressRouter.Route(this, e);
+    }
 
-        var p = e.GetPosition(this);
-        if (p.Y < HeaderHeight || p.X < KeyWidth)
-            return;
+    internal MusicScore? BoundScore => _score;
 
-        var props = e.GetCurrentPoint(this).Properties;
-        var hit = HitNote(p);
+    internal ScoreNote? HitNoteAt(Point p) => HitNote(p);
 
-        if (props.IsRightButtonPressed || e.KeyModifiers.HasFlag(KeyModifiers.Alt))
-        {
-            if (hit is not null)
-            {
-                _score.Remove(hit.Id);
-                _selectedId = null;
-                SelectionChanged?.Invoke(null);
-                ScoreEdited?.Invoke();
-            }
+    internal int? MidiAt(Point p) => MidiAtY(p.Y);
 
-            e.Handled = true;
-            return;
-        }
+    internal double SnapBeatAtX(double x) =>
+        _score!.Snap((x - KeyWidth) / _beatWidth);
 
-        if (hit is not null)
-        {
-            _selectedId = hit.Id;
-            SelectionChanged?.Invoke(hit.Id);
-            PreviewNote?.Invoke(hit.MidiNumber);
-            var rect = NoteRect(hit);
-            _drag = p.X >= rect.Right - ResizeHandle ? DragMode.Resize : DragMode.Move;
-            _dragNote = hit;
-            _dragOrigin = p;
-            _originBeat = hit.StartBeat;
-            _originDur = hit.DurationBeats;
-            _originMidi = hit.MidiNumber;
-            e.Pointer.Capture(this);
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
+    internal void RemoveHitNote(ScoreNote hit)
+    {
+        _score!.Remove(hit.Id);
+        _selectedId = null;
+        SelectionChanged?.Invoke(null);
+        ScoreEdited?.Invoke();
+    }
 
-        var beat = _score.Snap((p.X - KeyWidth) / _beatWidth);
-        var midi = MidiAtY(p.Y);
-        if (midi is null)
-            return;
+    internal void BeginDragOnHit(ScoreNote hit, Point p, IPointer pointer)
+    {
+        _selectedId = hit.Id;
+        SelectionChanged?.Invoke(hit.Id);
+        PreviewNote?.Invoke(hit.MidiNumber);
+        var rect = NoteRect(hit);
+        _drag = p.X >= rect.Right - ResizeHandle ? DragMode.Resize : DragMode.Move;
+        _dragNote = hit;
+        _dragOrigin = p;
+        _originBeat = hit.StartBeat;
+        _originDur = hit.DurationBeats;
+        _originMidi = hit.MidiNumber;
+        pointer.Capture(this);
+        InvalidateVisual();
+    }
 
-        if (ChordPaintEnabled && e.KeyModifiers.HasFlag(KeyModifiers.Control))
-        {
-            _score.PlaceChord(midi.Value, ChordPaintQuality, beat, _score.DefaultDurationBeats * 2);
-            PreviewNote?.Invoke(midi.Value);
-            ScoreEdited?.Invoke();
-            InvalidateMeasure();
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
+    internal bool TryPlaceChordAt(PointerPressedEventArgs e, int midi, double beat)
+    {
+        if (!ChordPaintEnabled || !e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            return false;
 
-        var placed = _score.Place(midi.Value, beat);
-        _selectedId = placed.Id;
-        SelectionChanged?.Invoke(placed.Id);
-        PreviewNote?.Invoke(midi.Value);
+        _score!.PlaceChord(midi, ChordPaintQuality, beat, _score.DefaultDurationBeats * 2);
+        PreviewNote?.Invoke(midi);
         ScoreEdited?.Invoke();
         InvalidateMeasure();
         InvalidateVisual();
-        e.Handled = true;
+        return true;
+    }
+
+    internal void PlaceSingleNote(int midi, double beat)
+    {
+        var placed = _score!.Place(midi, beat);
+        _selectedId = placed.Id;
+        SelectionChanged?.Invoke(placed.Id);
+        PreviewNote?.Invoke(midi);
+        ScoreEdited?.Invoke();
+        InvalidateMeasure();
+        InvalidateVisual();
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (_score is null || _drag == DragMode.None || _dragNote is null)
+        if (!PianoRollPointerMoveRouter.Route(this, e.GetPosition(this)))
             return;
 
-        var p = e.GetPosition(this);
-        var dx = p.X - _dragOrigin.X;
-        var dy = p.Y - _dragOrigin.Y;
-
-        if (_drag == DragMode.Move)
-        {
-            var beatDelta = dx / _beatWidth;
-            var midiDelta = -(int)Math.Round(dy / _laneHeight);
-            _dragNote.StartBeat = Math.Max(0, _score.Snap(_originBeat + beatDelta));
-            _dragNote.MidiNumber = Math.Clamp(_originMidi + midiDelta, LowMidi, HighMidi);
-        }
-        else if (_drag == DragMode.Resize)
-        {
-            var newDur = Math.Max(_score.SnapBeats, _score.Snap(_originDur + dx / _beatWidth));
-            _dragNote.DurationBeats = newDur;
-        }
-
-        _score.EnsureBarsFor(_dragNote.EndBeat);
         InvalidateVisual();
         e.Handled = true;
+    }
+
+    internal bool CanApplyDrag() =>
+        _score is not null && _drag != DragMode.None && _dragNote is not null;
+
+    internal void ApplyDragDelta(Point p)
+    {
+        var dx = p.X - _dragOrigin.X;
+        var dy = p.Y - _dragOrigin.Y;
+        if (_drag == DragMode.Move)
+            ApplyMoveDrag(dx, dy);
+        else if (_drag == DragMode.Resize)
+            ApplyResizeDrag(dx);
+
+        _score!.EnsureBarsFor(_dragNote!.EndBeat);
+    }
+
+    void ApplyMoveDrag(double dx, double dy)
+    {
+        var beatDelta = dx / _beatWidth;
+        var midiDelta = -(int)Math.Round(dy / _laneHeight);
+        _dragNote!.StartBeat = Math.Max(0, _score!.Snap(_originBeat + beatDelta));
+        _dragNote.MidiNumber = Math.Clamp(_originMidi + midiDelta, LowMidi, HighMidi);
+    }
+
+    void ApplyResizeDrag(double dx)
+    {
+        var newDur = Math.Max(_score!.SnapBeats, _score.Snap(_originDur + dx / _beatWidth));
+        _dragNote!.DurationBeats = newDur;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

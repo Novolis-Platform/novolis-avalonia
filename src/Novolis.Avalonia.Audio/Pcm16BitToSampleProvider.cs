@@ -33,12 +33,10 @@ public sealed class Pcm16BitToSampleProvider : ISampleProvider
                 break;
             if ((read & 1) != 0)
                 read--;
-            for (var i = 0; i < read; i += 2)
-            {
-                var sample = (short)(_buffer[i] | (_buffer[i + 1] << 8));
-                buffer[totalSamples] = sample / 32768f;
-                totalSamples++;
-            }
+            var written = Pcm16SpanToFloatConverter.WriteSamples(
+                _buffer.AsSpan(0, read),
+                buffer.Slice(totalSamples));
+            totalSamples += written;
         }
 
         return totalSamples;

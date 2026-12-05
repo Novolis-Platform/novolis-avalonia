@@ -35,23 +35,6 @@ public static class Rgba32Bitmap
     }
 
     /// <summary>Uploads RGBA pixels into a locked framebuffer.</summary>
-    public static unsafe void CopyPixelsToLockedFrame(ILockedFramebuffer frame, ReadOnlySpan<Rgba32> pixels, int width, int height)
-    {
-        var dstBase = (byte*)frame.Address;
-        var stride = frame.RowBytes;
-        for (var y = 0; y < height; y++)
-        {
-            var rowSrc = pixels.Slice(y * width, width);
-            var rowDst = dstBase + y * stride;
-            for (var x = 0; x < width; x++)
-            {
-                var p = rowSrc[x];
-                var offset = x * 4;
-                rowDst[offset] = p.B;
-                rowDst[offset + 1] = p.G;
-                rowDst[offset + 2] = p.R;
-                rowDst[offset + 3] = p.A;
-            }
-        }
-    }
+    public static void CopyPixelsToLockedFrame(ILockedFramebuffer frame, ReadOnlySpan<Rgba32> pixels, int width, int height) =>
+        Rgba32LockedFrameCopier.CopyAllRows(frame, pixels, width, height);
 }

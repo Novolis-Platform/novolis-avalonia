@@ -235,51 +235,26 @@ public sealed class MidiPianoWorkspace : Border, IDisposable
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key == Key.Space)
-        {
-            _ = PlayScoreAsync();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.R && !e.KeyModifiers.HasFlag(KeyModifiers.Control))
-        {
-            _ = ToggleRecordAsync();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key is Key.Delete or Key.Back)
-        {
-            DeleteSelected();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.OemOpenBrackets)
-        {
-            _octaveOffset = Math.Max(-24, _octaveOffset - 12);
-            RefreshChrome();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.OemCloseBrackets)
-        {
-            _octaveOffset = Math.Min(36, _octaveOffset + 12);
-            RefreshChrome();
-            e.Handled = true;
-            return;
-        }
-
-        if (PianoComputerKeyboard.TryMap(e.Key, out _) && _keysDown.Add(e.Key))
-        {
-            var midi = PianoComputerKeyboard.ToMidi(e.Key, _octaveOffset);
-            if (midi >= 0)
-                OnKeyboardNoteOn(midi);
-            e.Handled = true;
-        }
+        MidiPianoWorkspaceKeyRouter.TryHandle(this, e);
     }
+
+    internal Task RequestPlayScoreAsync() => PlayScoreAsync();
+
+    internal Task RequestToggleRecordAsync() => ToggleRecordAsync();
+
+    internal void RequestDeleteSelected() => DeleteSelected();
+
+    internal int OctaveOffset => _octaveOffset;
+
+    internal bool RegisterKeyDown(Key key) => _keysDown.Add(key);
+
+    internal void ShiftOctave(int delta)
+    {
+        _octaveOffset = Math.Clamp(_octaveOffset + delta, -24, 36);
+        RefreshChrome();
+    }
+
+    internal void NotifyKeyboardNoteOn(int midi) => OnKeyboardNoteOn(midi);
 
     protected override void OnKeyUp(KeyEventArgs e)
     {

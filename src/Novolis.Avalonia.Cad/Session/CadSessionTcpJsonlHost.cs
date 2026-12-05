@@ -98,33 +98,13 @@ public sealed class CadSessionTcpJsonlHost : IAsyncDisposable, ICadSessionTransp
                     var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                     if (line is null)
                         break;
-                    line = line.Trim();
-                    if (line.Length == 0 || line.StartsWith('#'))
-                        continue;
 
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(line);
-                        var root = doc.RootElement;
-                        var method = root.TryGetProperty("method", out var m) ? m.GetString() : null;
-                        var id = root.TryGetProperty("id", out var idEl) ? idEl.GetInt64() : 0L;
-
-                        if (string.Equals(method, CadSessionMethodNames.Subscribe, StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(method, "subscribe", StringComparison.OrdinalIgnoreCase))
-                        {
-                            lock (_eventGate)
-                                _eventWriters.Add(writer);
-                        }
-
-                        var result = CadSessionJsonDispatcher.Dispatch(_session, method, root);
-                        var payload = JsonSerializer.Serialize(new { id, ok = true, result }, CadSessionJsonDispatcher.JsonOptions);
-                        await writer.WriteLineAsync(payload.AsMemory(), cancellationToken).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        var payload = JsonSerializer.Serialize(new { ok = false, error = ex.Message }, CadSessionJsonDispatcher.JsonOptions);
-                        await writer.WriteLineAsync(payload.AsMemory(), cancellationToken).ConfigureAwait(false);
-                    }
+                    await CadSessionTcpJsonlRequestHandler.HandleLineAsync(
+                        _session,
+                        writer,
+                        line,
+                        RegisterEventWriter,
+                        cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
@@ -139,6 +119,12 @@ public sealed class CadSessionTcpJsonlHost : IAsyncDisposable, ICadSessionTransp
                     _eventWriters.Remove(writer);
             }
         }
+    }
+
+    private void RegisterEventWriter(StreamWriter writer)
+    {
+        lock (_eventGate)
+            _eventWriters.Add(writer);
     }
 
     private void Broadcast(string eventName, object payload)

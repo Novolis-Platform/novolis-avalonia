@@ -34,18 +34,11 @@ public sealed class EntityGeometrySnapshot
 
     public void ApplyTo(CadEntity e)
     {
-        e.A = Clone(A);
-        e.B = Clone(B);
-        e.Center = Clone(Center);
-        e.HalfExtents = Clone(HalfExtents);
-        e.Radius = Radius;
-        e.Height = Height;
-        e.ControlPoints = ControlPoints?.Select(Clone!).Where(p => p is not null).Cast<float[]>().ToList();
-        e.Knots = Clone(Knots);
-        e.Weights = Clone(Weights);
-        e.FitPoints = FitPoints?.Select(Clone!).Where(p => p is not null).Cast<float[]>().ToList();
-        e.Closed = Closed;
+        EntityGeometrySnapshotApply.ApplyCore(this, e);
+        EntityGeometrySnapshotApply.ApplyCurveData(this, e);
     }
 
-    private static float[]? Clone(float[]? v) => v is null ? null : (float[])v.Clone();
+    internal static float[]? CloneArray(float[]? v) => v is null ? null : (float[])v.Clone();
+
+    private static float[]? Clone(float[]? v) => CloneArray(v);
 }

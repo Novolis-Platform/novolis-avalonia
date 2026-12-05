@@ -11,6 +11,9 @@ public sealed class ArrangementTimelineControl : Control
 {
     const double HeaderWidth = 120;
     const double RulerHeight = 22;
+
+    internal const double LayoutHeaderWidth = HeaderWidth;
+    internal const double LayoutRulerHeight = RulerHeight;
     const double MuteSoloHeight = 22;
 
     MusicProject? _project;
@@ -114,88 +117,40 @@ public sealed class ArrangementTimelineControl : Control
             return;
 
         DrawRuler(context, bounds.Width);
+        PaintSelectionBand(context, bounds);
+        ArrangementTimelineTrackPainter.PaintTracks(this, context, bounds);
+        PaintPlayhead(context, bounds.Height);
+    }
 
-        if (Selection is { } sel)
-        {
-            var x0 = HeaderWidth + sel.Start.TotalSeconds * PixelsPerSecond;
-            var x1 = HeaderWidth + sel.End.TotalSeconds * PixelsPerSecond;
-            context.FillRectangle(
-                new SolidColorBrush(Color.FromArgb(50, 255, 200, 80)),
-                new Rect(Math.Min(x0, x1), RulerHeight, Math.Abs(x1 - x0), bounds.Height - RulerHeight));
-        }
+    internal MusicProject? BoundProject => _project;
 
-        for (var t = 0; t < _project.Tracks.Count; t++)
-        {
-            var track = _project.Tracks[t];
-            var y = RulerHeight + t * TrackHeight;
-            var selected = track.Id == _selectedTrackId;
-            context.FillRectangle(
-                new SolidColorBrush(selected ? Color.FromRgb(36, 48, 58) : Color.FromRgb(30, 36, 44)),
-                new Rect(0, y, bounds.Width, TrackHeight - 2));
+    internal Guid? SelectedClipId => _selectedClipId;
 
-            context.FillRectangle(
-                new SolidColorBrush(selected ? Color.FromRgb(48, 62, 74) : Color.FromRgb(38, 44, 54)),
-                new Rect(0, y, HeaderWidth - 2, TrackHeight - 2));
-            if (selected)
-                context.DrawRectangle(null, new Pen(AudioEditPalette.Amber, 1.5), new Rect(1, y + 1, HeaderWidth - 4, TrackHeight - 4));
+    internal Guid? SelectedTrackId => _selectedTrackId;
 
-            DrawHeaderButton(context, 4, y + 2, 52, 18, track.Mute ? "M" : "m", track.Mute);
-            DrawHeaderButton(context, 60, y + 2, 52, 18, track.Solo ? "S" : "s", track.Solo);
-            var name = new FormattedText(
-                track.Name,
-                System.Globalization.CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                new Typeface("Segoe UI Semibold"),
-                12,
-                Brushes.White);
-            context.DrawText(name, new Point(8, y + 28));
-            var hint = new FormattedText(
-                "click = target",
-                System.Globalization.CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"),
-                9,
-                new SolidColorBrush(Color.FromRgb(140, 150, 160)));
-            context.DrawText(hint, new Point(8, y + 46));
+    internal ArrangementTool CurrentTool => Tool;
 
-            foreach (var clip in track.Clips)
-            {
-                var x = HeaderWidth + clip.TimelineStart.TotalSeconds * PixelsPerSecond;
-                var w = Math.Max(8, clip.Duration.TotalSeconds * PixelsPerSecond - 2);
-                var rect = new Rect(x, y + 8, w, TrackHeight - 16);
-                var muted = track.Mute || (_project.Tracks.Any(tr => tr.Solo) && !track.Solo);
-                context.FillRectangle(
-                    new SolidColorBrush(muted ? Color.FromRgb(55, 60, 68) : Color.FromRgb(40, 90, 100)),
-                    rect);
-                if (_selectedClipId == clip.Id)
-                    context.DrawRectangle(null, new Pen(AudioEditPalette.Amber, 1.5), rect);
+    internal bool TryGetPeaks(Guid assetId, out float[] peaks) => _peakCache.TryGetValue(assetId, out peaks!);
 
-                if (Tool is ArrangementTool.Select)
-                {
-                    context.FillRectangle(AudioEditPalette.Amber, new Rect(rect.X, rect.Y, 3, rect.Height));
-                    context.FillRectangle(AudioEditPalette.Amber, new Rect(rect.Right - 3, rect.Y, 3, rect.Height));
-                }
+    void PaintSelectionBand(DrawingContext context, Rect bounds)
+    {
+        if (Selection is not { } sel)
+            return;
 
-                if (_peakCache.TryGetValue(clip.AssetId, out var peaks))
-                    DrawPeaks(context, peaks, rect.Deflate(4));
+        var x0 = HeaderWidth + sel.Start.TotalSeconds * PixelsPerSecond;
+        var x1 = HeaderWidth + sel.End.TotalSeconds * PixelsPerSecond;
+        context.FillRectangle(
+            new SolidColorBrush(Color.FromArgb(50, 255, 200, 80)),
+            new Rect(Math.Min(x0, x1), RulerHeight, Math.Abs(x1 - x0), bounds.Height - RulerHeight));
+    }
 
-                var asset = _project.FindAsset(clip.AssetId);
-                var label = new FormattedText(
-                    asset?.Name ?? "?",
-                    System.Globalization.CultureInfo.CurrentCulture,
-                    FlowDirection.LeftToRight,
-                    new Typeface("Segoe UI"),
-                    10,
-                    Brushes.White);
-                context.DrawText(label, new Point(x + 6, y + 12));
-            }
-        }
-
+    void PaintPlayhead(DrawingContext context, double height)
+    {
         var px = HeaderWidth + _playhead.TotalSeconds * PixelsPerSecond;
         context.DrawLine(
             new Pen(AudioEditPalette.Amber, 2),
             new Point(px, 0),
-            new Point(px, bounds.Height));
+            new Point(px, height));
     }
 
     void DrawRuler(DrawingContext context, double width)
@@ -222,7 +177,7 @@ public sealed class ArrangementTimelineControl : Control
         }
     }
 
-    static void DrawHeaderButton(DrawingContext context, double x, double y, double w, double h, string text, bool on)
+    internal static void DrawHeaderButton(DrawingContext context, double x, double y, double w, double h, string text, bool on)
     {
         context.FillRectangle(
             new SolidColorBrush(on ? Color.FromRgb(180, 120, 40) : Color.FromRgb(50, 58, 68)),
@@ -242,7 +197,7 @@ public sealed class ArrangementTimelineControl : Control
 
     int TrackIndexAt(double y) => (int)((y - RulerHeight) / TrackHeight);
 
-    static void DrawPeaks(DrawingContext context, float[] peaks, Rect rect)
+    internal static void DrawPeaks(DrawingContext context, float[] peaks, Rect rect)
     {
         var buckets = peaks.Length / 2;
         var mid = rect.Y + rect.Height * 0.5;
@@ -544,28 +499,6 @@ public sealed class ArrangementTimelineControl : Control
         clip.Duration = oDur - d;
     }
 
-    void DragTrimEnd(PointerGesture gesture, TimeSpan time)
-    {
-        if (gesture.ClipId is not { } clipId
-            || gesture.OriginStart is not { } oStart
-            || gesture.OriginDuration is not { } oDur
-            || gesture.OriginOffset is not { } oOff)
-            return;
-
-        var clip = _project!.FindClip(clipId);
-        if (clip is null)
-            return;
-
-        var asset = _project.FindAsset(clip.AssetId);
-        var maxDur = asset is null ? oDur : asset.Duration - oOff;
-        var newEnd = time < oStart + TimeSpan.FromMilliseconds(30)
-            ? oStart + TimeSpan.FromMilliseconds(30)
-            : time;
-        var newDur = newEnd - oStart;
-        if (newDur > maxDur)
-            newDur = maxDur;
-        clip.TimelineStart = oStart;
-        clip.SourceOffset = oOff;
-        clip.Duration = newDur;
-    }
+    void DragTrimEnd(PointerGesture gesture, TimeSpan time) =>
+        ArrangementClipTrimEnd.Apply(_project!, gesture, time);
 }

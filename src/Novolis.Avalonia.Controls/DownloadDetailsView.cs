@@ -118,7 +118,7 @@ public sealed class DownloadDetailsView : Border
         state.Foreground = StateBrush(item.State);
         state.FontWeight = FontWeight.SemiBold;
 
-        return BuildFields(
+        return DownloadDetailsFieldsGrid.Build(
             ("Status", state, false),
             ("Progress", DownloadDisplayFormatter.FormatProgress(item), false),
             ("Size", DownloadDisplayFormatter.FormatSizePair(item.CompletedBytes, item.TotalBytes), false),
@@ -131,7 +131,7 @@ public sealed class DownloadDetailsView : Border
 
     private static Control BuildMetadata(DownloadItem item)
     {
-        var fields = BuildFields(
+        var fields = DownloadDetailsFieldsGrid.Build(
             ("Content type", item.Metadata.ContentType, false),
             ("Protocol", item.Metadata.Protocol, false),
             ("Hash / infohash", item.Metadata.Hash, true),
@@ -240,43 +240,6 @@ public sealed class DownloadDetailsView : Border
         button.Classes.Add("action-button");
         button.Click += (_, _) => CommandRequested?.Invoke(item, command);
         return button;
-    }
-
-    private static Grid BuildFields(params (string Label, object? Value, bool Mono)[] fields)
-    {
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-            ColumnSpacing = GraphicalProfileColors.SectionGap,
-            RowSpacing = GraphicalProfileColors.ControlGap,
-        };
-
-        foreach (var (label, value, mono) in fields)
-        {
-            var row = grid.RowDefinitions.Count;
-            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            var labelText = CreateText(label, Profile.MutedResourceKey);
-            labelText.FontSize = GraphicalProfileColors.MetaSize;
-            var valueText = value is TextBlock existing
-                ? existing
-                : CreateText(
-                    DownloadDisplayFormatter.ValueOrPlaceholder(value?.ToString()),
-                    Profile.TextResourceKey);
-            valueText.TextWrapping = TextWrapping.Wrap;
-            if (mono)
-            {
-                valueText.FontFamily = Profile.MonoFont;
-            }
-
-            Grid.SetRow(labelText, row);
-            Grid.SetColumn(labelText, 0);
-            Grid.SetRow(valueText, row);
-            Grid.SetColumn(valueText, 1);
-            grid.Children.Add(labelText);
-            grid.Children.Add(valueText);
-        }
-
-        return grid;
     }
 
     private static TextBlock CreateText(string text, string resourceKey)

@@ -76,7 +76,7 @@ public sealed class GitCommitGraphView : UserControl
         var grid = (Grid)_root.Children[1];
         grid.IsVisible = true;
         _list.ItemsSource = model.Nodes.Select(n => new CommitRow(n, TipLabels(n, model))).ToList();
-        Paint(model);
+        GitCommitGraphPainter.Paint(_canvas, model, RowH, LaneW, Pad);
         if (_list.ItemCount > 0)
             _list.SelectedIndex = 0;
     }
@@ -100,61 +100,6 @@ public sealed class GitCommitGraphView : UserControl
             .Select(t => t.Name)
             .ToArray();
         return tips.Length == 0 ? "" : " " + string.Join(' ', tips.Select(t => $"[{t}]"));
-    }
-
-    void Paint(CommitGraphModel model)
-    {
-        _canvas.Children.Clear();
-        var laneCount = Math.Max(1, model.Lanes.Count);
-        _canvas.Width = Pad * 2 + laneCount * LaneW;
-        _canvas.Height = Math.Max(RowH, model.Nodes.Count * RowH + Pad);
-
-        var colors = new[]
-        {
-            Color.FromRgb(80, 180, 200),
-            Color.FromRgb(220, 160, 80),
-            Color.FromRgb(160, 120, 220),
-            Color.FromRgb(100, 200, 140),
-            Color.FromRgb(220, 100, 120),
-            Color.FromRgb(120, 160, 220),
-        };
-
-        foreach (var edge in model.Edges)
-        {
-            var from = model.Nodes.FirstOrDefault(n => n.Sha == edge.From);
-            var to = model.Nodes.FirstOrDefault(n => n.Sha == edge.To);
-            if (from is null || to is null)
-                continue;
-            var x1 = Pad + from.Lane * LaneW + LaneW / 2;
-            var y1 = Pad + from.Row * RowH + RowH / 2;
-            var x2 = Pad + to.Lane * LaneW + LaneW / 2;
-            var y2 = Pad + to.Row * RowH + RowH / 2;
-            var brush = new SolidColorBrush(colors[from.Lane % colors.Length]);
-            var midY = (y1 + y2) / 2;
-            _canvas.Children.Add(new Polyline
-            {
-                Points = new Points { new Point(x1, y1), new Point(x1, midY), new Point(x2, midY), new Point(x2, y2) },
-                Stroke = brush,
-                StrokeThickness = 1.5,
-            });
-        }
-
-        foreach (var n in model.Nodes)
-        {
-            var cx = Pad + n.Lane * LaneW + LaneW / 2;
-            var cy = Pad + n.Row * RowH + RowH / 2;
-            var color = colors[n.Lane % colors.Length];
-            _canvas.Children.Add(new Ellipse
-            {
-                Width = n.IsMerge ? 10 : 8,
-                Height = n.IsMerge ? 10 : 8,
-                Fill = new SolidColorBrush(color),
-                Stroke = Brushes.White,
-                StrokeThickness = 1,
-                [Canvas.LeftProperty] = cx - (n.IsMerge ? 5 : 4),
-                [Canvas.TopProperty] = cy - (n.IsMerge ? 5 : 4),
-            });
-        }
     }
 
     sealed class CommitRow

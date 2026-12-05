@@ -132,62 +132,78 @@ public sealed class CadDraft3DViewport : Control
         Focus();
         var p = e.GetPosition(this);
         var props = e.GetCurrentPoint(this).Properties;
-        var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-
-        if (props.IsMiddleButtonPressed || props.IsRightButtonPressed || (props.IsLeftButtonPressed && alt))
-        {
-            if (shift && props.IsMiddleButtonPressed)
-                _panning = true;
-            else
-                _orbiting = true;
-            _lastPointer = p;
-            e.Pointer.Capture(this);
-            e.Handled = true;
+        if (TryBeginOrbitOrPanOnPress(e, p, props))
             return;
-        }
 
         if (!props.IsLeftButtonPressed)
             return;
 
-        var eye = _orbit.BuildEyePosition();
-        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
-
         if (_dispatcher.ActiveTool == CadToolKind.Select)
         {
-            // Screen-space pick — never snap before hit-test (snap pulls the ray off the entity).
-            if (TryBeginGrip(p, vp))
-            {
-                e.Pointer.Capture(this);
-                InvalidateVisual();
-                e.Handled = true;
-                return;
-            }
+            HandleSelectToolPress(e, p);
+            return;
+        }
 
-            var entity = HitTestScreen(p, vp);
-            if (entity is not null)
-            {
-                _session.SelectedId = entity.Id;
-                _session.Notify();
-                _moving = true;
-                _moveEntityId = entity.Id;
-                _movePointerStart = p;
-                _lastPointer = p;
-                _moveBefore = EntityGeometrySnapshot.Capture(entity);
-                TryHitElevation(p, out _moveStartHit);
-                e.Pointer.Capture(this);
-            }
-            else
-            {
-                _session.SelectedId = null;
-                _session.Notify();
-            }
+        HandleDraftToolPress(e, p);
+    }
 
+    private bool TryBeginOrbitOrPanOnPress(PointerPressedEventArgs e, Point p, PointerPointProperties props)
+    {
+        var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (!props.IsMiddleButtonPressed && !props.IsRightButtonPressed && !(props.IsLeftButtonPressed && alt))
+            return false;
+
+        if (shift && props.IsMiddleButtonPressed)
+            _panning = true;
+        else
+            _orbiting = true;
+        _lastPointer = p;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        return true;
+    }
+
+    private void HandleSelectToolPress(PointerPressedEventArgs e, Point p)
+    {
+        var eye = _orbit.BuildEyePosition();
+        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        if (TryBeginGrip(p, vp))
+        {
+            e.Pointer.Capture(this);
             InvalidateVisual();
             e.Handled = true;
             return;
         }
 
+        var entity = HitTestScreen(p, vp);
+        if (entity is not null)
+            BeginMoveSelection(e, p, entity);
+        else
+        {
+            _session.SelectedId = null;
+            _session.Notify();
+        }
+
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    private void BeginMoveSelection(PointerPressedEventArgs e, Point p, CadEntity entity)
+    {
+        _session.SelectedId = entity.Id;
+        _session.Notify();
+        _moving = true;
+        _moveEntityId = entity.Id;
+        _movePointerStart = p;
+        _lastPointer = p;
+        _moveBefore = EntityGeometrySnapshot.Capture(entity);
+        TryHitElevation(p, out _moveStartHit);
+        e.Pointer.Capture(this);
+    }
+
+    private void HandleDraftToolPress(PointerPressedEventArgs e, Point p)
+    {
         if (!TryHitElevation(p, out var hit))
         {
             e.Handled = true;
@@ -298,7 +314,10 @@ public sealed class CadDraft3DViewport : Control
         var vp = BuildViewProjection(eye, target, size);
         var elev = _settings.Settings.DrawElevation;
 
-        DrawBoxGrid(context, vp, size, elev);
+        var gridExtent = CadDraft3DBoxGridExtent.Compute(_orbit.Distance, _settings.Settings.GridStep);
+        CadDraft3DBoxGridPainter.Draw(
+            context, vp, size, elev, gridExtent, _settings.Settings.GridStep,
+            GridFloorPen, GridMajorPen, GridVertPen);
         DrawLevelPlane(context, vp, size, elev);
 
         foreach (var entity in _session.Document.Entities)
@@ -318,40 +337,6 @@ public sealed class CadDraft3DViewport : Control
         DrawHud(context, size);
     }
 
-    private void DrawBoxGrid(DrawingContext context, Matrix4x4 vp, Size size, float elev)
-    {
-        var step = MathF.Max(0.05f, _settings.Settings.GridStep);
-        var extent = MathF.Max(8f, MathF.Ceiling(_orbit.Distance * 0.85f / step) * step);
-        extent = System.Math.Min(extent, 40f);
-        var y0 = elev;
-        var y1 = elev + MathF.Max(step * 4f, MathF.Min(12f, extent * 0.45f));
-
-        for (var x = -extent; x <= extent + 1e-4f; x += step)
-        {
-            var major = MathF.Abs(x % (step * 5f)) < step * 0.01f || MathF.Abs(x) < 1e-4f;
-            DrawWorldLine(context, vp, size, new Vector3(x, y0, -extent), new Vector3(x, y0, extent),
-                major ? GridMajorPen : GridFloorPen);
-        }
-
-        for (var z = -extent; z <= extent + 1e-4f; z += step)
-        {
-            var major = MathF.Abs(z % (step * 5f)) < step * 0.01f || MathF.Abs(z) < 1e-4f;
-            DrawWorldLine(context, vp, size, new Vector3(-extent, y0, z), new Vector3(extent, y0, z),
-                major ? GridMajorPen : GridFloorPen);
-        }
-
-        var majorStep = step * 5f;
-        for (var x = -extent; x <= extent + 1e-4f; x += majorStep)
-        {
-            for (var z = -extent; z <= extent + 1e-4f; z += majorStep)
-                DrawWorldLine(context, vp, size, new Vector3(x, y0, z), new Vector3(x, y1, z), GridVertPen);
-        }
-
-        DrawWorldLine(context, vp, size, new Vector3(-extent, y1, -extent), new Vector3(extent, y1, -extent), GridVertPen);
-        DrawWorldLine(context, vp, size, new Vector3(extent, y1, -extent), new Vector3(extent, y1, extent), GridVertPen);
-        DrawWorldLine(context, vp, size, new Vector3(extent, y1, extent), new Vector3(-extent, y1, extent), GridVertPen);
-        DrawWorldLine(context, vp, size, new Vector3(-extent, y1, extent), new Vector3(-extent, y1, -extent), GridVertPen);
-    }
 
     private void DrawLevelPlane(DrawingContext context, Matrix4x4 vp, Size size, float elev)
     {
@@ -392,7 +377,7 @@ public sealed class CadDraft3DViewport : Control
                 DrawCircleEntity(context, vp, size, entity, pen);
                 break;
             case "box" when entity.Center is not null && entity.HalfExtents is { Length: >= 3 }:
-                DrawBoxEntity(context, vp, size, entity, pen);
+                CadDraft3DBoxWirePainter.Draw(context, vp, size, entity, pen);
                 break;
             case "sphere" when entity.Center is not null:
                 DrawSphereEntity(context, vp, size, entity, pen);
@@ -451,28 +436,6 @@ public sealed class CadDraft3DViewport : Control
         }
     }
 
-    private static void DrawBoxEntity(DrawingContext context, Matrix4x4 vp, Size size, CadEntity entity, IPen pen)
-    {
-        var c = CadVec.To(entity.Center!);
-        var hx = entity.HalfExtents![0];
-        var hy = entity.HalfExtents[1];
-        var hz = entity.HalfExtents[2];
-        var corners = new Vector3[8];
-        var n = 0;
-        for (var iy = -1; iy <= 1; iy += 2)
-        for (var iz = -1; iz <= 1; iz += 2)
-        for (var ix = -1; ix <= 1; ix += 2)
-            corners[n++] = c + new Vector3(ix * hx, iy * hy, iz * hz);
-
-        int[] edges =
-        [
-            0, 1, 1, 3, 3, 2, 2, 0,
-            4, 5, 5, 7, 7, 6, 6, 4,
-            0, 4, 1, 5, 2, 6, 3, 7,
-        ];
-        for (var i = 0; i < edges.Length; i += 2)
-            DrawWorldLine(context, vp, size, corners[edges[i]], corners[edges[i + 1]], pen);
-    }
 
     private static void DrawSphereEntity(DrawingContext context, Matrix4x4 vp, Size size, CadEntity entity, IPen pen)
     {
@@ -574,12 +537,8 @@ public sealed class CadDraft3DViewport : Control
         Size size,
         Vector3 a,
         Vector3 b,
-        IPen pen)
-    {
-        if (!TryProject(vp, size, a, out var sa) || !TryProject(vp, size, b, out var sb))
-            return;
-        context.DrawLine(pen, sa, sb);
-    }
+        IPen pen) =>
+        CadDraft3DWorldLine.Draw(context, vp, size, a, b, pen);
 
     private Matrix4x4 BuildViewProjection(Vector3 eye, Vector3 target, Size size)
     {
@@ -593,20 +552,8 @@ public sealed class CadDraft3DViewport : Control
         return view * proj;
     }
 
-    private static bool TryProject(Matrix4x4 vp, Size size, Vector3 world, out Point screen)
-    {
-        screen = default;
-        var clip = Vector4.Transform(new Vector4(world, 1f), vp);
-        if (clip.W <= 1e-5f)
-            return false;
-        var ndc = new Vector3(clip.X, clip.Y, clip.Z) / clip.W;
-        if (ndc.Z < -1.05f || ndc.Z > 1.05f)
-            return false;
-        var x = (ndc.X * 0.5f + 0.5f) * size.Width;
-        var y = (1f - (ndc.Y * 0.5f + 0.5f)) * size.Height;
-        screen = new Point(x, y);
-        return true;
-    }
+    private static bool TryProject(Matrix4x4 vp, Size size, Vector3 world, out Point screen) =>
+        CadDraft3DProjection.TryProject(vp, size, world, out screen);
 
     private bool TryHitElevation(Point screen, out Vector3 hit) =>
         CadModelPick.TryHitElevationPlane(
@@ -806,45 +753,11 @@ public sealed class CadDraft3DViewport : Control
         }
     }
 
-    private static void ResizeBoxAxisX(CadEntity entity, Vector3 world, bool min)
-    {
-        var c = CadVec.To(entity.Center!);
-        var he = entity.HalfExtents!;
-        if (min)
-        {
-            var maxX = c.X + he[0];
-            var newHx = MathF.Max(0.05f, (maxX - world.X) * 0.5f);
-            he[0] = newHx;
-            entity.Center = CadVec.Xyz(maxX - newHx, c.Y, c.Z);
-        }
-        else
-        {
-            var minX = c.X - he[0];
-            var newHx = MathF.Max(0.05f, (world.X - minX) * 0.5f);
-            he[0] = newHx;
-            entity.Center = CadVec.Xyz(minX + newHx, c.Y, c.Z);
-        }
-    }
+    private static void ResizeBoxAxisX(CadEntity entity, Vector3 world, bool min) =>
+        CadBoxAxisResizer.ResizeX(entity, world, min);
 
-    private static void ResizeBoxAxisZ(CadEntity entity, Vector3 world, bool min)
-    {
-        var c = CadVec.To(entity.Center!);
-        var he = entity.HalfExtents!;
-        if (min)
-        {
-            var maxZ = c.Z + he[2];
-            var newHz = MathF.Max(0.05f, (maxZ - world.Z) * 0.5f);
-            he[2] = newHz;
-            entity.Center = CadVec.Xyz(c.X, c.Y, maxZ - newHz);
-        }
-        else
-        {
-            var minZ = c.Z - he[2];
-            var newHz = MathF.Max(0.05f, (world.Z - minZ) * 0.5f);
-            he[2] = newHz;
-            entity.Center = CadVec.Xyz(c.X, c.Y, minZ + newHz);
-        }
-    }
+    private static void ResizeBoxAxisZ(CadEntity entity, Vector3 world, bool min) =>
+        CadBoxAxisResizer.ResizeZ(entity, world, min);
 
     private CadEntity? HitTestScreen(Point screen, Matrix4x4 vp)
     {
@@ -870,78 +783,8 @@ public sealed class CadDraft3DViewport : Control
         return best;
     }
 
-    private static float ScreenDistanceToEntity(CadEntity entity, Point screen, Matrix4x4 vp, Size size)
-    {
-        var best = float.MaxValue;
-        switch (entity.Kind.ToLowerInvariant())
-        {
-            case "line" or "wall" or "dimension" when entity.A is not null && entity.B is not null:
-                best = System.Math.Min(best, ScreenDistSegment(screen, vp, size, CadVec.To(entity.A), CadVec.To(entity.B)));
-                break;
-            case "rect" when entity.A is not null && entity.B is not null:
-            {
-                var a = CadVec.To(entity.A);
-                var b = CadVec.To(entity.B);
-                var p0 = new Vector3(a.X, a.Y, a.Z);
-                var p1 = new Vector3(b.X, a.Y, a.Z);
-                var p2 = new Vector3(b.X, a.Y, b.Z);
-                var p3 = new Vector3(a.X, a.Y, b.Z);
-                best = System.Math.Min(best, ScreenDistSegment(screen, vp, size, p0, p1));
-                best = System.Math.Min(best, ScreenDistSegment(screen, vp, size, p1, p2));
-                best = System.Math.Min(best, ScreenDistSegment(screen, vp, size, p2, p3));
-                best = System.Math.Min(best, ScreenDistSegment(screen, vp, size, p3, p0));
-                break;
-            }
-            case "circle" when entity.Center is not null:
-            {
-                var c = CadVec.To(entity.Center);
-                if (TryProject(vp, size, c, out var cs))
-                    best = System.Math.Min(best, (float)Point.Distance(screen, cs));
-                for (var i = 0; i < 16; i++)
-                {
-                    var ang = i / 16f * MathF.PI * 2f;
-                    var pt = c + new Vector3(MathF.Cos(ang) * entity.Radius, 0, MathF.Sin(ang) * entity.Radius);
-                    if (TryProject(vp, size, pt, out var s))
-                        best = System.Math.Min(best, (float)Point.Distance(screen, s));
-                }
-
-                break;
-            }
-            default:
-                foreach (var pt in CadVec.EnumerateWorldPoints(entity))
-                {
-                    if (TryProject(vp, size, pt, out var s))
-                        best = System.Math.Min(best, (float)Point.Distance(screen, s));
-                }
-
-                break;
-        }
-
-        return best;
-    }
-
-    private static float ScreenDistSegment(Point screen, Matrix4x4 vp, Size size, Vector3 a, Vector3 b)
-    {
-        if (!TryProject(vp, size, a, out var sa) || !TryProject(vp, size, b, out var sb))
-            return float.MaxValue;
-        return DistPointSeg2D(screen, sa, sb);
-    }
-
-    private static float DistPointSeg2D(Point p, Point a, Point b)
-    {
-        var abx = b.X - a.X;
-        var aby = b.Y - a.Y;
-        var len2 = abx * abx + aby * aby;
-        if (len2 < 1e-8)
-            return (float)Point.Distance(p, a);
-        var t = ((p.X - a.X) * abx + (p.Y - a.Y) * aby) / len2;
-        t = System.Math.Clamp(t, 0, 1);
-        var qx = a.X + abx * t;
-        var qy = a.Y + aby * t;
-        var dx = p.X - qx;
-        var dy = p.Y - qy;
-        return (float)MathF.Sqrt((float)(dx * dx + dy * dy));
-    }
+    private static float ScreenDistanceToEntity(CadEntity entity, Point screen, Matrix4x4 vp, Size size) =>
+        CadDraft3DEntityScreenDistance.Measure(entity, screen, vp, size);
 
     private static IEnumerable<(GripKind Kind, Vector3 World)> EnumerateGrips(CadEntity entity)
     {

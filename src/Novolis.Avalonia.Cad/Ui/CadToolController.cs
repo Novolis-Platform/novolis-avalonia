@@ -136,27 +136,7 @@ public sealed class CadToolController
         if (_dispatcher.ActiveTool != CadToolKind.Spline || _points.Count < 2)
             return false;
 
-        var fit = _points.ToList();
-        if (closed && fit.Count >= 3)
-        {
-            // Ensure last equals first for a closed loop.
-            fit[^1] = fit[0];
-        }
-
-        var (degree, controls, knots, weights) = NurbsCurve.FromFitPoints(fit);
-        _dispatcher.EmitAdd(new CadEntity
-        {
-            Name = "Spline",
-            Kind = "spline",
-            Degree = degree,
-            ControlPoints = controls.Select(CadVec.From).ToList(),
-            Knots = knots,
-            Weights = weights,
-            FitPoints = fit.Select(CadVec.From).ToList(),
-            Closed = closed,
-            Periodic = closed,
-            Normal = [0f, 1f, 0f],
-        }, keepTool: false);
+        _dispatcher.EmitAdd(CadSplineEntityFactory.FromFitPoints(_points, closed), keepTool: false);
         _points.Clear();
         _closeSplineHint = false;
         Changed?.Invoke();
@@ -324,72 +304,14 @@ public sealed class CadToolController
     private Vector3 ApplyElevation(Vector3 world) =>
         new(world.X, _settings.Settings.DrawElevation, world.Z);
 
-    public void DrawPreview(DrawingContext context, Func<Vector3, Point> worldToScreen, double pixelsPerMeter)
-    {
-        var pen = new Pen(new SolidColorBrush(Color.FromArgb(200, 120, 200, 255)), 1.5, dashStyle: DashStyle.Dash);
-        var closePen = new Pen(new SolidColorBrush(Color.FromArgb(220, 80, 220, 140)), 2);
-
-        if (_dispatcher.ActiveTool == CadToolKind.Spline && _points.Count > 0)
-        {
-            var previewWorld = _hover is { } h
-                ? (_closeSplineHint ? _points.Append(_points[0]).ToList() : _points.Append(ApplyElevation(h)).ToList())
-                : _points;
-            if (previewWorld.Count >= 2)
-            {
-                var (degree, controls, knots, weights) = NurbsCurve.FromFitPoints(previewWorld);
-                var samples = NurbsCurve.Tessellate(degree, controls, knots, weights, 48);
-                var usePen = _closeSplineHint ? closePen : pen;
-                for (var i = 1; i < samples.Length; i++)
-                    context.DrawLine(usePen, worldToScreen(samples[i - 1]), worldToScreen(samples[i]));
-            }
-
-            foreach (var p in _points)
-            {
-                var s = worldToScreen(p);
-                context.DrawEllipse(Brushes.DeepSkyBlue, null, s, 3.5, 3.5);
-            }
-
-            if (_points.Count > 0)
-            {
-                var first = worldToScreen(_points[0]);
-                var r = System.Math.Max(6, 10);
-                context.DrawEllipse(null, _closeSplineHint ? closePen : pen, first, r, r);
-            }
-
-            return;
-        }
-
-        if (_points.Count == 0 || _hover is null)
-            return;
-
-        var a = _points[0];
-        var b = ApplyElevation(_hover.Value);
-        switch (_dispatcher.ActiveTool)
-        {
-            case CadToolKind.Line:
-                context.DrawLine(pen, worldToScreen(a), worldToScreen(b));
-                break;
-            case CadToolKind.Circle:
-            {
-                var c = worldToScreen(a);
-                var r = Vector3.Distance(
-                    new Vector3(a.X, 0, a.Z),
-                    new Vector3(b.X, 0, b.Z)) * pixelsPerMeter;
-                context.DrawEllipse(null, pen, c, r, r);
-                break;
-            }
-            case CadToolKind.Rect:
-            {
-                var p0 = worldToScreen(a);
-                var p1 = worldToScreen(new Vector3(b.X, a.Y, a.Z));
-                var p2 = worldToScreen(b);
-                var p3 = worldToScreen(new Vector3(a.X, a.Y, b.Z));
-                context.DrawLine(pen, p0, p1);
-                context.DrawLine(pen, p1, p2);
-                context.DrawLine(pen, p2, p3);
-                context.DrawLine(pen, p3, p0);
-                break;
-            }
-        }
-    }
+    public void DrawPreview(DrawingContext context, Func<Vector3, Point> worldToScreen, double pixelsPerMeter) =>
+        CadToolPreviewPainter.Draw(
+            context,
+            worldToScreen,
+            pixelsPerMeter,
+            _dispatcher.ActiveTool,
+            _points,
+            _hover,
+            _closeSplineHint,
+            _settings.Settings.DrawElevation);
 }

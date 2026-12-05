@@ -198,13 +198,8 @@ internal sealed class RaylibHostSession : IDisposable
     private HostRenderRequestKind CollectWork(CancellationToken cancellationToken)
     {
         var resize = false;
-        while (_requestChannel.Reader.TryRead(out var pending))
-        {
-            if (pending.Kind == HostRenderRequestKind.Shutdown)
-                return HostRenderRequestKind.Shutdown;
-            if (pending.Kind == HostRenderRequestKind.Resize)
-                resize = true;
-        }
+        if (RaylibHostWorkCollector.DrainPending(_requestChannel.Reader, ref resize, out var immediate))
+            return immediate;
 
         if (resize)
             return HostRenderRequestKind.Resize;
@@ -214,20 +209,15 @@ internal sealed class RaylibHostSession : IDisposable
         try
         {
             _requestChannel.Reader.WaitToReadAsync(timeoutCts.Token).AsTask().GetAwaiter().GetResult();
-            while (_requestChannel.Reader.TryRead(out var pending))
-            {
-                if (pending.Kind == HostRenderRequestKind.Shutdown)
-                    return HostRenderRequestKind.Shutdown;
-                if (pending.Kind == HostRenderRequestKind.Resize)
-                    resize = true;
-            }
+            if (RaylibHostWorkCollector.DrainPending(_requestChannel.Reader, ref resize, out immediate))
+                return immediate;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             // Idle refresh.
         }
 
-        return resize ? HostRenderRequestKind.Resize : HostRenderRequestKind.Redraw;
+        return RaylibHostWorkCollector.ResolveKind(resize);
     }
 
     private static Exception Unwrap(Exception ex) =>

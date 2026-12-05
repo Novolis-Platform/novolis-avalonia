@@ -86,25 +86,7 @@ public sealed class CadSessionServiceExtendedTests
         var (doc, _, cad) = Create(out var root);
         try
         {
-            var path = Path.Combine(root, "saved.cadjson");
-            cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.New });
-            var before = doc.Document.Entities.Count;
-
-            var box = new CadEntity { Kind = "box", Center = [0f, 0f, 0f], HalfExtents = [0.5f, 0.5f, 0.5f] };
-            cad.Bus.Execute(new AddEntityCommand(box));
-            doc.SelectedId = box.Id;
-
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Save, Path = path }).Ok).IsTrue();
-            await Assert.That(File.Exists(path)).IsTrue();
-
-            cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.DeleteSelection });
-            await Assert.That(doc.Document.Entities.Any(e => e.Id == box.Id)).IsFalse();
-
-            cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Undo });
-            await Assert.That(doc.Document.Entities.Any(e => e.Id == box.Id)).IsTrue();
-
-            cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Open, Path = path });
-            await Assert.That(doc.Document.Entities.Count).IsGreaterThanOrEqualTo(before);
+            await CadSessionSaveOpenScenario.RunAsync(doc, cad, root);
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { /* ignore */ } }
     }
@@ -259,27 +241,7 @@ public sealed class CadSessionServiceExtendedTests
         var (doc, _, cad) = Create(out var root);
         try
         {
-            var entityId = doc.Document.Entities[0].Id;
-            var hierarchy = new CadHierarchyRegistry { RootId = "DOC" };
-            hierarchy.RegisterAssembly(new CadHierarchyAssembly(AssemblyId.Of("DOC"), "Document"));
-            hierarchy.RegisterPart(new CadHierarchyPart(
-                PartId.Of("PART-BASELINE"),
-                AssemblyId.Of("DOC"),
-                "Baseline",
-                entityId));
-            doc.BindHierarchy(hierarchy);
-            cad.ExportRoot = Path.Combine(root, "drawings");
-
-            var result = cad.Execute(new CadCommandDto
-            {
-                ActionId = CadSessionActionIds.DrawSubject,
-                SubjectId = "PART-BASELINE",
-            });
-
-            await Assert.That(result.Ok).IsTrue();
-            await Assert.That(result.Paths).IsNotNull();
-            await Assert.That(File.Exists(result.Paths![0])).IsTrue();
-            await Assert.That(File.ReadAllText(result.Paths[0])).Contains("PART-BASELINE", StringComparison.Ordinal);
+            await CadSessionDrawSubjectScenario.RunAsync(doc, cad, root);
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { /* ignore */ } }
     }
@@ -290,22 +252,7 @@ public sealed class CadSessionServiceExtendedTests
         var (doc, _, cad) = Create(out var root);
         try
         {
-            var box = new CadEntity { Kind = "box", Center = [0f, 0f, 0f], HalfExtents = [0.5f, 0.5f, 0.5f] };
-            cad.Bus.Execute(new AddEntityCommand(box));
-            doc.SelectedId = box.Id;
-
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Split, SourceId = box.Id }).Ok).IsTrue();
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Group, MemberIds = [box.Id] }).Ok).IsTrue();
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Connect, MemberIds = [box.Id], Mode = "group" }).Ok).IsTrue();
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.AddMaterial }).Ok).IsTrue();
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.AddCamera }).Ok).IsTrue();
-
-            var mesh = cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.MeshFromSolid, SourceId = box.Id });
-            await Assert.That(mesh.Ok).IsTrue();
-            var meshEntity = doc.Document.Entities.First(e => e.Kind == "meshFromSolid");
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Weld, SourceId = meshEntity.Id }).Ok).IsTrue();
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Optimize, SourceId = meshEntity.Id }).Ok).IsTrue();
-            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Bridge, SourceId = meshEntity.Id }).Ok).IsTrue();
+            await CadSessionModelingBridgeScenario.RunAsync(doc, cad);
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { /* ignore */ } }
     }

@@ -100,14 +100,7 @@ public static class ShipObjectToolStrip
             if (deckBox.Value is { } v)
                 session.SetActiveDeck((int)v);
         };
-        session.Changed += () =>
-        {
-            deckBox.IsEnabled = session.HasShip;
-            deckBox.Maximum = System.Math.Max(0, session.Design.Decks.Count - 1);
-            deckBox.Value = session.ActiveDeckIndex;
-            undo.IsEnabled = session.HasShip;
-            RefreshHighlight();
-        };
+        ShipObjectToolStripSessionBinder.SubscribeSessionChanged(session, deckBox, undo, RefreshHighlight);
 
         row.Children.Add(new TextBlock
         {

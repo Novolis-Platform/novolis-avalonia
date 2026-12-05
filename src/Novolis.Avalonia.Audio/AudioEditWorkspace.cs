@@ -418,50 +418,32 @@ public sealed class AudioEditWorkspace : Border, IDisposable
         Refresh();
     }
 
-    void OnKeyDown(object? sender, KeyEventArgs e)
+    void OnKeyDown(object? sender, KeyEventArgs e) => AudioEditWorkspaceKeyRouter.TryHandle(this, e);
+
+    internal Guid? SelectedClipId => _selectedClipId;
+
+    internal void RequestDeleteClip(Guid id) => OnDeleteClip(id);
+
+    internal void RequestTogglePlayback() => TogglePlayback();
+
+    internal void TryUndo()
     {
-        if (e.Key == Key.Space)
-        {
-            TogglePlayback();
-            e.Handled = true;
+        if (!_history.Undo(Project))
             return;
-        }
 
-        if (e.Key == Key.Delete || e.Key == Key.Back)
-        {
-            if (_selectedClipId is { } id)
-            {
-                OnDeleteClip(id);
-                e.Handled = true;
-            }
+        _selectedClipId = null;
+        Refresh();
+        _status.Text = "Undo";
+    }
 
+    internal void TryRedo()
+    {
+        if (!_history.Redo(Project))
             return;
-        }
 
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.Z)
-        {
-            if (_history.Undo(Project))
-            {
-                _selectedClipId = null;
-                Refresh();
-                _status.Text = "Undo";
-            }
-
-            e.Handled = true;
-            return;
-        }
-
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.Y)
-        {
-            if (_history.Redo(Project))
-            {
-                _selectedClipId = null;
-                Refresh();
-                _status.Text = "Redo";
-            }
-
-            e.Handled = true;
-        }
+        _selectedClipId = null;
+        Refresh();
+        _status.Text = "Redo";
     }
 
     Guid? ResolveSelectedAssetId()

@@ -22,19 +22,7 @@ public static class ShipAirtightOverlay
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(topology);
-        foreach (var space in ShipCad.Spaces(document))
-        {
-            var c = SpaceFill(space, topology);
-            space.Color = [c.R / 255f, c.G / 255f, c.B / 255f];
-        }
-
-        foreach (var oid in topology.OrphanOpeningIds)
-        {
-            var opening = document.Entities.FirstOrDefault(e => e.Id == oid);
-            if (opening is null)
-                continue;
-            var c = OrphanOpening;
-            opening.Color = [c.R / 255f, c.G / 255f, c.B / 255f];
-        }
+        ShipAirtightSpacePainter.PaintSpaces(document, topology);
+        ShipAirtightSpacePainter.PaintOrphanOpenings(document, topology);
     }
 }

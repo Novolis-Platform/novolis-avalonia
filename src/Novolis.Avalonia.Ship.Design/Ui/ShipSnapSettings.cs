@@ -56,12 +56,7 @@ public static class ShipSnapSettings
             session.Notify();
         };
 
-        session.Changed += () =>
-        {
-            ortho.IsChecked = session.OrthoLocked;
-            ang15.IsChecked = session.AngleLockEnabled;
-            snap.IsChecked = session.SnapEnabled;
-        };
+        _ = ShipSnapSettingsSessionBinder.Subscribe(session, ortho, ang15, snap);
 
         var row = new StackPanel
         {

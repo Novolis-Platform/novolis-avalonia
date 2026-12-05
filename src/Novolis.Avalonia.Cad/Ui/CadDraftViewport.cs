@@ -307,41 +307,14 @@ public sealed class CadDraftViewport : Control
             new Point(x1, y - 20));
     }
 
-    private void DrawGrid(DrawingContext context)
-    {
-        var step = System.Math.Max(0.05f, _settings.Settings.GridStep);
-        var majorEvery = 5;
-        var topLeft = ScreenToWorld(new Point(0, 0));
-        var bottomRight = ScreenToWorld(new Point(Bounds.Width, Bounds.Height));
-        var minX = System.Math.Min(topLeft.X, bottomRight.X);
-        var maxX = System.Math.Max(topLeft.X, bottomRight.X);
-        var minZ = System.Math.Min(topLeft.Z, bottomRight.Z);
-        var maxZ = System.Math.Max(topLeft.Z, bottomRight.Z);
-
-        var startX = System.Math.Floor(minX / step) * step;
-        var startZ = System.Math.Floor(minZ / step) * step;
-        var minor = new Pen(new SolidColorBrush(Color.FromRgb(40, 44, 50)), 1);
-        var major = new Pen(new SolidColorBrush(Color.FromRgb(55, 60, 70)), 1);
-        var axis = new Pen(new SolidColorBrush(Color.FromRgb(90, 120, 160)), 1.5);
-
-        for (var x = startX; x <= maxX + step; x += step)
-        {
-            var i = (int)System.Math.Round(x / step);
-            var pen = System.Math.Abs(x) < step * 0.01 ? axis : (i % majorEvery == 0 ? major : minor);
-            var a = WorldToScreen(new Vector3((float)x, 0, (float)minZ));
-            var b = WorldToScreen(new Vector3((float)x, 0, (float)maxZ));
-            context.DrawLine(pen, a, b);
-        }
-
-        for (var z = startZ; z <= maxZ + step; z += step)
-        {
-            var i = (int)System.Math.Round(z / step);
-            var pen = System.Math.Abs(z) < step * 0.01 ? axis : (i % majorEvery == 0 ? major : minor);
-            var a = WorldToScreen(new Vector3((float)minX, 0, (float)z));
-            var b = WorldToScreen(new Vector3((float)maxX, 0, (float)z));
-            context.DrawLine(pen, a, b);
-        }
-    }
+    private void DrawGrid(DrawingContext context) =>
+        CadDraftPlanGridPainter.Draw(
+            context,
+            Bounds.Width,
+            Bounds.Height,
+            _settings.Settings.GridStep,
+            ScreenToWorld,
+            WorldToScreen);
 
     private void DrawEntity(DrawingContext context, CadEntity entity, bool selected, bool dimmed)
     {
@@ -595,45 +568,11 @@ public sealed class CadDraftViewport : Control
         }
     }
 
-    private static void ResizePlanBoxAxisX(CadEntity entity, Vector3 world, bool min)
-    {
-        var c = CadVec.To(entity.Center!);
-        var he = entity.HalfExtents!;
-        if (min)
-        {
-            var maxX = c.X + he[0];
-            var newHx = System.Math.Max(0.05f, (maxX - world.X) * 0.5f);
-            he[0] = newHx;
-            entity.Center = CadVec.Xyz(maxX - newHx, c.Y, c.Z);
-        }
-        else
-        {
-            var minX = c.X - he[0];
-            var newHx = System.Math.Max(0.05f, (world.X - minX) * 0.5f);
-            he[0] = newHx;
-            entity.Center = CadVec.Xyz(minX + newHx, c.Y, c.Z);
-        }
-    }
+    private static void ResizePlanBoxAxisX(CadEntity entity, Vector3 world, bool min) =>
+        CadBoxAxisResizer.ResizeX(entity, world, min);
 
-    private static void ResizePlanBoxAxisZ(CadEntity entity, Vector3 world, bool min)
-    {
-        var c = CadVec.To(entity.Center!);
-        var he = entity.HalfExtents!;
-        if (min)
-        {
-            var maxZ = c.Z + he[2];
-            var newHz = System.Math.Max(0.05f, (maxZ - world.Z) * 0.5f);
-            he[2] = newHz;
-            entity.Center = CadVec.Xyz(c.X, c.Y, maxZ - newHz);
-        }
-        else
-        {
-            var minZ = c.Z - he[2];
-            var newHz = System.Math.Max(0.05f, (world.Z - minZ) * 0.5f);
-            he[2] = newHz;
-            entity.Center = CadVec.Xyz(c.X, c.Y, minZ + newHz);
-        }
-    }
+    private static void ResizePlanBoxAxisZ(CadEntity entity, Vector3 world, bool min) =>
+        CadBoxAxisResizer.ResizeZ(entity, world, min);
 
     private static IEnumerable<(GripKind Kind, Vector3 World)> EnumerateGrips(CadEntity entity)
     {

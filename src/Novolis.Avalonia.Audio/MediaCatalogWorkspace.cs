@@ -277,28 +277,19 @@ public sealed class MediaCatalogWorkspace : Border
         _selectedItem = idx >= 0 && idx < list.Count ? list[idx] : null;
         if (_selectedItem is null)
         {
-            _detail.Text = "";
+            SetDetailText("");
             return;
         }
 
-        var i = _selectedItem;
-        _detail.Text =
-            $"{i.Title}\n{i.ArtistOrSource}\nLicense: {i.License.Name}\n" +
-            $"Download: {(i.CanDownload ? "allowed" : "blocked / inspiration")}\n" +
-            $"Tags: {string.Join(", ", i.Tags)}\n" +
-            (i.Notes ?? "") +
-            (string.IsNullOrEmpty(i.DownloadUrl) ? "" : $"\nURL: {i.DownloadUrl}");
-
-        foreach (var (id, box) in _transformBoxes)
-        {
-            var step = _hub.Pipeline.Steps.FirstOrDefault(s => s.Id == id);
-            box.IsEnabled = step is not null && _selectedItem is not null && step.AppliesTo(_selectedItem);
-            if (!box.IsEnabled)
-                box.IsChecked = false;
-            else if (box.IsChecked != true && step is not null)
-                box.IsChecked = true;
-        }
+        MediaCatalogSelectionPresenter.ApplyDetailText(this, _selectedItem);
+        MediaCatalogSelectionPresenter.SyncTransformBoxes(this, _selectedItem);
     }
+
+    internal void SetDetailText(string text) => _detail.Text = text;
+
+    internal IReadOnlyDictionary<string, CheckBox> TransformBoxes => _transformBoxes;
+
+    internal MediaTransformPipeline TransformPipeline => _hub.Pipeline;
 
     async Task MapInspirationAsync()
     {

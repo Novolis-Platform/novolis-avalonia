@@ -304,22 +304,9 @@ public sealed class TorrentSessionPanel : Border, IDisposable
         const int chunk = 64 * 1024;
         using var sa = File.OpenRead(a);
         using var sb = File.OpenRead(b);
-        return ChunkEqual(sa, sb, 0, chunk)
-               && ChunkEqual(sa, sb, Math.Max(0, fa.Length / 2 - chunk / 2), chunk)
-               && ChunkEqual(sa, sb, Math.Max(0, fa.Length - chunk), chunk);
-    }
-
-    static bool ChunkEqual(Stream a, Stream b, long offset, int length)
-    {
-        length = (int)Math.Min(length, a.Length - offset);
-        if (length <= 0) return true;
-        var ba = new byte[length];
-        var bb = new byte[length];
-        a.Position = offset;
-        b.Position = offset;
-        a.ReadExactly(ba);
-        b.ReadExactly(bb);
-        return ba.AsSpan().SequenceEqual(bb);
+        return TorrentStreamChunkComparer.EqualAt(sa, sb, 0, chunk)
+               && TorrentStreamChunkComparer.EqualAt(sa, sb, Math.Max(0, fa.Length / 2 - chunk / 2), chunk)
+               && TorrentStreamChunkComparer.EqualAt(sa, sb, Math.Max(0, fa.Length - chunk), chunk);
     }
 
     /// <summary>Stops the active session.</summary>

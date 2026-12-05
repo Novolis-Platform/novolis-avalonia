@@ -398,69 +398,20 @@ public sealed class MapControl : Control
     {
         ArgumentNullException.ThrowIfNull(coordinates);
         var points = coordinates.ToArray();
-        if (points.Length == 0 || Bounds.Width <= 0 || Bounds.Height <= 0)
+        if (!MapFitToContentCalculator.TryComputeViewport(
+                Bounds.Width,
+                Bounds.Height,
+                points,
+                paddingPixels,
+                out var computed))
             return;
 
-        var minLatitude = points.Min(point => point.Latitude);
-        var maxLatitude = points.Max(point => point.Latitude);
-        var (centerLongitude, longitudeSpan) = LongitudeFrame(points);
-        var center = new GeoCoordinate(
-            (minLatitude + maxLatitude) / 2,
-            centerLongitude);
-        var latitudeSpan = global::System.Math.Max(0.00001, maxLatitude - minLatitude);
-        var usableWidth = global::System.Math.Max(64, Bounds.Width - paddingPixels * 2);
-        var usableHeight = global::System.Math.Max(64, Bounds.Height - paddingPixels * 2);
-        var zoomByLongitude = global::System.Math.Log(
-            usableWidth * 360 / (MapViewportTransform.TileSizePixels * longitudeSpan),
-            2);
-        var zoomByLatitude = global::System.Math.Log(
-            usableHeight * 170 / (MapViewportTransform.TileSizePixels * latitudeSpan),
-            2);
         SetViewport(
-            center,
+            computed.Center,
             global::System.Math.Clamp(
-                global::System.Math.Min(zoomByLongitude, zoomByLatitude),
+                computed.Zoom,
                 MapViewport.MinimumZoom,
                 MapViewport.MaximumZoom));
-    }
-
-    static (double Center, double Span) LongitudeFrame(IReadOnlyList<GeoCoordinate> points)
-    {
-        var longitudes = points
-            .Select(point => point.Longitude < 0 ? point.Longitude + 360 : point.Longitude)
-            .OrderBy(longitude => longitude)
-            .ToArray();
-        if (longitudes.Length == 1)
-            return (NormalizeLongitude(longitudes[0]), 0.00001);
-
-        var largestGap = -1d;
-        var largestGapIndex = 0;
-        for (var index = 0; index < longitudes.Length; index++)
-        {
-            var next = index + 1 < longitudes.Length
-                ? longitudes[index + 1]
-                : longitudes[0] + 360;
-            var gap = next - longitudes[index];
-            if (gap > largestGap)
-            {
-                largestGap = gap;
-                largestGapIndex = index;
-            }
-        }
-
-        var start = longitudes[(largestGapIndex + 1) % longitudes.Length];
-        var span = global::System.Math.Clamp(360 - largestGap, 0.00001, 360);
-        return (NormalizeLongitude(start + span / 2), span);
-    }
-
-    static double NormalizeLongitude(double longitude)
-    {
-        var normalized = longitude % 360;
-        if (normalized > 180)
-            normalized -= 360;
-        if (normalized < -180)
-            normalized += 360;
-        return normalized;
     }
 
     /// <summary>Returns the current screen/geographic transform.</summary>
@@ -634,27 +585,7 @@ public sealed class MapControl : Control
     bool IsSelected(MapOverlayKind kind, string id) =>
         SelectedOverlay == new MapOverlayKey(kind, id);
 
-    readonly Dictionary<int, Point> _contacts = new();
-    readonly Dictionary<int, IPointer> _pointers = new();
-    int? _panPointerId;
-    int? _drawingPointerId;
-    Point _panOrigin;
-    bool _panFromTouch;
-    bool _isPanning;
-    bool _isPinching;
-    long _lastMoveTicks;
-    Vector _panVelocity;
-    double _pinchStartDistance;
-    MapViewport _pinchStartViewport;
-    GeoCoordinate _pinchAnchor;
-    DispatcherTimer? _inertiaTimer;
-    Vector _inertiaVelocity;
-    long _lastTapTicks;
-    Point _lastTapPoint;
-
-    void ZoomFromCenter(double delta) => ZoomAt(
-        new Point(Bounds.Width / 2, Bounds.Height / 2),
-        Viewport.Zoom + delta);
+    internal readonly MapGestureState Gesture = new();
 
     /// <summary>Zooms around a screen point while retaining the geographic anchor.</summary>
     public void ZoomAt(Point screen, double zoom)
@@ -676,233 +607,23 @@ public sealed class MapControl : Control
     }
 
     /// <inheritdoc />
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        if (!IsMapContact(e))
-            return;
-
-        if (InteractionOptions.EnableDrawing
-            && IsDrawing)
-        {
-            var drawingPosition = e.GetPosition(this);
-            var coordinate = CreateTransform().ScreenToGeo(drawingPosition);
-            Focus();
-            e.PreventGestureRecognition();
-            e.Handled = true;
-            if (IsTwoPointDrawing)
-            {
-                _drawingPointerId = e.Pointer.Id;
-                e.Pointer.Capture(this);
-            }
-
-            AddDrawingPoint(coordinate);
-            return;
-        }
-
-        StopInertia();
-        var position = e.GetPosition(this);
-        _contacts[e.Pointer.Id] = position;
-        _pointers[e.Pointer.Id] = e.Pointer;
-        var touch = IsTouch(e);
-
-        if (touch && _contacts.Count >= 2)
-        {
-            OwnTwoFingerGesture(e);
-            BeginPinch();
-            return;
-        }
-
-        if (touch)
-        {
-            e.PreventGestureRecognition();
-            e.Pointer.Capture(this);
-            e.Handled = true;
-            _panPointerId = e.Pointer.Id;
-            _panOrigin = position;
-            _panFromTouch = true;
-            _isPanning = false;
-            _panVelocity = default;
-            _lastMoveTicks = Environment.TickCount64;
-            return;
-        }
-
-        Focus();
-        e.PreventGestureRecognition();
-        e.Pointer.Capture(this);
-        e.Handled = true;
-        _panPointerId = e.Pointer.Id;
-        _panOrigin = position;
-        _panFromTouch = false;
-        _isPanning = false;
-        _panVelocity = default;
-        _lastMoveTicks = Environment.TickCount64;
-    }
+    protected override void OnPointerPressed(PointerPressedEventArgs e) =>
+        MapControlPointerHandlers.HandlePressed(this, e);
 
     /// <inheritdoc />
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        if (_drawingPointerId == e.Pointer.Id
-            && IsTwoPointDrawing
-            && DrawingPoints.Count > 0)
-        {
-            AddDrawingPoint(CreateTransform().ScreenToGeo(e.GetPosition(this)));
-            e.Handled = true;
-            return;
-        }
-
-        if (!_contacts.ContainsKey(e.Pointer.Id))
-            return;
-
-        var current = e.GetPosition(this);
-        var previous = _contacts[e.Pointer.Id];
-        _contacts[e.Pointer.Id] = current;
-
-        if (_contacts.Count >= 2)
-        {
-            if (!_isPinching)
-                BeginPinch();
-            OwnTwoFingerGesture(e);
-            ApplyPinch();
-            return;
-        }
-
-        if (_panPointerId != e.Pointer.Id)
-            return;
-
-        var delta = current - previous;
-        if (!_isPanning)
-        {
-            var movedX = current.X - _panOrigin.X;
-            var movedY = current.Y - _panOrigin.Y;
-            if (movedX * movedX + movedY * movedY < 36)
-            {
-                e.Handled = true;
-                return;
-            }
-
-            _isPanning = true;
-            SuspendTileRefresh();
-        }
-
-        var now = Environment.TickCount64;
-        var elapsed = now - _lastMoveTicks;
-        if (elapsed is > 0 and < 80)
-            _panVelocity = delta / (elapsed / 1000d);
-        else
-            _panVelocity = default;
-
-        _lastMoveTicks = now;
-        TranslateBy(delta);
-        e.Handled = true;
-    }
+    protected override void OnPointerMoved(PointerEventArgs e) =>
+        MapControlPointerHandlers.HandleMoved(this, e);
 
     /// <inheritdoc />
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        if (_drawingPointerId == e.Pointer.Id)
-        {
-            _drawingPointerId = null;
-            if (IsTwoPointDrawing && DrawingPoints.Count > 0)
-                _drawing.AddPoint(CreateTransform().ScreenToGeo(e.GetPosition(this)), out _);
-
-            e.Pointer.Capture(null);
-            CompleteDrawing();
-            e.Handled = true;
-            return;
-        }
-
-        if (!_contacts.Remove(e.Pointer.Id))
-            return;
-
-        _pointers.Remove(e.Pointer.Id);
-        var point = e.GetPosition(this);
-        e.Pointer.Capture(null);
-
-        if (_isPinching)
-        {
-            e.PreventGestureRecognition();
-            e.Handled = true;
-            if (_contacts.Count >= 2)
-                return;
-
-            _isPinching = false;
-            if (_contacts.Count == 1)
-            {
-                var remaining = _contacts.Keys.First();
-                _panPointerId = remaining;
-                _panOrigin = _contacts[remaining];
-                _panFromTouch = true;
-                _isPanning = false;
-                _panVelocity = default;
-                _lastMoveTicks = Environment.TickCount64;
-            }
-            FinishGesture();
-            return;
-        }
-
-        if (_panFromTouch)
-        {
-            if (_panPointerId != e.Pointer.Id)
-                return;
-
-            var movedX = point.X - _panOrigin.X;
-            var movedY = point.Y - _panOrigin.Y;
-            _panPointerId = null;
-            _panFromTouch = false;
-            if (_isPanning)
-            {
-                e.Handled = true;
-                BeginInertia(_panVelocity);
-                return;
-            }
-
-            if (movedX * movedX + movedY * movedY < 576)
-                SelectAt(point);
-            FinishGesture();
-            return;
-        }
-
-        e.Handled = true;
-        if (_panPointerId != e.Pointer.Id)
-            return;
-
-        _panPointerId = null;
-        if (_isPanning)
-        {
-            BeginInertia(_panVelocity);
-            return;
-        }
-
-        SelectAt(point);
-        FinishGesture();
-    }
+    protected override void OnPointerReleased(PointerReleasedEventArgs e) =>
+        MapControlPointerHandlers.HandleReleased(this, e);
 
     /// <inheritdoc />
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
-    {
-        if (_drawingPointerId == e.Pointer.Id)
-        {
-            _drawingPointerId = null;
-            CancelDrawing();
-            return;
-        }
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) =>
+        MapControlPointerHandlers.HandleCaptureLost(this, e);
 
-        if (!_contacts.Remove(e.Pointer.Id))
-            return;
-
-        _pointers.Remove(e.Pointer.Id);
-        if (_panPointerId == e.Pointer.Id)
-            _panPointerId = null;
-
-        if (_contacts.Count < 2)
-            _isPinching = false;
-
-        if (_contacts.Count == 0)
-        {
-            StopInertia();
-            FinishGesture();
-        }
-    }
+    internal void DrawingAddPointFromScreen(Point screen) =>
+        _drawing.AddPoint(CreateTransform().ScreenToGeo(screen), out _);
 
     /// <inheritdoc />
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -921,74 +642,30 @@ public sealed class MapControl : Control
     /// <inheritdoc />
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        MapKeyboardCommand? command = e.Key switch
-        {
-            Key.C when e.KeyModifiers.HasFlag(KeyModifiers.Control) =>
-                e.KeyModifiers.HasFlag(KeyModifiers.Shift)
-                    ? MapKeyboardCommand.CopyJson
-                    : MapKeyboardCommand.CopyCoordinate,
-            Key.Escape => MapKeyboardCommand.CancelDrawing,
-            Key.Enter => MapKeyboardCommand.CompleteDrawing,
-            Key.Delete or Key.Back => MapKeyboardCommand.EraseSelectedOverlay,
-            Key.Add or Key.OemPlus => MapKeyboardCommand.ZoomIn,
-            Key.Subtract or Key.OemMinus => MapKeyboardCommand.ZoomOut,
-            Key.Left => MapKeyboardCommand.PanLeft,
-            Key.Right => MapKeyboardCommand.PanRight,
-            Key.Up => MapKeyboardCommand.PanUp,
-            Key.Down => MapKeyboardCommand.PanDown,
-            _ => null,
-        };
-        if (command is not { } mapped)
+        if (MapKeyboardCommandResolver.Resolve(e) is not { } mapped)
             return;
-
-        var plan = MapKeyboardPlan.Interpret(mapped, InteractionOptions, IsDrawing);
-        switch (plan.Action)
-        {
-            case MapKeyboardAction.CopyCoordinate:
-                _ = CopySelectedCoordinateAsync();
-                break;
-            case MapKeyboardAction.CopyJson:
-                _ = CopySelectedJsonAsync();
-                break;
-            case MapKeyboardAction.CancelDrawing:
-                CancelDrawing();
-                break;
-            case MapKeyboardAction.CompleteDrawing when IsDrawing:
-                CompleteDrawing();
-                break;
-            case MapKeyboardAction.EraseSelectedOverlay:
-                if (!RequestEraseSelectedOverlay())
-                    return;
-                break;
-            case MapKeyboardAction.Zoom:
-                ZoomFromCenter(plan.ZoomDelta);
-                break;
-            case MapKeyboardAction.Pan:
-                // Arrow keys move the camera; public pan commands translate the map.
-                TranslateBy(new Vector(-plan.PanX, -plan.PanY));
-                break;
-            default:
-                return;
-        }
-
-        e.Handled = true;
+        MapKeyboardCommandExecutor.TryExecute(this, mapped, e);
     }
 
-    bool IsTwoPointDrawing => ActiveDrawingKind is GeoDrawingKind.Circle or GeoDrawingKind.Rectangle;
+    internal void ZoomFromCenter(double delta) => ZoomAt(
+        new Point(Bounds.Width / 2, Bounds.Height / 2),
+        Viewport.Zoom + delta);
 
-    static bool IsTouch(PointerEventArgs e) =>
+    internal bool IsTwoPointDrawing => ActiveDrawingKind is GeoDrawingKind.Circle or GeoDrawingKind.Rectangle;
+
+    internal static bool IsTouch(PointerEventArgs e) =>
         e.Pointer.Type is PointerType.Touch or PointerType.Pen;
 
-    void OwnTwoFingerGesture(PointerEventArgs e)
+    internal void OwnTwoFingerGesture(PointerEventArgs e)
     {
         e.PreventGestureRecognition();
-        foreach (var pointer in _pointers.Values)
+        foreach (var pointer in Gesture.Pointers.Values)
             pointer.Capture(this);
         e.Handled = true;
         Focus();
     }
 
-    bool IsMapContact(PointerEventArgs e)
+    internal bool IsMapContact(PointerEventArgs e)
     {
         if (e.Pointer.Type is PointerType.Touch or PointerType.Pen)
             return true;
@@ -996,35 +673,35 @@ public sealed class MapControl : Control
         return e.GetCurrentPoint(this).Properties.IsLeftButtonPressed;
     }
 
-    void BeginPinch()
+    internal void BeginPinch()
     {
         if (!TryPinchPoints(out var first, out var second))
             return;
 
-        _isPinching = true;
-        _isPanning = false;
+        Gesture.IsPinching = true;
+        Gesture.IsPanning = false;
         SuspendTileRefresh();
-        _pinchStartViewport = Viewport;
-        _pinchStartDistance = global::System.Math.Max(1, Distance(first, second));
-        _pinchAnchor = CreateTransform().ScreenToGeo(Midpoint(first, second));
+        Gesture.PinchStartViewport = Viewport;
+        Gesture.PinchStartDistance = global::System.Math.Max(1, Distance(first, second));
+        Gesture.PinchAnchor = CreateTransform().ScreenToGeo(Midpoint(first, second));
     }
 
-    void ApplyPinch()
+    internal void ApplyPinch()
     {
         if (!TryPinchPoints(out var first, out var second))
             return;
 
         Viewport = MapViewportTransform.Pinch(
-            _pinchStartViewport,
+            Gesture.PinchStartViewport,
             global::System.Math.Max(1, Bounds.Width),
             global::System.Math.Max(1, Bounds.Height),
-            _pinchAnchor,
+            Gesture.PinchAnchor,
             Midpoint(first, second),
-            _pinchStartDistance,
+            Gesture.PinchStartDistance,
             Distance(first, second));
     }
 
-    void TranslateBy(Vector screenDelta)
+    internal void TranslateBy(Vector screenDelta)
     {
         if (screenDelta.X == 0 && screenDelta.Y == 0)
             return;
@@ -1032,19 +709,19 @@ public sealed class MapControl : Control
         Viewport = CreateTransform().Translate(screenDelta);
     }
 
-    void SelectAt(Point point)
+    internal void SelectAt(Point point)
     {
         var now = Environment.TickCount64;
-        if (now - _lastTapTicks is > 0 and < 280
-            && Distance(point, _lastTapPoint) < 28)
+        if (now - Gesture.LastTapTicks is > 0 and < 280
+            && Distance(point, Gesture.LastTapPoint) < 28)
         {
-            _lastTapTicks = 0;
+            Gesture.LastTapTicks = 0;
             ZoomAt(point, Viewport.Zoom + 1);
             return;
         }
 
-        _lastTapTicks = now;
-        _lastTapPoint = point;
+        Gesture.LastTapTicks = now;
+        Gesture.LastTapPoint = point;
         var transform = CreateTransform();
         var hit = HitTestOverlay(point, transform);
         if (hit is { } overlay)
@@ -1057,7 +734,7 @@ public sealed class MapControl : Control
         SelectCoordinate(selected);
     }
 
-    void BeginInertia(Vector pixelsPerSecond)
+    internal void BeginInertia(Vector pixelsPerSecond)
     {
         if (pixelsPerSecond.Length < 140)
         {
@@ -1065,41 +742,41 @@ public sealed class MapControl : Control
             return;
         }
 
-        _inertiaVelocity = pixelsPerSecond;
-        _inertiaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        _inertiaTimer.Tick += OnInertiaTick;
-        _inertiaTimer.Start();
+        Gesture.InertiaVelocity = pixelsPerSecond;
+        Gesture.InertiaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        Gesture.InertiaTimer.Tick += OnInertiaTick;
+        Gesture.InertiaTimer.Start();
     }
 
     void OnInertiaTick(object? sender, EventArgs e)
     {
-        TranslateBy(_inertiaVelocity * 0.016);
-        _inertiaVelocity *= 0.9;
-        if (_inertiaVelocity.Length >= 24)
+        TranslateBy(Gesture.InertiaVelocity * 0.016);
+        Gesture.InertiaVelocity *= 0.9;
+        if (Gesture.InertiaVelocity.Length >= 24)
             return;
 
         StopInertia();
         FinishGesture();
     }
 
-    void StopInertia()
+    internal void StopInertia()
     {
-        if (_inertiaTimer is null)
+        if (Gesture.InertiaTimer is null)
             return;
 
-        _inertiaTimer.Stop();
-        _inertiaTimer.Tick -= OnInertiaTick;
-        _inertiaTimer = null;
-        _inertiaVelocity = default;
+        Gesture.InertiaTimer.Stop();
+        Gesture.InertiaTimer.Tick -= OnInertiaTick;
+        Gesture.InertiaTimer = null;
+        Gesture.InertiaVelocity = default;
     }
 
-    void FinishGesture()
+    internal void FinishGesture()
     {
-        if (_contacts.Count > 0 || _inertiaTimer is not null)
+        if (Gesture.Contacts.Count > 0 || Gesture.InertiaTimer is not null)
             return;
 
-        _isPanning = false;
-        _isPinching = false;
+        Gesture.IsPanning = false;
+        Gesture.IsPinching = false;
         ResumeTileRefresh();
     }
 
@@ -1107,10 +784,10 @@ public sealed class MapControl : Control
     {
         first = default;
         second = default;
-        if (_contacts.Count < 2)
+        if (Gesture.Contacts.Count < 2)
             return false;
 
-        using var enumerator = _contacts.Values.GetEnumerator();
+        using var enumerator = Gesture.Contacts.Values.GetEnumerator();
         if (!enumerator.MoveNext())
             return false;
 
@@ -2002,7 +1679,7 @@ public sealed class MapControl : Control
         QueueTileRefresh();
     }
 
-    void SuspendTileRefresh() => _suspendTileRefresh = true;
+    internal void SuspendTileRefresh() => _suspendTileRefresh = true;
 
     void ResumeTileRefresh()
     {
@@ -2039,3 +1716,4 @@ public sealed class MapControl : Control
         }
     }
 }
+

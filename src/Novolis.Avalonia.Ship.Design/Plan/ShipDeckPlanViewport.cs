@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Novolis.Avalonia.Ship.Design.Grips;
 using Novolis.Avalonia.Ship.Design.Session;
+using Novolis.Cad.Primitives;
 using Novolis.Ship.Design;
 using System.Numerics;
 
