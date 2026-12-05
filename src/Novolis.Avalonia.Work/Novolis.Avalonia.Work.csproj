@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" />
-    <LibraryReference Include="Novolis.Avalonia.GraphicalProfile" />
+    <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />
     <LibraryReference Include="Novolis.Work.Abstractions" />
   </ItemGroup>
 </Project>

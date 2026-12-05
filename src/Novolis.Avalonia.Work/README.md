@@ -14,6 +14,20 @@ Avalonia work board and commit choice bound to [`Novolis.Work.Abstractions`](htt
 dotnet add package Novolis.Avalonia.Work
 ```
 
+## Quick start
+
+The host owns the issue store and sign-in. Show a snapshot on the board:
+
+```csharp
+var board = new WorkBoard();
+board.Show(new WorkBoardState
+{
+    Tracker = tracker,
+    Authenticated = true,
+    Issues = issues,
+});
+```
+
 ## Controls
 
 | Control | Role |

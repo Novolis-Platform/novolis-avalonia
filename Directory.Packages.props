@@ -31,7 +31,6 @@
     <PackageVersion Include="Azure.Core" Version="1.63.0" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
     <PackageVersion Include="Novolis.Avalonia.Mobile" Version="2027.0.*" />
-    <PackageVersion Include="Novolis.Avalonia.GraphicalProfile" Version="2027.0.*" />
     <PackageVersion Include="Novolis.Avalonia.Ndjson" Version="2027.0.*" />
     <PackageVersion Include="Novolis.IO.Ndjson" Version="2027.0.*" />
     <PackageVersion Include="Novolis.Audio.Voice.AzureSpeech" Version="2027.0.*" />
@@ -93,7 +92,6 @@
     <PackageVersion Include="Novolis.Audio.Voice.Profiles" Version="2027.0.*" />
     <PackageVersion Include="Novolis.Manuscript" Version="2027.0.*" />
     <PackageVersion Include="Novolis.IO.Git" Version="2027.0.*" />
-    <PackageVersion Include="Novolis.Avalonia.Markdown" Version="2027.0.*" />
     <PackageVersion Include="Novolis.Avalonia.Git" Version="2027.0.*" />
     <PackageVersion Include="NAudio" Version="3.2.0" />
     <PackageVersion Include="NAudio.Wasapi" Version="3.2.0" />

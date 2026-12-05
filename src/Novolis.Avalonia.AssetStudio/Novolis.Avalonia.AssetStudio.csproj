@@ -30,8 +30,8 @@
     <LibraryReference Include="Novolis.Rendering.Materials" />
     <LibraryReference Include="Novolis.Math.Arrays" />
     <LibraryReference Include="Novolis.Math.Geometry" />
-    <LibraryReference Include="Novolis.Avalonia.GraphicalProfile" />
-    <LibraryReference Include="Novolis.Avalonia.Layout" />
-    <LibraryReference Include="Novolis.Avalonia.Studio" />
+    <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />
+    <ProjectReference Include="..\Novolis.Avalonia.Layout\Novolis.Avalonia.Layout.csproj" />
+    <ProjectReference Include="..\Novolis.Avalonia.Studio\Novolis.Avalonia.Studio.csproj" />
   </ItemGroup>
 </Project>

@@ -9,7 +9,7 @@
   <ItemGroup>
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
-    <LibraryReference Include="Novolis.Avalonia.Markdown" />
+    <ProjectReference Include="..\Novolis.Avalonia.Markdown\Novolis.Avalonia.Markdown.csproj" />
     <LibraryReference Include="Novolis.Manuscript" />
   </ItemGroup>
 </Project>

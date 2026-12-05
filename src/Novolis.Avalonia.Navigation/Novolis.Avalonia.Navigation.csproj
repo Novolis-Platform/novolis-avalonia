@@ -9,6 +9,6 @@
   <ItemGroup>
     <PackageReference Include="Avalonia" />
     <LibraryReference Include="Novolis.Commands.Navigation" />
-    <LibraryReference Include="Novolis.Avalonia.GraphicalProfile" />
+    <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />
   </ItemGroup>
 </Project>

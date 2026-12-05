@@ -20,7 +20,7 @@
     <LibraryReference Include="Novolis.Audio.Voice.AzureSpeech" />
     <LibraryReference Include="Novolis.Audio.Voice.EdgeTts" />
     <LibraryReference Include="Novolis.Manuscript.Export.Audio" />
-    <LibraryReference Include="Novolis.Avalonia.GraphicalProfile" />
+    <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />
     <ProjectReference Include="..\Novolis.Avalonia.Mobile\Novolis.Avalonia.Mobile.csproj" />
   </ItemGroup>
 
