@@ -29,7 +29,22 @@ internal static class AgentScrollHandler
             return new UiScrollResponseDto(request.RequestId, false, "Provide DeltaX/DeltaY or BringIntoView.", null, null);
         return new UiScrollResponseDto(
             request.RequestId, true, null,
-            scrollViewer.Offset.X, scrollViewer.Offset.Y);
+            afterOffset.X, afterOffset.Y);
+    }
+
+    static bool TryScrollDelta(UiScrollRequestDto request, ScrollViewer scrollViewer, out Vector afterOffset)
+    {
+        var dx = request.DeltaX ?? 0;
+        var dy = request.DeltaY ?? 0;
+        if (dx == 0 && dy == 0)
+        {
+            afterOffset = default;
+            return false;
+        }
+
+        afterOffset = new Vector(scrollViewer.Offset.X + dx, scrollViewer.Offset.Y + dy);
+        scrollViewer.Offset = afterOffset;
+        return true;
     }
 
     static ScrollViewer? FindScrollViewer(Control control) =>
