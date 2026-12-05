@@ -20,8 +20,23 @@ public sealed class WorkBoardState
     /// <summary>Status line for the writer.</summary>
     public string Status { get; init; } = "";
 
+    /// <summary>Why a connected GitHub account is not supplying the list.</summary>
+    public string? Notice { get; init; }
+
+    /// <summary>Projects in the library tracker.</summary>
+    public IReadOnlyList<WorkProject> Projects { get; init; } = [];
+
+    /// <summary>Project whose items are listed.</summary>
+    public WorkProjectId? ProjectId { get; init; }
+
     /// <summary>Open issues for the current project.</summary>
     public IReadOnlyList<WorkIssue> Issues { get; init; } = [];
+
+    /// <summary>Closed issues for the current project.</summary>
+    public IReadOnlyList<WorkIssue> ClosedIssues { get; init; } = [];
+
+    /// <summary>Notes on the active item.</summary>
+    public IReadOnlyList<WorkComment> Notes { get; init; } = [];
 
     /// <summary>Templates offered when starting an item.</summary>
     public IReadOnlyList<IssueTemplate> Templates { get; init; } = [];

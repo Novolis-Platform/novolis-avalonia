@@ -16,6 +16,8 @@ public sealed class WorkBoard : UserControl
 {
     WorkBoardState? _state;
     string _draft = "";
+    string _projectDraft = "";
+    string _noteDraft = "";
     string? _templateId;
 
     /// <summary>Creates an empty board.</summary>
@@ -30,11 +32,35 @@ public sealed class WorkBoard : UserControl
     /// <summary>Selected template id, when the writer picked one.</summary>
     public string? DraftTemplateId => _templateId;
 
+    /// <summary>Title typed into the new-project field, trimmed.</summary>
+    public string DraftProjectTitle => _projectDraft.Trim();
+
+    /// <summary>Note typed for the active item, trimmed.</summary>
+    public string DraftNote => _noteDraft.Trim();
+
+    /// <summary>Project the writer just chose.</summary>
+    public string? ChosenProjectId { get; private set; }
+
     /// <summary>Raised when the writer asks to sign in.</summary>
     public event EventHandler? SignInRequested;
 
     /// <summary>Raised when the writer confirms the start field.</summary>
     public event EventHandler? StartRequested;
+
+    /// <summary>Raised when the writer confirms a new project title.</summary>
+    public event EventHandler? CreateProjectRequested;
+
+    /// <summary>Raised after <see cref="ChosenProjectId"/> is set.</summary>
+    public event EventHandler? ProjectRequested;
+
+    /// <summary>Raised when the writer closes the active item.</summary>
+    public event EventHandler? CloseIssueRequested;
+
+    /// <summary>Raised when the writer reopens the active item.</summary>
+    public event EventHandler? ReopenIssueRequested;
+
+    /// <summary>Raised when the writer adds a note to the active item.</summary>
+    public event EventHandler? AddNoteRequested;
 
     /// <summary>Shows <paramref name="state"/> without discarding the title draft.</summary>
     public void Show(WorkBoardState state)
@@ -51,10 +77,18 @@ public sealed class WorkBoard : UserControl
         _templateId = null;
     }
 
+    /// <summary>Clears the new-project field after the host has created the project.</summary>
+    public void ClearProjectDraft() => _projectDraft = "";
+
+    /// <summary>Clears the note field after the host has stored it.</summary>
+    public void ClearNote() => _noteDraft = "";
+
     Control Build(WorkBoardState state)
     {
         var stack = new StackPanel { Spacing = 8 };
         stack.Children.Add(Status(state.Status));
+        if (!string.IsNullOrWhiteSpace(state.Notice))
+            stack.Children.Add(Warning(state.Notice));
         if (!state.Authenticated)
         {
             if (state.CanSignIn && !state.SigningIn)
@@ -62,21 +96,105 @@ public sealed class WorkBoard : UserControl
             return stack;
         }
 
+        if (state.CanSignIn && !state.SigningIn)
+            stack.Children.Add(Quiet("Sign in", "WorkSignIn", (_, _) => SignInRequested?.Invoke(this, EventArgs.Empty)));
+        stack.Children.Add(ProjectList(state));
         stack.Children.Add(IssueList(state));
+        stack.Children.Add(ClosedList(state));
         if (state.Tracker?.Active is { } active)
+            stack.Children.Add(ActiveItem(state, active));
+        stack.Children.Add(StartForm(state));
+        return stack;
+    }
+
+    Control ProjectList(WorkBoardState state)
+    {
+        var stack = new StackPanel { Spacing = 8 };
+        stack.Children.Add(Muted("Projects"));
+        if (state.Projects.Count == 0)
+            stack.Children.Add(Muted("No projects yet."));
+        else
         {
-            stack.Children.Add(Muted($"Working on #{active.Id.Value} {active.Title}"));
-            stack.Children.Add(Quiet("Stop linking", "WorkStopLinking", (_, _) => Stop()));
+            var list = new StackPanel { Spacing = 4 };
+            foreach (var project in state.Projects)
+                list.Children.Add(ProjectButton(state, project));
+            stack.Children.Add(list);
         }
 
-        stack.Children.Add(StartForm(state));
+        var title = new TextBox
+        {
+            Text = _projectDraft,
+            PlaceholderText = "Project title",
+            MinWidth = 320,
+        };
+        AutomationProperties.SetName(title, "WorkProjectTitle");
+        var create = Quiet("Create project", "WorkCreateProject", (_, _) => CreateProjectRequested?.Invoke(this, EventArgs.Empty));
+        create.IsEnabled = !string.IsNullOrWhiteSpace(_projectDraft);
+        title.TextChanged += (_, _) =>
+        {
+            _projectDraft = title.Text ?? "";
+            create.IsEnabled = !string.IsNullOrWhiteSpace(_projectDraft);
+        };
+        stack.Children.Add(title);
+        stack.Children.Add(create);
+        return stack;
+    }
+
+    Button ProjectButton(WorkBoardState state, WorkProject project)
+    {
+        var selected = state.ProjectId == project.Id;
+        var button = Quiet(project.Title, "WorkProject-" + project.Id.Value, (_, _) => ChooseProject(project));
+        button.BorderBrush = selected ? Profile.ActionBrush : Profile.BorderBrush;
+        return button;
+    }
+
+    Control ClosedList(WorkBoardState state)
+    {
+        if (state.ClosedIssues.Count == 0)
+            return Muted("No closed work items.");
+        var list = new StackPanel { Spacing = 4 };
+        list.Children.Add(Muted("Closed"));
+        foreach (var issue in state.ClosedIssues)
+            list.Children.Add(IssueButton(state, issue));
+        return list;
+    }
+
+    Control ActiveItem(WorkBoardState state, WorkIssue active)
+    {
+        var stack = new StackPanel { Spacing = 8 };
+        stack.Children.Add(Muted($"Working on #{active.Id.Value} {active.Title}"));
+        if (!string.IsNullOrWhiteSpace(active.Body))
+            stack.Children.Add(Muted(active.Body));
+        foreach (var note in state.Notes)
+            stack.Children.Add(Muted(note.Body));
+        var noteBox = new TextBox
+        {
+            Text = _noteDraft,
+            PlaceholderText = "Note",
+            MinWidth = 320,
+        };
+        AutomationProperties.SetName(noteBox, "WorkNote");
+        var add = Quiet("Add note", "WorkAddNote", (_, _) => AddNoteRequested?.Invoke(this, EventArgs.Empty));
+        add.IsEnabled = !string.IsNullOrWhiteSpace(_noteDraft);
+        noteBox.TextChanged += (_, _) =>
+        {
+            _noteDraft = noteBox.Text ?? "";
+            add.IsEnabled = !string.IsNullOrWhiteSpace(_noteDraft);
+        };
+        stack.Children.Add(noteBox);
+        stack.Children.Add(add);
+        if (active.State == WorkIssueState.Closed)
+            stack.Children.Add(Quiet("Reopen", "WorkReopen", (_, _) => ReopenIssueRequested?.Invoke(this, EventArgs.Empty)));
+        else
+            stack.Children.Add(Quiet("Close", "WorkClose", (_, _) => CloseIssueRequested?.Invoke(this, EventArgs.Empty)));
+        stack.Children.Add(Quiet("Stop linking", "WorkStopLinking", (_, _) => Stop()));
         return stack;
     }
 
     Control IssueList(WorkBoardState state)
     {
         if (state.Issues.Count == 0)
-            return Muted("No open work items for this book.");
+            return Muted("No open work items.");
         var list = new StackPanel { Spacing = 4 };
         foreach (var issue in state.Issues)
             list.Children.Add(IssueButton(state, issue));
@@ -142,6 +260,12 @@ public sealed class WorkBoard : UserControl
         Show(_state);
     }
 
+    void ChooseProject(WorkProject project)
+    {
+        ChosenProjectId = project.Id.Value;
+        ProjectRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     void Stop()
     {
         _state?.Tracker?.Clear();
@@ -159,6 +283,19 @@ public sealed class WorkBoard : UserControl
             FontFamily = Profile.BodyFont,
         };
         AutomationProperties.SetName(block, "WorkStatus");
+        return block;
+    }
+
+    static TextBlock Warning(string text)
+    {
+        var block = new TextBlock
+        {
+            Text = text,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = Profile.WarningBrush,
+            FontFamily = Profile.BodyFont,
+        };
+        AutomationProperties.SetName(block, "WorkNotice");
         return block;
     }
 
