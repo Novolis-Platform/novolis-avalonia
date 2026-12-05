@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Novolis.IO.Maps;
 using Novolis.Math.Geometry;
 
@@ -11,7 +13,7 @@ namespace Novolis.Avalonia.Map;
 /// <summary>
 /// Provider-neutral geographic map control with pan, zoom, selection, markers, circles, tiles, and attribution.
 /// </summary>
-public sealed partial class MapControl : Control
+public sealed class MapControl : Control
 {
     readonly MapDrawingSession _drawing = new();
     bool _settingSelection;
@@ -631,4 +633,1409 @@ public sealed partial class MapControl : Control
 
     bool IsSelected(MapOverlayKind kind, string id) =>
         SelectedOverlay == new MapOverlayKey(kind, id);
+
+    readonly Dictionary<int, Point> _contacts = new();
+    readonly Dictionary<int, IPointer> _pointers = new();
+    int? _panPointerId;
+    int? _drawingPointerId;
+    Point _panOrigin;
+    bool _panFromTouch;
+    bool _isPanning;
+    bool _isPinching;
+    long _lastMoveTicks;
+    Vector _panVelocity;
+    double _pinchStartDistance;
+    MapViewport _pinchStartViewport;
+    GeoCoordinate _pinchAnchor;
+    DispatcherTimer? _inertiaTimer;
+    Vector _inertiaVelocity;
+    long _lastTapTicks;
+    Point _lastTapPoint;
+
+    void ZoomFromCenter(double delta) => ZoomAt(
+        new Point(Bounds.Width / 2, Bounds.Height / 2),
+        Viewport.Zoom + delta);
+
+    /// <summary>Zooms around a screen point while retaining the geographic anchor.</summary>
+    public void ZoomAt(Point screen, double zoom)
+    {
+        var transform = CreateTransform();
+        var clampedZoom = global::System.Math.Clamp(
+            zoom,
+            MapViewport.MinimumZoom,
+            MapViewport.MaximumZoom);
+        var anchor = transform.ScreenToGeo(screen);
+        var next = new MapViewport(Viewport.Center, clampedZoom);
+        var center = MapViewportTransform.CenterForAnchor(
+            next,
+            transform.Width,
+            transform.Height,
+            anchor,
+            screen);
+        Viewport = new MapViewport(center, clampedZoom);
+    }
+
+    /// <inheritdoc />
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        if (!IsMapContact(e))
+            return;
+
+        if (InteractionOptions.EnableDrawing
+            && IsDrawing)
+        {
+            var drawingPosition = e.GetPosition(this);
+            var coordinate = CreateTransform().ScreenToGeo(drawingPosition);
+            Focus();
+            e.PreventGestureRecognition();
+            e.Handled = true;
+            if (IsTwoPointDrawing)
+            {
+                _drawingPointerId = e.Pointer.Id;
+                e.Pointer.Capture(this);
+            }
+
+            AddDrawingPoint(coordinate);
+            return;
+        }
+
+        StopInertia();
+        var position = e.GetPosition(this);
+        _contacts[e.Pointer.Id] = position;
+        _pointers[e.Pointer.Id] = e.Pointer;
+        var touch = IsTouch(e);
+
+        if (touch && _contacts.Count >= 2)
+        {
+            OwnTwoFingerGesture(e);
+            BeginPinch();
+            return;
+        }
+
+        if (touch)
+        {
+            e.PreventGestureRecognition();
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            _panPointerId = e.Pointer.Id;
+            _panOrigin = position;
+            _panFromTouch = true;
+            _isPanning = false;
+            _panVelocity = default;
+            _lastMoveTicks = Environment.TickCount64;
+            return;
+        }
+
+        Focus();
+        e.PreventGestureRecognition();
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        _panPointerId = e.Pointer.Id;
+        _panOrigin = position;
+        _panFromTouch = false;
+        _isPanning = false;
+        _panVelocity = default;
+        _lastMoveTicks = Environment.TickCount64;
+    }
+
+    /// <inheritdoc />
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        if (_drawingPointerId == e.Pointer.Id
+            && IsTwoPointDrawing
+            && DrawingPoints.Count > 0)
+        {
+            AddDrawingPoint(CreateTransform().ScreenToGeo(e.GetPosition(this)));
+            e.Handled = true;
+            return;
+        }
+
+        if (!_contacts.ContainsKey(e.Pointer.Id))
+            return;
+
+        var current = e.GetPosition(this);
+        var previous = _contacts[e.Pointer.Id];
+        _contacts[e.Pointer.Id] = current;
+
+        if (_contacts.Count >= 2)
+        {
+            if (!_isPinching)
+                BeginPinch();
+            OwnTwoFingerGesture(e);
+            ApplyPinch();
+            return;
+        }
+
+        if (_panPointerId != e.Pointer.Id)
+            return;
+
+        var delta = current - previous;
+        if (!_isPanning)
+        {
+            var movedX = current.X - _panOrigin.X;
+            var movedY = current.Y - _panOrigin.Y;
+            if (movedX * movedX + movedY * movedY < 36)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            _isPanning = true;
+            SuspendTileRefresh();
+        }
+
+        var now = Environment.TickCount64;
+        var elapsed = now - _lastMoveTicks;
+        if (elapsed is > 0 and < 80)
+            _panVelocity = delta / (elapsed / 1000d);
+        else
+            _panVelocity = default;
+
+        _lastMoveTicks = now;
+        TranslateBy(delta);
+        e.Handled = true;
+    }
+
+    /// <inheritdoc />
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        if (_drawingPointerId == e.Pointer.Id)
+        {
+            _drawingPointerId = null;
+            if (IsTwoPointDrawing && DrawingPoints.Count > 0)
+                _drawing.AddPoint(CreateTransform().ScreenToGeo(e.GetPosition(this)), out _);
+
+            e.Pointer.Capture(null);
+            CompleteDrawing();
+            e.Handled = true;
+            return;
+        }
+
+        if (!_contacts.Remove(e.Pointer.Id))
+            return;
+
+        _pointers.Remove(e.Pointer.Id);
+        var point = e.GetPosition(this);
+        e.Pointer.Capture(null);
+
+        if (_isPinching)
+        {
+            e.PreventGestureRecognition();
+            e.Handled = true;
+            if (_contacts.Count >= 2)
+                return;
+
+            _isPinching = false;
+            if (_contacts.Count == 1)
+            {
+                var remaining = _contacts.Keys.First();
+                _panPointerId = remaining;
+                _panOrigin = _contacts[remaining];
+                _panFromTouch = true;
+                _isPanning = false;
+                _panVelocity = default;
+                _lastMoveTicks = Environment.TickCount64;
+            }
+            FinishGesture();
+            return;
+        }
+
+        if (_panFromTouch)
+        {
+            if (_panPointerId != e.Pointer.Id)
+                return;
+
+            var movedX = point.X - _panOrigin.X;
+            var movedY = point.Y - _panOrigin.Y;
+            _panPointerId = null;
+            _panFromTouch = false;
+            if (_isPanning)
+            {
+                e.Handled = true;
+                BeginInertia(_panVelocity);
+                return;
+            }
+
+            if (movedX * movedX + movedY * movedY < 576)
+                SelectAt(point);
+            FinishGesture();
+            return;
+        }
+
+        e.Handled = true;
+        if (_panPointerId != e.Pointer.Id)
+            return;
+
+        _panPointerId = null;
+        if (_isPanning)
+        {
+            BeginInertia(_panVelocity);
+            return;
+        }
+
+        SelectAt(point);
+        FinishGesture();
+    }
+
+    /// <inheritdoc />
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        if (_drawingPointerId == e.Pointer.Id)
+        {
+            _drawingPointerId = null;
+            CancelDrawing();
+            return;
+        }
+
+        if (!_contacts.Remove(e.Pointer.Id))
+            return;
+
+        _pointers.Remove(e.Pointer.Id);
+        if (_panPointerId == e.Pointer.Id)
+            _panPointerId = null;
+
+        if (_contacts.Count < 2)
+            _isPinching = false;
+
+        if (_contacts.Count == 0)
+        {
+            StopInertia();
+            FinishGesture();
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        var delta = e.Delta.Y;
+        if (global::System.Math.Abs(delta) < 0.01)
+            return;
+
+        var zoomDelta = global::System.Math.Abs(delta) >= 1
+            ? global::System.Math.Sign(delta) * 0.5
+            : delta * 0.35;
+        ZoomAt(e.GetPosition(this), Viewport.Zoom + zoomDelta);
+        e.Handled = true;
+    }
+
+    /// <inheritdoc />
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        MapKeyboardCommand? command = e.Key switch
+        {
+            Key.C when e.KeyModifiers.HasFlag(KeyModifiers.Control) =>
+                e.KeyModifiers.HasFlag(KeyModifiers.Shift)
+                    ? MapKeyboardCommand.CopyJson
+                    : MapKeyboardCommand.CopyCoordinate,
+            Key.Escape => MapKeyboardCommand.CancelDrawing,
+            Key.Enter => MapKeyboardCommand.CompleteDrawing,
+            Key.Delete or Key.Back => MapKeyboardCommand.EraseSelectedOverlay,
+            Key.Add or Key.OemPlus => MapKeyboardCommand.ZoomIn,
+            Key.Subtract or Key.OemMinus => MapKeyboardCommand.ZoomOut,
+            Key.Left => MapKeyboardCommand.PanLeft,
+            Key.Right => MapKeyboardCommand.PanRight,
+            Key.Up => MapKeyboardCommand.PanUp,
+            Key.Down => MapKeyboardCommand.PanDown,
+            _ => null,
+        };
+        if (command is not { } mapped)
+            return;
+
+        var plan = MapKeyboardPlan.Interpret(mapped, InteractionOptions, IsDrawing);
+        switch (plan.Action)
+        {
+            case MapKeyboardAction.CopyCoordinate:
+                _ = CopySelectedCoordinateAsync();
+                break;
+            case MapKeyboardAction.CopyJson:
+                _ = CopySelectedJsonAsync();
+                break;
+            case MapKeyboardAction.CancelDrawing:
+                CancelDrawing();
+                break;
+            case MapKeyboardAction.CompleteDrawing when IsDrawing:
+                CompleteDrawing();
+                break;
+            case MapKeyboardAction.EraseSelectedOverlay:
+                if (!RequestEraseSelectedOverlay())
+                    return;
+                break;
+            case MapKeyboardAction.Zoom:
+                ZoomFromCenter(plan.ZoomDelta);
+                break;
+            case MapKeyboardAction.Pan:
+                // Arrow keys move the camera; public pan commands translate the map.
+                TranslateBy(new Vector(-plan.PanX, -plan.PanY));
+                break;
+            default:
+                return;
+        }
+
+        e.Handled = true;
+    }
+
+    bool IsTwoPointDrawing => ActiveDrawingKind is GeoDrawingKind.Circle or GeoDrawingKind.Rectangle;
+
+    static bool IsTouch(PointerEventArgs e) =>
+        e.Pointer.Type is PointerType.Touch or PointerType.Pen;
+
+    void OwnTwoFingerGesture(PointerEventArgs e)
+    {
+        e.PreventGestureRecognition();
+        foreach (var pointer in _pointers.Values)
+            pointer.Capture(this);
+        e.Handled = true;
+        Focus();
+    }
+
+    bool IsMapContact(PointerEventArgs e)
+    {
+        if (e.Pointer.Type is PointerType.Touch or PointerType.Pen)
+            return true;
+
+        return e.GetCurrentPoint(this).Properties.IsLeftButtonPressed;
+    }
+
+    void BeginPinch()
+    {
+        if (!TryPinchPoints(out var first, out var second))
+            return;
+
+        _isPinching = true;
+        _isPanning = false;
+        SuspendTileRefresh();
+        _pinchStartViewport = Viewport;
+        _pinchStartDistance = global::System.Math.Max(1, Distance(first, second));
+        _pinchAnchor = CreateTransform().ScreenToGeo(Midpoint(first, second));
+    }
+
+    void ApplyPinch()
+    {
+        if (!TryPinchPoints(out var first, out var second))
+            return;
+
+        Viewport = MapViewportTransform.Pinch(
+            _pinchStartViewport,
+            global::System.Math.Max(1, Bounds.Width),
+            global::System.Math.Max(1, Bounds.Height),
+            _pinchAnchor,
+            Midpoint(first, second),
+            _pinchStartDistance,
+            Distance(first, second));
+    }
+
+    void TranslateBy(Vector screenDelta)
+    {
+        if (screenDelta.X == 0 && screenDelta.Y == 0)
+            return;
+
+        Viewport = CreateTransform().Translate(screenDelta);
+    }
+
+    void SelectAt(Point point)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastTapTicks is > 0 and < 280
+            && Distance(point, _lastTapPoint) < 28)
+        {
+            _lastTapTicks = 0;
+            ZoomAt(point, Viewport.Zoom + 1);
+            return;
+        }
+
+        _lastTapTicks = now;
+        _lastTapPoint = point;
+        var transform = CreateTransform();
+        var hit = HitTestOverlay(point, transform);
+        if (hit is { } overlay)
+        {
+            SelectOverlay(overlay.Key);
+            return;
+        }
+
+        var selected = transform.ScreenToGeo(point);
+        SelectCoordinate(selected);
+    }
+
+    void BeginInertia(Vector pixelsPerSecond)
+    {
+        if (pixelsPerSecond.Length < 140)
+        {
+            FinishGesture();
+            return;
+        }
+
+        _inertiaVelocity = pixelsPerSecond;
+        _inertiaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        _inertiaTimer.Tick += OnInertiaTick;
+        _inertiaTimer.Start();
+    }
+
+    void OnInertiaTick(object? sender, EventArgs e)
+    {
+        TranslateBy(_inertiaVelocity * 0.016);
+        _inertiaVelocity *= 0.9;
+        if (_inertiaVelocity.Length >= 24)
+            return;
+
+        StopInertia();
+        FinishGesture();
+    }
+
+    void StopInertia()
+    {
+        if (_inertiaTimer is null)
+            return;
+
+        _inertiaTimer.Stop();
+        _inertiaTimer.Tick -= OnInertiaTick;
+        _inertiaTimer = null;
+        _inertiaVelocity = default;
+    }
+
+    void FinishGesture()
+    {
+        if (_contacts.Count > 0 || _inertiaTimer is not null)
+            return;
+
+        _isPanning = false;
+        _isPinching = false;
+        ResumeTileRefresh();
+    }
+
+    bool TryPinchPoints(out Point first, out Point second)
+    {
+        first = default;
+        second = default;
+        if (_contacts.Count < 2)
+            return false;
+
+        using var enumerator = _contacts.Values.GetEnumerator();
+        if (!enumerator.MoveNext())
+            return false;
+
+        first = enumerator.Current;
+        if (!enumerator.MoveNext())
+            return false;
+
+        second = enumerator.Current;
+        return true;
+    }
+
+    static double Distance(Point first, Point second)
+    {
+        var deltaX = first.X - second.X;
+        var deltaY = first.Y - second.Y;
+        return global::System.Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
+    }
+
+    static Point Midpoint(Point first, Point second) =>
+        new((first.X + second.X) / 2, (first.Y + second.Y) / 2);
+
+    readonly record struct OverlayHit(MapOverlayKey Key);
+
+    OverlayHit? HitTestOverlay(Point point, MapViewportTransform transform)
+    {
+        var marker = HitTestMarker(point, transform);
+        if (marker is not null)
+            return new OverlayHit(MarkerKey(marker));
+
+        var track = HitTestTrack(point, transform);
+        if (track is not null)
+            return new OverlayHit(new MapOverlayKey(MapOverlayKind.Track, track.Id));
+
+        var polygon = HitTestPolygon(point, transform);
+        if (polygon is not null)
+            return new OverlayHit(new MapOverlayKey(MapOverlayKind.Polygon, polygon.Id));
+
+        var circle = HitTestCircle(point, transform);
+        return circle is null
+            ? null
+            : new OverlayHit(new MapOverlayKey(MapOverlayKind.Circle, circle.Id));
+    }
+
+    MapMarker? HitTestMarker(Point point, MapViewportTransform transform)
+    {
+        if (Markers is not { Count: > 0 })
+            return null;
+
+        for (var index = Markers.Count - 1; index >= 0; index--)
+        {
+            var marker = Markers[index];
+            var screen = transform.GeoToScreen(marker.Position);
+            var radius = double.IsFinite(marker.RadiusPixels)
+                ? global::System.Math.Max(2, marker.RadiusPixels)
+                : 6;
+            var hitRadius = radius + 8;
+            var deltaX = screen.X - point.X;
+            var deltaY = screen.Y - point.Y;
+            if (deltaX * deltaX + deltaY * deltaY <= hitRadius * hitRadius)
+                return marker;
+        }
+
+        return null;
+    }
+
+    MapTrackOverlay? HitTestTrack(Point point, MapViewportTransform transform)
+    {
+        if (Tracks is not { Count: > 0 })
+            return null;
+
+        for (var itemIndex = Tracks.Count - 1; itemIndex >= 0; itemIndex--)
+        {
+            var track = Tracks[itemIndex];
+            if (track.Points.Count < 2)
+                continue;
+
+            var pixels = WebMercatorTiles.GeoPathToPixels(
+                Viewport.Center,
+                Viewport.Zoom,
+                transform.Width,
+                transform.Height,
+                track.Points);
+            for (var index = 1; index < pixels.Count; index++)
+            {
+                if (DistanceToSegmentSquared(
+                        point.X,
+                        point.Y,
+                        pixels[index - 1].X,
+                        pixels[index - 1].Y,
+                        pixels[index].X,
+                        pixels[index].Y) <= 100)
+                {
+                    return track;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    MapPolygonOverlay? HitTestPolygon(Point point, MapViewportTransform transform)
+    {
+        if (Polygons is not { Count: > 0 })
+            return null;
+
+        for (var itemIndex = Polygons.Count - 1; itemIndex >= 0; itemIndex--)
+        {
+            var polygon = Polygons[itemIndex];
+            if (polygon.Points.Count < 3)
+                continue;
+
+            var pixels = WebMercatorTiles.GeoPathToPixels(
+                Viewport.Center,
+                Viewport.Zoom,
+                transform.Width,
+                transform.Height,
+                polygon.Points);
+            if (ContainsPoint(pixels, point.X, point.Y))
+                return polygon;
+        }
+
+        return null;
+    }
+
+    MapCircleOverlay? HitTestCircle(Point point, MapViewportTransform transform)
+    {
+        if (Circles is not { Count: > 0 })
+            return null;
+
+        for (var index = Circles.Count - 1; index >= 0; index--)
+        {
+            var circle = Circles[index];
+            var center = transform.GeoToScreen(circle.Circle.Center);
+            var radius = CircleRadiusPixels(circle.Circle, transform);
+            var deltaX = center.X - point.X;
+            var deltaY = center.Y - point.Y;
+            if (deltaX * deltaX + deltaY * deltaY <= (radius + 8) * (radius + 8))
+                return circle;
+        }
+
+        return null;
+    }
+
+    static double CircleRadiusPixels(GeoCircle circle, MapViewportTransform transform)
+    {
+        var latitudeRadians = circle.Center.Latitude
+            * global::System.Math.PI
+            / 180d;
+        var metersPerPixel = 2
+            * global::System.Math.PI
+            * GeoDistance.MeanEarthRadiusMeters
+            * global::System.Math.Max(0.01, global::System.Math.Cos(latitudeRadians))
+            / transform.WorldPixels;
+        return circle.RadiusMeters / metersPerPixel;
+    }
+
+    static bool ContainsPoint(
+        IReadOnlyList<(double X, double Y)> polygon,
+        double x,
+        double y)
+    {
+        var inside = false;
+        for (var index = 0; index < polygon.Count; index++)
+        {
+            var previous = (index + polygon.Count - 1) % polygon.Count;
+            var currentPoint = polygon[index];
+            var previousPoint = polygon[previous];
+            if ((currentPoint.Y > y) == (previousPoint.Y > y))
+                continue;
+
+            var crossingX = (previousPoint.X - currentPoint.X)
+                * (y - currentPoint.Y)
+                / (previousPoint.Y - currentPoint.Y)
+                + currentPoint.X;
+            if (x < crossingX)
+                inside = !inside;
+        }
+
+        return inside;
+    }
+
+    static double DistanceToSegmentSquared(
+        double x,
+        double y,
+        double startX,
+        double startY,
+        double endX,
+        double endY)
+    {
+        var deltaX = endX - startX;
+        var deltaY = endY - startY;
+        var lengthSquared = deltaX * deltaX + deltaY * deltaY;
+        if (lengthSquared <= double.Epsilon)
+        {
+            var pointDeltaX = x - startX;
+            var pointDeltaY = y - startY;
+            return pointDeltaX * pointDeltaX + pointDeltaY * pointDeltaY;
+        }
+
+        var fraction = global::System.Math.Clamp(
+            ((x - startX) * deltaX + (y - startY) * deltaY) / lengthSquared,
+            0,
+            1);
+        var closestX = startX + fraction * deltaX;
+        var closestY = startY + fraction * deltaY;
+        var closestDeltaX = x - closestX;
+        var closestDeltaY = y - closestY;
+        return closestDeltaX * closestDeltaX + closestDeltaY * closestDeltaY;
+    }
+
+    static readonly IBrush DefaultBackgroundBrush = new SolidColorBrush(Color.Parse("#e7eef2"));
+    static readonly IBrush DefaultGridBrush = new SolidColorBrush(Color.FromArgb(48, 75, 105, 120));
+    static readonly IBrush DefaultMarkerBrush = new SolidColorBrush(Color.Parse("#0f6b78"));
+    static readonly IBrush DefaultSelectedMarkerBrush = new SolidColorBrush(Color.Parse("#c77b30"));
+    static readonly IBrush DefaultSelectedBrush = new SolidColorBrush(Color.Parse("#d28b38"));
+    static readonly IBrush DefaultLabelBrush = new SolidColorBrush(Color.Parse("#18333d"));
+    static readonly IBrush DefaultAttributionBackground = new SolidColorBrush(Color.FromArgb(210, 245, 248, 249));
+    static readonly IPen DefaultCirclePen = new Pen(new SolidColorBrush(Color.Parse("#c77b30")), 2);
+    static readonly IBrush DefaultCircleFill = new SolidColorBrush(Color.FromArgb(40, 199, 123, 48));
+    static readonly IPen DefaultSelectedPen = new Pen(new SolidColorBrush(Color.Parse("#f4c37a")), 2);
+    static readonly IPen DefaultTrackPen = new Pen(new SolidColorBrush(Color.Parse("#0f6b78")), 3);
+
+    /// <inheritdoc />
+    public override void Render(DrawingContext context)
+    {
+        base.Render(context);
+
+        var bounds = new Rect(Bounds.Size);
+        context.FillRectangle(BackgroundBrush, bounds);
+        var transform = CreateTransform();
+
+        DrawGrid(context, transform);
+        DrawTiles(context, transform);
+        DrawCircles(context, transform);
+        DrawPolygons(context, transform);
+        DrawTracks(context, transform);
+        DrawMarkers(context, transform);
+        DrawSelectedCoordinate(context, transform);
+        DrawDrawingPreview(context, transform);
+        DrawDrawingStatus(context);
+        DrawStatus(context);
+        DrawAttribution(context);
+    }
+
+    void DrawGrid(DrawingContext context, MapViewportTransform transform)
+    {
+        var spacing = global::System.Math.Max(
+            32,
+            transform.Width / global::System.Math.Pow(2, Viewport.Zoom));
+        for (var x = 0d; x < transform.Width; x += spacing)
+            context.DrawLine(new Pen(GridBrush, 1), new Point(x, 0), new Point(x, transform.Height));
+        for (var y = 0d; y < transform.Height; y += spacing)
+            context.DrawLine(new Pen(GridBrush, 1), new Point(0, y), new Point(transform.Width, y));
+    }
+
+    void DrawTiles(DrawingContext context, MapViewportTransform transform)
+    {
+        foreach (var key in transform.GetVisibleTileKeys())
+        {
+            if (!_tiles.TryGetValue(key, out var tile))
+                continue;
+
+            _tiles.Touch(key);
+            var destination = transform.TileToScreenRect(tile.Key);
+            if (!destination.Intersects(new Rect(0, 0, transform.Width, transform.Height)))
+                continue;
+
+            var source = new Rect(
+                0,
+                0,
+                tile.Image.PixelSize.Width,
+                tile.Image.PixelSize.Height);
+            context.DrawImage(tile.Image, source, destination);
+        }
+    }
+
+    void DrawCircles(DrawingContext context, MapViewportTransform transform)
+    {
+        if (Circles is not { Count: > 0 })
+            return;
+
+        foreach (var overlay in Circles)
+        {
+            var center = transform.GeoToScreen(overlay.Circle.Center);
+            var latitudeRadians = overlay.Circle.Center.Latitude * global::System.Math.PI / 180d;
+            var metersPerPixel = 2 * global::System.Math.PI
+                * GeoDistance.MeanEarthRadiusMeters
+                * global::System.Math.Max(0.01, global::System.Math.Cos(latitudeRadians))
+                / transform.WorldPixels;
+            var radiusPixels = overlay.Circle.RadiusMeters / metersPerPixel;
+            var fill = overlay.Ink is { } ink
+                ? new SolidColorBrush(Color.FromArgb(48, ink.R, ink.G, ink.B))
+                : CircleFill;
+            var pen = IsSelected(MapOverlayKind.Circle, overlay.Id)
+                ? SelectedPen
+                : overlay.Ink is { } stroke
+                ? new Pen(new SolidColorBrush(stroke), 2)
+                : CirclePen;
+            context.DrawEllipse(fill, pen, center, radiusPixels, radiusPixels);
+            DrawLabel(context, overlay.Label, center);
+        }
+    }
+
+    void DrawTracks(DrawingContext context, MapViewportTransform transform)
+    {
+        if (Tracks is not { Count: > 0 })
+            return;
+
+        foreach (var track in Tracks)
+        {
+            if (track.Points.Count < 2)
+                continue;
+
+            var selected = IsSelected(MapOverlayKind.Track, track.Id);
+            var pixels = WebMercatorTiles.GeoPathToPixels(
+                Viewport.Center,
+                Viewport.Zoom,
+                transform.Width,
+                transform.Height,
+                track.Points);
+            var segments = track.Points.Count - 1;
+            for (var index = 1; index < track.Points.Count; index++)
+            {
+                var pen = TrackPen;
+                if (track.FromInk is { } from && track.ToInk is { } to)
+                {
+                    var amount = segments <= 1 ? 1 : (index - 1) / (double)(segments - 1);
+                    pen = new Pen(
+                        new SolidColorBrush(MapInk.Lerp(from, to, amount)),
+                        3,
+                        lineCap: PenLineCap.Round);
+                }
+                else if (track.FromInk is { } solid)
+                {
+                    pen = new Pen(new SolidColorBrush(solid), 3, lineCap: PenLineCap.Round);
+                }
+
+                context.DrawLine(
+                    selected ? SelectedPen : pen,
+                    new Point(pixels[index - 1].X, pixels[index - 1].Y),
+                    new Point(pixels[index].X, pixels[index].Y));
+            }
+
+            var labelPoint = pixels[pixels.Count / 2];
+            DrawLabel(context, track.Label, new Point(labelPoint.X, labelPoint.Y));
+        }
+    }
+
+    void DrawPolygons(DrawingContext context, MapViewportTransform transform)
+    {
+        if (Polygons is not { Count: > 0 })
+            return;
+
+        foreach (var polygon in Polygons)
+        {
+            if (polygon.Points.Count < 2)
+                continue;
+
+            var selected = IsSelected(MapOverlayKind.Polygon, polygon.Id);
+            if (polygon.Fill is { } fill && polygon.Points.Count >= 3)
+            {
+                var points = WebMercatorTiles.GeoPathToPixels(
+                        Viewport.Center,
+                        Viewport.Zoom,
+                        transform.Width,
+                        transform.Height,
+                        polygon.Points)
+                    .Select(point => new Point(point.X, point.Y))
+                    .ToList();
+                if (points[0] != points[^1])
+                    points.Add(points[0]);
+                context.DrawGeometry(
+                    new SolidColorBrush(fill),
+                    null,
+                    new PolylineGeometry(points, isFilled: true));
+            }
+
+            var pathPixels = WebMercatorTiles.GeoPathToPixels(
+                Viewport.Center,
+                Viewport.Zoom,
+                transform.Width,
+                transform.Height,
+                polygon.Points);
+            var pen = selected
+                ? SelectedPen
+                : polygon.Ink is { } ink
+                ? new Pen(new SolidColorBrush(ink), 2)
+                : TrackPen;
+            for (var index = 1; index < polygon.Points.Count; index++)
+            {
+                context.DrawLine(
+                    pen,
+                    new Point(pathPixels[index - 1].X, pathPixels[index - 1].Y),
+                    new Point(pathPixels[index].X, pathPixels[index].Y));
+            }
+
+            if (polygon.Points[0] != polygon.Points[^1])
+            {
+                context.DrawLine(
+                    pen,
+                    new Point(pathPixels[^1].X, pathPixels[^1].Y),
+                    new Point(pathPixels[0].X, pathPixels[0].Y));
+            }
+
+            var labelPoint = new Point(
+                pathPixels.Average(point => point.X),
+                pathPixels.Average(point => point.Y));
+            DrawLabel(context, polygon.Label, labelPoint);
+        }
+    }
+
+    void DrawDrawingStatus(DrawingContext context)
+    {
+        if (!InteractionOptions.ShowMeasurementResults
+            || ActiveDrawingKind is not { } kind)
+        {
+            return;
+        }
+
+        var text = GeoMeasurementText.ForDrawing(kind, DrawingPoints);
+        var typeface = new Typeface("Segoe UI,sans-serif");
+        var formatted = new FormattedText(
+            text,
+            System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            typeface,
+            12,
+            LabelBrush);
+        var padding = 10;
+        var y = global::System.Math.Max(
+            48,
+            Bounds.Height - (string.IsNullOrWhiteSpace(Attribution) ? 48 : 78));
+        var rect = new Rect(
+            10,
+            y,
+            formatted.Width + padding * 2,
+            formatted.Height + padding * 2);
+        context.FillRectangle(AttributionBackground, rect);
+        context.DrawText(formatted, new Point(10 + padding, y + padding));
+    }
+
+    void DrawDrawingPreview(
+        DrawingContext context,
+        MapViewportTransform transform)
+    {
+        var points = DrawingPoints;
+        if (ActiveDrawingKind is not { } kind || points.Count == 0)
+            return;
+
+        var pen = new Pen(DefaultSelectedBrush, 3);
+        if (kind == GeoDrawingKind.Circle && points.Count >= 2)
+        {
+            var center = transform.GeoToScreen(points[0]);
+            var edge = transform.GeoToScreen(points[1]);
+            var radius = Distance(center, edge);
+            context.DrawEllipse(null, pen, center, radius, radius);
+            return;
+        }
+
+        if (kind == GeoDrawingKind.Rectangle && points.Count >= 2)
+        {
+            var rectanglePoints = new GeoRectangle(
+                    points[0],
+                    points[1])
+                .ClosedCorners;
+            var rectanglePixels = WebMercatorTiles.GeoPathToPixels(
+                Viewport.Center,
+                Viewport.Zoom,
+                transform.Width,
+                transform.Height,
+                rectanglePoints);
+            for (var index = 1; index < rectanglePixels.Count; index++)
+            {
+                context.DrawLine(
+                    pen,
+                    new Point(rectanglePixels[index - 1].X, rectanglePixels[index - 1].Y),
+                    new Point(rectanglePixels[index].X, rectanglePixels[index].Y));
+            }
+
+            return;
+        }
+
+        var pixels = WebMercatorTiles.GeoPathToPixels(
+            Viewport.Center,
+            Viewport.Zoom,
+            transform.Width,
+            transform.Height,
+            points);
+        for (var index = 1; index < pixels.Count; index++)
+        {
+            context.DrawLine(
+                pen,
+                new Point(pixels[index - 1].X, pixels[index - 1].Y),
+                new Point(pixels[index].X, pixels[index].Y));
+        }
+
+        if (kind == GeoDrawingKind.Polygon && pixels.Count >= 3)
+        {
+            context.DrawLine(
+                pen,
+                new Point(pixels[^1].X, pixels[^1].Y),
+                new Point(pixels[0].X, pixels[0].Y));
+        }
+    }
+
+    void DrawLabel(DrawingContext context, string? label, Point anchor)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+            return;
+
+        var formatted = new FormattedText(
+            label,
+            System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Segoe UI,sans-serif"),
+            11,
+            LabelBrush);
+        context.DrawText(
+            formatted,
+            new Point(anchor.X + 6, anchor.Y - formatted.Height / 2));
+    }
+
+    void DrawMarkers(DrawingContext context, MapViewportTransform transform)
+    {
+        if (Markers is not { Count: > 0 })
+            return;
+
+        var typeface = new Typeface("Segoe UI,sans-serif");
+        foreach (var marker in Markers)
+        {
+            var screen = transform.GeoToScreen(marker.Position);
+            var radius = double.IsFinite(marker.RadiusPixels)
+                ? global::System.Math.Max(2, marker.RadiusPixels)
+                : 6;
+            var selected = IsSelected(MapOverlayKind.Marker, marker.Id);
+            var brush = marker.Ink is { } ink
+                ? new SolidColorBrush(ink)
+                : selected ? SelectedMarkerBrush : MarkerBrush;
+            context.DrawEllipse(
+                brush,
+                selected ? SelectedPen : null,
+                screen,
+                radius,
+                radius);
+
+            if (string.IsNullOrWhiteSpace(marker.Label))
+                continue;
+
+            var formatted = new FormattedText(
+                marker.Label,
+                System.Globalization.CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                11,
+                LabelBrush);
+            context.DrawText(formatted, new Point(screen.X + radius + 4, screen.Y - formatted.Height / 2));
+        }
+    }
+
+    void DrawSelectedCoordinate(DrawingContext context, MapViewportTransform transform)
+    {
+        if (SelectedCoordinate is not { } selected || SelectedOverlay is not null)
+            return;
+
+        var screen = transform.GeoToScreen(selected);
+        context.DrawEllipse(null, SelectedPen, screen, 8, 8);
+        context.DrawLine(
+            SelectedPen,
+            new Point(screen.X - 11, screen.Y),
+            new Point(screen.X + 11, screen.Y));
+        context.DrawLine(
+            SelectedPen,
+            new Point(screen.X, screen.Y - 11),
+            new Point(screen.X, screen.Y + 11));
+    }
+
+    void DrawAttribution(DrawingContext context)
+    {
+        var attribution = string.IsNullOrWhiteSpace(Attribution)
+            ? (TileSource as RasterMapTileSource)?.Attribution
+            : Attribution;
+        if (string.IsNullOrWhiteSpace(attribution))
+            return;
+
+        var typeface = new Typeface("Segoe UI,sans-serif");
+        var formatted = new FormattedText(
+            attribution,
+            System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            typeface,
+            10,
+            LabelBrush);
+        var padding = 4;
+        var rect = new Rect(
+            0,
+            Bounds.Height - formatted.Height - padding * 2,
+            formatted.Width + padding * 2,
+            formatted.Height + padding * 2);
+        context.FillRectangle(AttributionBackground, rect);
+        context.DrawText(formatted, new Point(padding, Bounds.Height - formatted.Height - padding));
+    }
+
+    void DrawStatus(DrawingContext context)
+    {
+        if (!IsLoading
+            && string.IsNullOrWhiteSpace(ErrorMessage)
+            && !HasStaleTiles)
+            return;
+
+        var text = IsLoading
+            ? "Loading map…"
+            : ErrorMessage ?? "Using cached map tiles";
+        var typeface = new Typeface("Segoe UI,sans-serif");
+        var formatted = new FormattedText(
+            text,
+            System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            typeface,
+            12,
+            LabelBrush);
+        var padding = 10;
+        var rect = new Rect(
+            10,
+            10,
+            formatted.Width + padding * 2,
+            formatted.Height + padding * 2);
+        context.FillRectangle(AttributionBackground, rect);
+        context.DrawText(formatted, new Point(10 + padding, 10 + padding));
+    }
+
+    void InvalidateMapVisual()
+    {
+        PerformanceCounters.RecordRedrawRequest();
+        InvalidateVisual();
+    }
+
+    const int MaximumConcurrentTileRequests = 6;
+
+    readonly MapTileCache<MapTile> _tiles = new();
+    readonly SemaphoreSlim _tileRequestGate = new(MaximumConcurrentTileRequests);
+    CancellationTokenSource? _tileRefreshCancellation;
+    long _tileRefreshGeneration;
+    bool _isAttached;
+    bool _tileRefreshQueued;
+    bool _suspendTileRefresh;
+    bool _tilesStale;
+
+    void InitializeTileLifecycle()
+    {
+        AttachedToVisualTree += (_, _) =>
+        {
+            _isAttached = true;
+            QueueTileRefresh();
+        };
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _isAttached = false;
+            StopInertia();
+            ClearTiles();
+        };
+        SizeChanged += (_, _) => QueueTileRefresh();
+    }
+
+    /// <summary>Requests an immediate tile refresh after a provider or network failure.</summary>
+    public void RetryTiles()
+    {
+        ErrorMessage = null;
+        QueueTileRefresh(immediate: true);
+    }
+
+    /// <summary>Returns the tile keys visible in the current viewport.</summary>
+    public IReadOnlyList<MapTileKey> GetVisibleTileKeys()
+    {
+        PerformanceCounters.RecordVisibleTileCalculation();
+        return CreateTransform().GetVisibleTileKeys();
+    }
+
+    /// <summary>Replaces decoded tiles held by the control.</summary>
+    public void SetTiles(IEnumerable<MapTile> tiles)
+    {
+        ArgumentNullException.ThrowIfNull(tiles);
+        DisposeTiles();
+        foreach (var tile in tiles)
+        {
+            PerformanceCounters.RecordDecodedTileCreated();
+            StoreTile(tile);
+        }
+        TrimTiles(GetVisibleTileKeys());
+        HasStaleTiles = _tiles.Values.Any(tile => tile.IsStale);
+        InvalidateMapVisual();
+    }
+
+    /// <summary>Removes all decoded tiles.</summary>
+    public void ClearTiles()
+    {
+        Interlocked.Increment(ref _tileRefreshGeneration);
+        _tileRefreshCancellation?.Cancel();
+        DisposeTiles();
+        _tilesStale = false;
+        HasStaleTiles = false;
+        InvalidateMapVisual();
+    }
+
+    void DisposeTiles()
+    {
+        foreach (var tile in _tiles.Values)
+            DisposeTile(tile, stored: true);
+        _tiles.Clear();
+    }
+
+    void DisposeTile(MapTile? tile, bool stored = false)
+    {
+        if (tile?.Image is IDisposable disposable)
+        {
+            disposable.Dispose();
+            PerformanceCounters.RecordDecodedTileDisposed();
+            if (stored)
+                PerformanceCounters.RecordDecodedTileRemoved();
+        }
+    }
+
+    /// <summary>Loads currently visible tiles from the configured provider.</summary>
+    public async Task RefreshTilesAsync(CancellationToken cancellationToken = default)
+    {
+        var source = TileSource;
+        if (source is null)
+            return;
+
+        var generation = Interlocked.Increment(ref _tileRefreshGeneration);
+        IsLoading = true;
+        ErrorMessage = null;
+        using var refreshCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var previousCancellation = Interlocked.Exchange(
+            ref _tileRefreshCancellation,
+            refreshCancellation);
+        previousCancellation?.Cancel();
+
+        var visibleKeys = GetVisibleTileKeys();
+        var pending = visibleKeys
+            .Where(key => !_tiles.TryGetValue(key, out var tile) || tile.IsStale)
+            .Select(key => LoadTileAsync(source, key, refreshCancellation.Token))
+            .ToList();
+        var failed = 0;
+
+        try
+        {
+            while (pending.Count > 0)
+            {
+                refreshCancellation.Token.ThrowIfCancellationRequested();
+                var completed = await Task.WhenAny(pending);
+                pending.Remove(completed);
+                var result = await completed;
+                if (refreshCancellation.Token.IsCancellationRequested
+                    || !IsCurrentTileRefresh(source, generation))
+                {
+                    DisposeTile(result.Tile);
+                    return;
+                }
+
+                if (result.Tile is null)
+                {
+                    if (result.Failed)
+                        failed++;
+                    continue;
+                }
+
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (refreshCancellation.Token.IsCancellationRequested
+                        || !IsCurrentTileRefresh(source, generation))
+                    {
+                        DisposeTile(result.Tile);
+                        return;
+                    }
+
+                    StoreTile(result.Tile);
+                    HasStaleTiles = _tiles.Values.Any(tile => tile.IsStale);
+                    InvalidateMapVisual();
+                });
+            }
+
+            if (refreshCancellation.Token.IsCancellationRequested
+                || !IsCurrentTileRefresh(source, generation))
+                return;
+
+            TrimTiles(visibleKeys);
+            HasStaleTiles = visibleKeys.Any(
+                key => _tiles.TryGetValue(key, out var tile) && tile.IsStale);
+            if (failed > 0)
+            {
+                var loaded = visibleKeys.Count(key => _tiles.ContainsKey(key));
+                ErrorMessage = loaded > 0
+                    ? $"{failed} map tile{(failed == 1 ? string.Empty : "s")} unavailable. Retry."
+                    : "Map tiles are unavailable. Check the connection and retry.";
+            }
+        }
+        catch (OperationCanceledException) when (
+            refreshCancellation.IsCancellationRequested
+            || !IsCurrentTileRefresh(source, generation))
+        {
+            PerformanceCounters.RecordRefreshCancellation();
+            // A newer viewport, source, or host lifecycle superseded this refresh.
+        }
+        catch (Exception exception) when (IsCurrentTileRefresh(source, generation))
+        {
+            ErrorMessage = $"Map tiles are unavailable: {exception.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(_tileRefreshCancellation, refreshCancellation))
+            {
+                _tileRefreshCancellation = null;
+                IsLoading = false;
+                InvalidateMapVisual();
+            }
+        }
+    }
+
+    readonly record struct TileLoadResult(MapTile? Tile, bool Failed);
+
+    bool IsCurrentTileRefresh(IMapTileSource source, long generation) =>
+        ReferenceEquals(source, TileSource)
+        && Volatile.Read(ref _tileRefreshGeneration) == generation;
+
+    void StoreTile(MapTile tile)
+    {
+        var replacingSameImage = _tiles.TryGetValue(tile.Key, out var previous)
+            && ReferenceEquals(previous.Image, tile.Image);
+        if (!replacingSameImage && previous is not null)
+            DisposeTile(previous, stored: true);
+
+        _tiles.Store(tile.Key, tile);
+        if (!replacingSameImage)
+            PerformanceCounters.RecordDecodedTileStored();
+    }
+
+    void TrimTiles(IReadOnlyCollection<MapTileKey> visibleKeys)
+    {
+        foreach (var evicted in _tiles.Trim(visibleKeys))
+        {
+            DisposeTile(evicted.Value, stored: true);
+            PerformanceCounters.RecordCacheEviction();
+        }
+    }
+
+    async Task<TileLoadResult> LoadTileAsync(
+        IMapTileSource source,
+        MapTileKey key,
+        CancellationToken cancellationToken)
+    {
+        await _tileRequestGate.WaitAsync(cancellationToken);
+        PerformanceCounters.RecordTileRequestStarted(key);
+        try
+        {
+            var tile = await source.GetTileAsync(key, cancellationToken);
+            if (tile is not null)
+                PerformanceCounters.RecordDecodedTileCreated();
+            if (cancellationToken.IsCancellationRequested)
+            {
+                DisposeTile(tile);
+                return new TileLoadResult(null, Failed: false);
+            }
+
+            return new TileLoadResult(tile, Failed: tile is null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new TileLoadResult(null, Failed: false);
+        }
+        catch
+        {
+            return new TileLoadResult(null, Failed: true);
+        }
+        finally
+        {
+            PerformanceCounters.RecordTileRequestCompleted(key);
+            _tileRequestGate.Release();
+        }
+    }
+
+    void OnTileViewportChanged()
+    {
+        if (_suspendTileRefresh)
+        {
+            _tilesStale = true;
+            return;
+        }
+
+        QueueTileRefresh();
+    }
+
+    void SuspendTileRefresh() => _suspendTileRefresh = true;
+
+    void ResumeTileRefresh()
+    {
+        _suspendTileRefresh = false;
+        if (!_tilesStale)
+            return;
+
+        _tilesStale = false;
+        QueueTileRefresh();
+    }
+
+    void QueueTileRefresh(bool immediate = false)
+    {
+        if (!_isAttached || _tileRefreshQueued)
+            return;
+
+        _tileRefreshQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _tileRefreshQueued = false;
+            _ = RefreshTilesSafelyAsync();
+        }, immediate ? DispatcherPriority.Input : DispatcherPriority.Background);
+    }
+
+    async Task RefreshTilesSafelyAsync()
+    {
+        try
+        {
+            await RefreshTilesAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer viewport or size invalidated this request.
+        }
+    }
 }

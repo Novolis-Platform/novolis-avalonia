@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Novolis.Avalonia.Agent.Protocol;
 using Novolis.Avalonia.Agent.Protocol.Dto;
 
 namespace Novolis.Avalonia.Agent;
@@ -73,7 +74,7 @@ internal static class AgentListItemNodesAppender
         bool selected) =>
         new(
             $"{parentId}[{index}]",
-            AgentRoleNames.ListItem,
+            Novolis.Avalonia.Agent.Protocol.AgentRoleNames.ListItem,
             typeName,
             AgentTreeWalker.GetWindowBounds(window, control),
             control.IsEnabled,
