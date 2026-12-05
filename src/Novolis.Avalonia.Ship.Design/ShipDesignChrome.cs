@@ -133,60 +133,6 @@ public static class ShipDesignChrome
         };
         status ??= new TextBlock { Text = "PLAN", Margin = new Thickness(8, 4), Foreground = Profile.TextBrush };
 
-        var toolsController = new ShipArchitectToolController(design);
-        var planViewport = new ShipDeckPlanViewport(design, toolsController);
-        var analysisPanel = ShipAnalysisPanel.Build(design);
-        analysisPanel.IsVisible = false;
-
-        var statusSink = new ShipDesignChromeStatusLine(design, status);
-        var chromeStatusSink = new ShipDesignChromeStatusSink(inspector, status, analysisPanel, design);
-        chromeStatusSink.OnDesignChanged();
-        design.Changed += chromeStatusSink.OnDesignChanged;
-
-        CadEditorSurface? cadEditor = editorSurface as CadEditorSurface;
-        if (cadEditor is not null)
-        {
-            cadEditor.IsVisible = false;
-            cadEditor.ToolStrip.IsVisible = false;
-        }
-
-        var workspaceSink = new ShipDesignChromeWorkspaceSink(design, planViewport, cadEditor);
-        design.Changed += workspaceSink.OnDesignChanged;
-
-        var shellCallbacks = new ShipDesignChromeShellCallbacks(
-            design,
-            toolsController,
-            planViewport,
-            chromeStatusSink,
-            statusSink.Set);
-
-        var tools = ShipObjectToolStrip.Build(design, toolsController, statusSink.Set);
-        var snapRow = ShipSnapSettings.Build(design);
-        var analysisHighlight = new ShipAnalysisHighlightSink(design, planViewport);
-        var analysisStrip = ShipAnalysisStatusStrip.Build(design, analysisHighlight.OnHighlight);
-
-        var workspaceBar = ShipDesignChromeWorkspaceBar.Build(design, shellCallbacks);
-
-        var exportScene = ShipDesignChromeExportButton.Build(shellCallbacks);
-        workspaceBar.Children.Add(exportScene);
-
-        var create = ShipCreatePanel.Build(design, shellCallbacks.OnShipCreated);
-        var rightStack = ShipDesignChromeRightRail.Assemble(
-            create, analysisPanel, ShipDeckNavigator.Build(design),
-            ShipPlanObjectList.Build(design), ShipPropertyEditor.Build(design), inspector);
-        var right = ShipDesignChromeDockLayout.BuildRightRail(rightStack);
-        var centerHost = ShipDesignChromeDockLayout.BuildCenterHost(planViewport, cadEditor, editorSurface);
-        var body = ShipDesignChromeDockLayout.Build(
-            tools,
-            cadEditor?.ToolStrip,
-            workspaceBar,
-            analysisStrip,
-            snapRow,
-            status,
-            right,
-            centerHost);
-
-        workspaceSink.OnDesignChanged();
-        return body;
+        return ShipDesignChromeShellFactory.Build(cad, design, editorSurface, inspector, status);
     }
 }

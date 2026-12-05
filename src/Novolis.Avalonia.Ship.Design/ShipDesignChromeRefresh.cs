@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Novolis.Avalonia.Ship.Design.Grips;
 using Novolis.Avalonia.Ship.Design.Session;
+using Novolis.Ship.Design;
 using Novolis.Avalonia.Ship.Design.Ui;
 
 namespace Novolis.Avalonia.Ship.Design;

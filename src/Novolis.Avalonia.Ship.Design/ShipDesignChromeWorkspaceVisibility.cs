@@ -1,4 +1,6 @@
 using Novolis.Avalonia.Cad.Ui;
+using Novolis.Cad.Primitives;
+using Novolis.Ship.Design;
 using Novolis.Avalonia.Ship.Design.Plan;
 using Novolis.Avalonia.Ship.Design.Session;
 
@@ -11,23 +13,40 @@ internal static class ShipDesignChromeWorkspaceVisibility
         ShipDeckPlanViewport planViewport,
         CadEditorSurface? cadEditor)
     {
-        var model = design.Workspace == ShipWorkspaceKind.Model && design.HasShip;
-        planViewport.IsVisible = !model;
+        var model = IsModelWorkspace(design);
+        SetPlanVisibility(planViewport, model);
         if (cadEditor is null)
         {
-            if (!model && design.HasShip)
-                planViewport.Fit();
+            FitPlanWhenVisible(planViewport, design, model);
             return;
         }
 
+        ApplyCadEditor(cadEditor, model);
+        FitPlanWhenVisible(planViewport, design, model);
+    }
+
+    private static bool IsModelWorkspace(ShipDesignSession design) =>
+        design.Workspace == ShipWorkspaceKind.Model && design.HasShip;
+
+    private static void SetPlanVisibility(ShipDeckPlanViewport planViewport, bool model) =>
+        planViewport.IsVisible = !model;
+
+    private static void ApplyCadEditor(CadEditorSurface cadEditor, bool model)
+    {
         cadEditor.IsVisible = model;
         cadEditor.ToolStrip.IsVisible = model;
-        if (model)
-        {
-            cadEditor.SetWorkspace(CadWorkspace.Cad);
-            cadEditor.Fit();
-        }
-        else if (design.HasShip)
+        if (!model)
+            return;
+        cadEditor.SetWorkspace(CadWorkspace.Cad);
+        cadEditor.Fit();
+    }
+
+    private static void FitPlanWhenVisible(
+        ShipDeckPlanViewport planViewport,
+        ShipDesignSession design,
+        bool model)
+    {
+        if (!model && design.HasShip)
             planViewport.Fit();
     }
 }

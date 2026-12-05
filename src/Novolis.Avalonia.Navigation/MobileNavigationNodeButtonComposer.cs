@@ -34,9 +34,9 @@ internal static class MobileNavigationNodeButtonComposer
     internal static void ApplyButtonAlignment(Button button, bool primary)
     {
         button.HorizontalContentAlignment = primary
-            ? Layout.HorizontalAlignment.Center
-            : Layout.HorizontalAlignment.Left;
-        button.HorizontalAlignment = Layout.HorizontalAlignment.Stretch;
+            ? HorizontalAlignment.Center
+            : HorizontalAlignment.Left;
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
     }
 
     internal static void ApplyLabelBlockAlignment(Button button, bool primary)
@@ -45,7 +45,7 @@ internal static class MobileNavigationNodeButtonComposer
             return;
 
         labelBlock.TextAlignment = primary ? TextAlignment.Center : TextAlignment.Left;
-        labelBlock.HorizontalAlignment = Layout.HorizontalAlignment.Stretch;
+        labelBlock.HorizontalAlignment = HorizontalAlignment.Stretch;
     }
 
     internal static void ApplyStyleClasses(Button button, MobileMenuNode node, bool primary)

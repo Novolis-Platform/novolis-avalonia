@@ -17,6 +17,9 @@ public sealed class WorkBoardState
     /// <summary>Whether a sign-in poll is already running.</summary>
     public bool SigningIn { get; init; }
 
+    /// <summary>Device code the writer can copy while GitHub approval is pending.</summary>
+    public string? UserCode { get; init; }
+
     /// <summary>Status line for the writer.</summary>
     public string Status { get; init; } = "";
 

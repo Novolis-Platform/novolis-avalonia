@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Novolis.Work;
@@ -47,9 +49,6 @@ public sealed class WorkBoard : UserControl
     /// <summary>Raised when the writer confirms the start field.</summary>
     public event EventHandler? StartRequested;
 
-    /// <summary>Raised when the writer confirms a new project title.</summary>
-    public event EventHandler? CreateProjectRequested;
-
     /// <summary>Raised after <see cref="ChosenProjectId"/> is set.</summary>
     public event EventHandler? ProjectRequested;
 
@@ -89,6 +88,8 @@ public sealed class WorkBoard : UserControl
         stack.Children.Add(Status(state.Status));
         if (!string.IsNullOrWhiteSpace(state.Notice))
             stack.Children.Add(Warning(state.Notice));
+        if (!string.IsNullOrWhiteSpace(state.UserCode))
+            stack.Children.Add(DeviceCode(state.UserCode));
         if (!state.Authenticated)
         {
             if (state.CanSignIn && !state.SigningIn)
@@ -98,7 +99,8 @@ public sealed class WorkBoard : UserControl
 
         if (state.CanSignIn && !state.SigningIn)
             stack.Children.Add(Quiet("Sign in", "WorkSignIn", (_, _) => SignInRequested?.Invoke(this, EventArgs.Empty)));
-        stack.Children.Add(ProjectList(state));
+        if (state.Projects.Count > 0)
+            stack.Children.Add(ProjectList(state));
         stack.Children.Add(IssueList(state));
         stack.Children.Add(ClosedList(state));
         if (state.Tracker?.Active is { } active)
@@ -121,23 +123,49 @@ public sealed class WorkBoard : UserControl
             stack.Children.Add(list);
         }
 
-        var title = new TextBox
-        {
-            Text = _projectDraft,
-            PlaceholderText = "Project title",
-            MinWidth = 320,
-        };
-        AutomationProperties.SetName(title, "WorkProjectTitle");
-        var create = Quiet("Create project", "WorkCreateProject", (_, _) => CreateProjectRequested?.Invoke(this, EventArgs.Empty));
-        create.IsEnabled = !string.IsNullOrWhiteSpace(_projectDraft);
-        title.TextChanged += (_, _) =>
-        {
-            _projectDraft = title.Text ?? "";
-            create.IsEnabled = !string.IsNullOrWhiteSpace(_projectDraft);
-        };
-        stack.Children.Add(title);
-        stack.Children.Add(create);
         return stack;
+    }
+
+    Control DeviceCode(string code)
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+        };
+        var box = new TextBox
+        {
+            Text = code,
+            IsReadOnly = true,
+            MinWidth = 160,
+            FontFamily = Profile.BodyFont,
+        };
+        AutomationProperties.SetName(box, "WorkDeviceCode");
+        var copy = Quiet("Copy code", "WorkCopyCode", (_, _) => _ = CopyCodeAsync(code));
+        row.Children.Add(box);
+        row.Children.Add(copy);
+        return row;
+    }
+
+    async Task CopyCodeAsync(string code)
+    {
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null || string.IsNullOrWhiteSpace(code))
+            return;
+        await clipboard.SetTextAsync(code).ConfigureAwait(true);
+        if (Content is StackPanel stack)
+        {
+            foreach (var child in stack.Children)
+            {
+                if (child is not StackPanel row)
+                    continue;
+                foreach (var item in row.Children)
+                {
+                    if (item is Button button && AutomationProperties.GetName(button) == "WorkCopyCode")
+                        button.Content = "Copied";
+                }
+            }
+        }
     }
 
     Button ProjectButton(WorkBoardState state, WorkProject project)
