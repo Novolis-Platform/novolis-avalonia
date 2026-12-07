@@ -68,6 +68,13 @@ public sealed class MarkdownPreviewPane : Border
         _html.LayoutUpdated += (_, _) => ApplyLayout();
         CtrlScrollZoom.Attach(_scroll, () => ZoomScale, value => ZoomScale = value);
         CtrlScrollZoom.Attach(_html, () => ZoomScale, value => ZoomScale = value);
+        _html.LinkClicked += (_, e) =>
+        {
+            e.Event.Handled = true;
+            var link = e.Event.Link;
+            if (!string.IsNullOrWhiteSpace(link))
+                LinkClicked?.Invoke(this, link);
+        };
 
         ApplyThemeChrome();
         RefreshHtml();
@@ -75,6 +82,9 @@ public sealed class MarkdownPreviewPane : Border
 
     /// <summary>Raised when <see cref="ZoomScale"/> changes.</summary>
     public event EventHandler<double>? ZoomScaleChanged;
+
+    /// <summary>Raised when the writer clicks a hyperlink in the preview.</summary>
+    public event EventHandler<string>? LinkClicked;
 
     /// <summary>Gets or sets the Markdown source to preview when <see cref="DocumentBodyHtml"/> is not set.</summary>
     public string? Markdown
