@@ -44,4 +44,21 @@ public sealed class SoftKeyboardLayoutTests
         await Assert.That(SoftKeyboardLayout.CaretNeedsScroll(caretBottom: 500, visibleBottom: 700))
             .IsFalse();
     }
+
+    [Test]
+    public async Task WithSafeArea_KeepsTheLargerBottom_WhenTheKeyboardCoversTheNavBar()
+    {
+        var padded = SoftKeyboardLayout.WithSafeArea(new Thickness(4, 8, 4, 2), new Thickness(0, 36, 0, 48), 320);
+        await Assert.That(padded.Top).IsEqualTo(44);
+        await Assert.That(padded.Bottom).IsEqualTo(322);
+        await Assert.That(padded.Left).IsEqualTo(4);
+    }
+
+    [Test]
+    public async Task WithSafeArea_UsesTheSystemBottom_WhenTheKeyboardIsClosed()
+    {
+        var padded = SoftKeyboardLayout.WithSafeArea(new Thickness(0), new Thickness(0, 36, 0, 48), 0);
+        await Assert.That(padded.Top).IsEqualTo(36);
+        await Assert.That(padded.Bottom).IsEqualTo(48);
+    }
 }

@@ -39,4 +39,18 @@ public static class SoftKeyboardLayout
             basePadding.Top,
             basePadding.Right,
             basePadding.Bottom + global::System.Math.Max(0, keyboardBottom));
+
+    /// <summary>
+    /// Adds the system safe area on every side. A keyboard that covers the bottom
+    /// replaces the safe-area bottom instead of stacking on it.
+    /// </summary>
+    public static Thickness WithSafeArea(Thickness basePadding, Thickness safeArea, double keyboardBottom)
+    {
+        var bottom = global::System.Math.Max(safeArea.Bottom, global::System.Math.Max(0, keyboardBottom));
+        return new Thickness(
+            basePadding.Left + safeArea.Left,
+            basePadding.Top + safeArea.Top,
+            basePadding.Right + safeArea.Right,
+            basePadding.Bottom + bottom);
+    }
 }

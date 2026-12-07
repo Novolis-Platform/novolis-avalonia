@@ -16,6 +16,9 @@ public sealed class SoftKeyboardAvoidance : IDisposable
     readonly Action? _ensureCaretVisible;
     readonly Thickness _basePadding;
     IInputPane? _inputPane;
+    IInsetsManager? _insets;
+    TopLevel? _top;
+    Thickness _safeArea;
     bool _attached;
     bool _disposed;
     double _keyboardBottom;
@@ -37,6 +40,16 @@ public sealed class SoftKeyboardAvoidance : IDisposable
 
     /// <summary>Current keyboard bottom inset applied to <see cref="Host"/>.</summary>
     public double KeyboardBottom => _keyboardBottom;
+
+    /// <summary>
+    /// System bars and display cutout, in device-independent pixels.
+    /// The host does not pad this in: the screen should paint into it, and only
+    /// the controls that would sit under the bars move inward.
+    /// </summary>
+    public Thickness SafeArea => _safeArea;
+
+    /// <summary>Raised when <see cref="SafeArea"/> changes.</summary>
+    public event EventHandler? SafeAreaChanged;
 
     /// <summary>Host that receives bottom padding while the keyboard is open.</summary>
     public TemplatedControl Host => _host;
@@ -68,13 +81,21 @@ public sealed class SoftKeyboardAvoidance : IDisposable
         if (_attached || _disposed)
             return;
 
-        var top = TopLevel.GetTopLevel(_host);
-        _inputPane = top?.InputPane;
+        _top = TopLevel.GetTopLevel(_host);
+        _inputPane = _top?.InputPane;
         if (_inputPane is not null)
             _inputPane.StateChanged += OnInputPaneStateChanged;
 
+        if (_top is not null)
+            _top.ScalingChanged += OnScalingChanged;
+
+        _insets = _top?.InsetsManager;
+        if (_insets is not null)
+            _insets.SafeAreaChanged += OnInsetsChanged;
+
         _host.SizeChanged += OnHostSizeChanged;
         _attached = true;
+        ReadSafeArea();
         SyncFromPane();
     }
 
@@ -86,8 +107,37 @@ public sealed class SoftKeyboardAvoidance : IDisposable
         if (_inputPane is not null)
             _inputPane.StateChanged -= OnInputPaneStateChanged;
         _inputPane = null;
+        if (_insets is not null)
+            _insets.SafeAreaChanged -= OnInsetsChanged;
+        if (_top is not null)
+            _top.ScalingChanged -= OnScalingChanged;
+        _insets = null;
+        _top = null;
+        _safeArea = default;
+        _keyboardBottom = 0;
         _host.SizeChanged -= OnHostSizeChanged;
         _attached = false;
+        _host.Padding = _basePadding;
+    }
+
+    void OnInsetsChanged(object? sender, SafeAreaChangedArgs e) => ReadSafeArea();
+
+    void OnScalingChanged(object? sender, EventArgs e)
+    {
+        // The first inset event often arrives before the surface density is known.
+        // Re-read once scaling is real so a pixel value is not kept as a DIP.
+        ReadSafeArea();
+        SyncFromPane();
+    }
+
+    void ReadSafeArea()
+    {
+        var next = _insets?.SafeAreaPadding ?? default;
+        if (next == _safeArea)
+            return;
+
+        _safeArea = next;
+        SafeAreaChanged?.Invoke(this, EventArgs.Empty);
     }
 
     void OnInputPaneStateChanged(object? sender, InputPaneStateEventArgs e)
@@ -98,17 +148,16 @@ public sealed class SoftKeyboardAvoidance : IDisposable
 
     void OnHostSizeChanged(object? sender, SizeChangedEventArgs e)
     {
+        ReadSafeArea();
         if (_keyboardBottom > 0 || _inputPane?.State == InputPaneState.Open)
             RequestCaretVisible();
     }
 
     void SyncFromPane()
     {
-        if (_inputPane is null)
-            return;
-        var inset = _inputPane.State == InputPaneState.Open
-            ? SoftKeyboardLayout.BottomInset(_inputPane.OccludedRect, ResolveHostHeight())
-            : 0;
+        double inset = 0;
+        if (_inputPane is { State: InputPaneState.Open } pane)
+            inset = SoftKeyboardLayout.BottomInset(pane.OccludedRect, ResolveHostHeight());
         ApplyInset(inset);
     }
 
