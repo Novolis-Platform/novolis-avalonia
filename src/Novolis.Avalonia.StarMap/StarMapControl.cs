@@ -181,6 +181,24 @@ public sealed class StarMapControl : Control
     /// <summary>Raised when the user selects a star.</summary>
     public event Action<string>? StarSelected;
 
+    /// <summary>Raised with the edge id when a route line is clicked.</summary>
+    public event Action<string>? EdgeSelected;
+
+    string? _selectedEdgeId;
+
+    /// <summary>Selected route line, when the edge has an id.</summary>
+    public string? SelectedEdgeId
+    {
+        get => _selectedEdgeId;
+        set
+        {
+            if (string.Equals(_selectedEdgeId, value, StringComparison.Ordinal))
+                return;
+            _selectedEdgeId = value;
+            InvalidateVisual();
+        }
+    }
+
     /// <summary>
     /// Raised when a projected-scene point is selected, retaining its neutral
     /// metadata and source payload for the host.
@@ -304,10 +322,22 @@ public sealed class StarMapControl : Control
             var hit = HitTest(pt);
             if (hit is not null)
             {
+                SelectedEdgeId = null;
                 SelectedId = hit;
                 StarSelected?.Invoke(hit);
                 if (_projectedScenePoints?.TryGetValue(hit, out var projected) == true)
                     ProjectedPointSelected?.Invoke(projected);
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+
+            var edge = HitEdge(pt);
+            if (edge is not null)
+            {
+                SelectedId = null;
+                SelectedEdgeId = edge;
+                EdgeSelected?.Invoke(edge);
                 InvalidateVisual();
                 e.Handled = true;
                 return;
@@ -371,6 +401,100 @@ public sealed class StarMapControl : Control
         return EdgePen;
     }
 
+    void DrawEdge(DrawingContext context, Dictionary<string, StarMapPoint> byId, StarMapEdge edge, IPen fallback)
+    {
+        if (!byId.TryGetValue(edge.FromId, out var from) || !byId.TryGetValue(edge.ToId, out var to))
+            return;
+        var ends = EdgeEnds(edge, WorldToScreen(from.X, from.Y), WorldToScreen(to.X, to.Y));
+        var selected = edge.Id is not null && string.Equals(edge.Id, SelectedEdgeId, StringComparison.Ordinal);
+        var width = edge.Width > 0 ? edge.Width : 2.2;
+        if (selected)
+            width += 1.2;
+        if (edge.FromColor is { } start && edge.ToColor is { } end)
+            DrawGradient(context, ends.A, ends.B, start, end, width);
+        else
+            context.DrawLine(new Pen(fallback.Brush, width), ends.A, ends.B);
+    }
+
+    string? HitEdge(Point screen)
+    {
+        string? best = null;
+        var bestDistance = 8d;
+        void Consider(IReadOnlyList<StarMapEdge>? edges)
+        {
+            if (edges is null || Points is null)
+                return;
+            foreach (var edge in edges)
+            {
+                if (string.IsNullOrWhiteSpace(edge.Id))
+                    continue;
+                var from = Points.FirstOrDefault(point => string.Equals(point.Id, edge.FromId, StringComparison.OrdinalIgnoreCase));
+                var to = Points.FirstOrDefault(point => string.Equals(point.Id, edge.ToId, StringComparison.OrdinalIgnoreCase));
+                if (from is null || to is null)
+                    continue;
+                var ends = EdgeEnds(edge, WorldToScreen(from.X, from.Y), WorldToScreen(to.X, to.Y));
+                var distance = DistanceToSegment(screen, ends.A, ends.B);
+                if (distance > bestDistance)
+                    continue;
+                bestDistance = distance;
+                best = edge.Id;
+            }
+        }
+
+        Consider(Edges);
+        Consider(HighlightedEdges);
+        return best;
+    }
+
+    static (Point A, Point B) EdgeEnds(StarMapEdge edge, Point from, Point to)
+    {
+        if (global::System.Math.Abs(edge.Lane) < 0.001)
+            return (from, to);
+        var dx = to.X - from.X;
+        var dy = to.Y - from.Y;
+        var length = global::System.Math.Sqrt((dx * dx) + (dy * dy));
+        if (length < 0.001)
+            return (from, to);
+        var shift = edge.Lane * 6;
+        var ox = -dy / length * shift;
+        var oy = dx / length * shift;
+        return (new Point(from.X + ox, from.Y + oy), new Point(to.X + ox, to.Y + oy));
+    }
+
+    static void DrawGradient(DrawingContext context, Point from, Point to, Color start, Color end, double thickness)
+    {
+        const int steps = 8;
+        for (var step = 0; step < steps; step++)
+        {
+            var t0 = step / (double)steps;
+            var t1 = (step + 1) / (double)steps;
+            var color = Mix(start, end, (t0 + t1) / 2);
+            context.DrawLine(new Pen(new SolidColorBrush(color), thickness), At(from, to, t0), At(from, to, t1));
+        }
+    }
+
+    static Point At(Point from, Point to, double t) =>
+        new(from.X + ((to.X - from.X) * t), from.Y + ((to.Y - from.Y) * t));
+
+    static Color Mix(Color from, Color to, double t) =>
+        Color.FromRgb(
+            (byte)(from.R + ((to.R - from.R) * t)),
+            (byte)(from.G + ((to.G - from.G) * t)),
+            (byte)(from.B + ((to.B - from.B) * t)));
+
+    static double DistanceToSegment(Point point, Point from, Point to)
+    {
+        var dx = to.X - from.X;
+        var dy = to.Y - from.Y;
+        var length = (dx * dx) + (dy * dy);
+        if (length < 1e-6)
+            return global::System.Math.Sqrt(global::System.Math.Pow(point.X - from.X, 2) + global::System.Math.Pow(point.Y - from.Y, 2));
+        var t = global::System.Math.Clamp((((point.X - from.X) * dx) + ((point.Y - from.Y) * dy)) / length, 0, 1);
+        var x = from.X + (t * dx);
+        var y = from.Y + (t * dy);
+        return global::System.Math.Sqrt(global::System.Math.Pow(point.X - x, 2) + global::System.Math.Pow(point.Y - y, 2));
+    }
+
     /// <inheritdoc />
     public override void Render(DrawingContext context)
     {
@@ -398,21 +522,13 @@ public sealed class StarMapControl : Control
         if (Edges is { Count: > 0 })
         {
             foreach (var edge in Edges)
-            {
-                if (!byId.TryGetValue(edge.FromId, out var a) || !byId.TryGetValue(edge.ToId, out var b))
-                    continue;
-                context.DrawLine(PenForBand(edge.BandTag), WorldToScreen(a.X, a.Y), WorldToScreen(b.X, b.Y));
-            }
+                DrawEdge(context, byId, edge, PenForBand(edge.BandTag));
         }
 
         if (HighlightedEdges is { Count: > 0 })
         {
             foreach (var edge in HighlightedEdges)
-            {
-                if (!byId.TryGetValue(edge.FromId, out var a) || !byId.TryGetValue(edge.ToId, out var b))
-                    continue;
-                context.DrawLine(RoutePen, WorldToScreen(a.X, a.Y), WorldToScreen(b.X, b.Y));
-            }
+                DrawEdge(context, byId, edge, RoutePen);
         }
 
         var typeface = new Typeface("Segoe UI,sans-serif");
