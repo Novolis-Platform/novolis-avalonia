@@ -178,6 +178,15 @@ public sealed class StarMapControl : Control
     /// <summary>Current zoom scale (world → screen).</summary>
     public double Scale => _scale;
 
+    /// <summary>Current camera center in world coordinates.</summary>
+    public double WorldCenterX => _scale <= 0 ? 0 : -_offsetX / _scale;
+
+    /// <summary>Current camera center in world coordinates.</summary>
+    public double WorldCenterY => _scale <= 0 ? 0 : _offsetY / _scale;
+
+    /// <summary>Raised when pan, zoom, fit, or an explicit camera change moves the view.</summary>
+    public event EventHandler? CameraChanged;
+
     /// <summary>Raised when the user selects a star.</summary>
     public event Action<string>? StarSelected;
 
@@ -292,6 +301,7 @@ public sealed class StarMapControl : Control
         _offsetX = -cx * _scale;
         _offsetY = cy * _scale;
         InvalidateVisual();
+        CameraChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Sets camera center (world) and scale explicitly.</summary>
@@ -301,6 +311,18 @@ public sealed class StarMapControl : Control
         _offsetX = -worldCenterX * _scale;
         _offsetY = worldCenterY * _scale;
         InvalidateVisual();
+        CameraChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Zooms around the current camera center.</summary>
+    public void ZoomBy(double factor)
+    {
+        if (!double.IsFinite(factor) || factor <= 0)
+            return;
+
+        _scale = global::System.Math.Clamp(_scale * factor, 0.5, 200);
+        InvalidateVisual();
+        CameraChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <inheritdoc />
@@ -310,6 +332,7 @@ public sealed class StarMapControl : Control
         var factor = delta > 0 ? 1.1 : 1 / 1.1;
         _scale = global::System.Math.Clamp(_scale * factor, 0.5, 200);
         InvalidateVisual();
+        CameraChanged?.Invoke(this, EventArgs.Empty);
         e.Handled = true;
     }
 
@@ -359,6 +382,7 @@ public sealed class StarMapControl : Control
             _offsetY += pt.Y - last.Y;
             _lastPointer = pt;
             InvalidateVisual();
+            CameraChanged?.Invoke(this, EventArgs.Empty);
             e.Handled = true;
         }
     }
@@ -537,7 +561,7 @@ public sealed class StarMapControl : Control
             var s = WorldToScreen(p.X, p.Y);
             var selected = string.Equals(p.Id, SelectedId, StringComparison.OrdinalIgnoreCase);
             var onRoute = routeHubs.Contains(p.Id);
-            var brush = selected ? SelectedBrush : onRoute ? RouteHubBrush : StarBrush;
+            var brush = selected ? SelectedBrush : onRoute ? RouteHubBrush : p.Brush ?? StarBrush;
             var r = p.Radius ?? (selected ? 5.0 : onRoute ? 4.0 : 3.0);
             context.DrawEllipse(brush, null, s, r, r);
 

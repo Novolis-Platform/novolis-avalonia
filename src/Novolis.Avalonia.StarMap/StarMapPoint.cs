@@ -22,4 +22,7 @@ public sealed class StarMapPoint
 
     /// <summary>Optional draw radius override (screen px); null uses defaults.</summary>
     public double? Radius { get; init; }
+
+    /// <summary>Optional per-point brush; null uses the map's default star brush.</summary>
+    public IBrush? Brush { get; init; }
 }
