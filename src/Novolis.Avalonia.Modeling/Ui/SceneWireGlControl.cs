@@ -30,6 +30,8 @@ public sealed class SceneWireGlControl : OpenGlControlBase
     private int _lastMeshGeneration = -1;
     private string? _capturePath;
     private TaskCompletionSource<bool>? _captureTcs;
+    private byte[]? _lastPng;
+    private readonly object _captureGate = new();
 
     public SceneWireGlControl(
         SceneSessionService session,
@@ -56,6 +58,15 @@ public sealed class SceneWireGlControl : OpenGlControlBase
         _dirty = true;
         if (_glReady)
             RequestNextFrameRendering();
+    }
+
+    /// <summary>
+    /// Latest PNG of the GL framebuffer (for agent screenshots — <c>RenderTargetBitmap</c> cannot see OpenGL).
+    /// </summary>
+    public byte[]? TryGetLastFramePng()
+    {
+        lock (_captureGate)
+            return _lastPng is null ? null : (byte[])_lastPng.Clone();
     }
 
     /// <summary>Captures the next GL frame as PNG (readback). Completes false on failure.</summary>
@@ -133,6 +144,7 @@ public sealed class SceneWireGlControl : OpenGlControlBase
             _gpu.Render(_session, _camera, framebuffer, w, h, rebuild);
             _glError = null;
             _dirty = _camera.CameraInteracting;
+            RememberFrame(w, h);
 
             if (_capturePath is { } path)
             {
@@ -160,21 +172,46 @@ public sealed class SceneWireGlControl : OpenGlControlBase
             RequestNextFrameRendering();
     }
 
+    private void RememberFrame(int w, int h)
+    {
+        var png = TryEncodePng(w, h);
+        if (png is null)
+            return;
+        lock (_captureGate)
+            _lastPng = png;
+    }
+
     private bool TryWriteCapture(string path, int w, int h)
     {
         try
         {
-            if (_gpu is null || w < 2 || h < 2)
+            var png = TryEncodePng(w, h);
+            if (png is null)
                 return false;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, png);
+            return png.Length > 32;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"GL capture failed: {ex}");
+            return false;
+        }
+    }
+
+    private byte[]? TryEncodePng(int w, int h)
+    {
+        try
+        {
+            if (_gpu is null || w < 2 || h < 2)
+                return null;
             var rgba = new byte[w * h * 4];
             _gpu.ReadRgba(rgba, w, h);
-            // GL is bottom-up; flip for PNG.
             var flipped = new byte[rgba.Length];
             var stride = w * 4;
             for (var y = 0; y < h; y++)
                 Buffer.BlockCopy(rgba, y * stride, flipped, (h - 1 - y) * stride, stride);
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             using var bmp = new global::Avalonia.Media.Imaging.WriteableBitmap(
                 new PixelSize(w, h),
                 new Vector(96, 96),
@@ -185,14 +222,14 @@ public sealed class SceneWireGlControl : OpenGlControlBase
                 System.Runtime.InteropServices.Marshal.Copy(flipped, 0, fb.Address, flipped.Length);
             }
 
-            using var stream = File.Create(path);
+            using var stream = new MemoryStream();
             bmp.Save(stream, PngBitmapEncoderOptions.Default);
-            return stream.Length > 32;
+            return stream.ToArray();
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"GL capture failed: {ex}");
-            return false;
+            return null;
         }
     }
 }

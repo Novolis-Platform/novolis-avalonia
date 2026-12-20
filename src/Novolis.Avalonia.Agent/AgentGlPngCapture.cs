@@ -1,6 +1,7 @@
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Novolis.Avalonia.Agent.Protocol.Dto;
 
@@ -11,19 +12,89 @@ internal static class AgentGlPngCapture
     internal static bool TryCapture(Visual root, int? maxWidth, long requestId, out UiScreenshotResponseDto response)
     {
         response = default!;
+        var frames = new List<(Control Control, byte[] Png)>();
         foreach (var visual in root.GetSelfAndVisualDescendants())
         {
             if (visual is not Control control)
                 continue;
-            if (!TryReadFramePng(control, out var png))
+            if (!TryReadFramePng(control, out var png) || png is null)
                 continue;
+            frames.Add((control, png));
+        }
 
-            var (w, h) = ScaledBounds(control, maxWidth);
-            response = new UiScreenshotResponseDto(requestId, true, null, png, w, h);
+        if (frames.Count == 0)
+            return false;
+
+        if (root is Control self && frames.Count == 1 && ReferenceEquals(frames[0].Control, self))
+        {
+            var (w, h) = ScaledBounds(self, maxWidth);
+            response = new UiScreenshotResponseDto(requestId, true, null, frames[0].Png, w, h);
             return true;
         }
 
-        return false;
+        if (root is not Control target)
+            return false;
+
+        return TryComposite(target, frames, maxWidth, requestId, out response);
+    }
+
+    static bool TryComposite(
+        Control target,
+        List<(Control Control, byte[] Png)> frames,
+        int? maxWidth,
+        long requestId,
+        out UiScreenshotResponseDto response)
+    {
+        target.UpdateLayout();
+        var pixelSize = ScaledPixelSize(target, maxWidth);
+        using var bitmap = new RenderTargetBitmap(pixelSize, new Vector(96, 96));
+        bitmap.Render(target);
+        OverlayFrames(bitmap, target, frames, pixelSize);
+        using var output = new MemoryStream();
+        bitmap.Save(output, PngBitmapEncoderOptions.Default);
+        response = new UiScreenshotResponseDto(requestId, true, null, output.ToArray(), pixelSize.Width, pixelSize.Height);
+        return true;
+    }
+
+    static void OverlayFrames(
+        RenderTargetBitmap bitmap,
+        Control target,
+        List<(Control Control, byte[] Png)> frames,
+        PixelSize pixelSize)
+    {
+        using var context = bitmap.CreateDrawingContext(false);
+        var scaleX = pixelSize.Width / Math.Max(1.0, target.Bounds.Width);
+        var scaleY = pixelSize.Height / Math.Max(1.0, target.Bounds.Height);
+        foreach (var (control, png) in frames)
+        {
+            var origin = control.TranslatePoint(new Point(0, 0), target);
+            if (origin is null)
+                continue;
+            using var stream = new MemoryStream(png);
+            using var image = new Bitmap(stream);
+            context.DrawImage(
+                image,
+                new Rect(0, 0, image.PixelSize.Width, image.PixelSize.Height),
+                new Rect(
+                    origin.Value.X * scaleX,
+                    origin.Value.Y * scaleY,
+                    control.Bounds.Width * scaleX,
+                    control.Bounds.Height * scaleY));
+        }
+    }
+
+    static PixelSize ScaledPixelSize(Control target, int? maxWidth)
+    {
+        var pixelSize = new PixelSize(
+            Math.Max(1, (int)Math.Ceiling(target.Bounds.Width)),
+            Math.Max(1, (int)Math.Ceiling(target.Bounds.Height)));
+        if (maxWidth is > 0 && pixelSize.Width > maxWidth.Value)
+        {
+            var scale = maxWidth.Value / (double)pixelSize.Width;
+            pixelSize = new PixelSize(maxWidth.Value, Math.Max(1, (int)Math.Round(pixelSize.Height * scale)));
+        }
+
+        return pixelSize;
     }
 
     static bool TryReadFramePng(Control control, out byte[]? png)
