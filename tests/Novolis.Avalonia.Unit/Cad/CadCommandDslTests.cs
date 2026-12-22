@@ -38,7 +38,7 @@ public sealed class CadCommandDslTests
         var err = dispatcher.TryDispatch(
             "Rect(Point(0,0), Point(4,3)); Extrude(2.4); Material(\"Concrete\");");
         await Assert.That(err).IsNull().Because(err ?? "");
-        await Assert.That(document.Document.Entities.Any(e => e.Kind == "box")).IsTrue();
+        await Assert.That(document.Document.Entities.Any(e => e.Kind == "extrude")).IsTrue();
         await Assert.That(document.SelectedEntity?.Material).IsEqualTo("Concrete");
     }
 }

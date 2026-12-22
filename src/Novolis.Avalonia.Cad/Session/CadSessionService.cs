@@ -268,15 +268,39 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.SetMaterial => CadDraftingActions.SetMaterial(_bus, _document, command),
             CadSessionActionIds.SetWallSide => CadDraftingActions.SetWallSide(_bus, _document, command),
             CadSessionActionIds.AddWall => CadDraftingActions.AddWall(_bus, command),
-            CadSessionActionIds.ExtrudeProfile => CadDraftingActions.ExtrudeProfile(_bus, command),
+            CadSessionActionIds.ExtrudeProfile => CadFeatureActions.Extrude(_bus, _document, command),
+            CadSessionActionIds.AddSketch => CadFeatureActions.AddSketch(_bus, _document, command),
+            CadSessionActionIds.ExtrudeCut => CadFeatureActions.Extrude(_bus, _document, WithMode(command, "cut")),
+            CadSessionActionIds.Revolve => CadFeatureActions.Revolve(_bus, _document, command),
+            CadSessionActionIds.Hole => CadFeatureActions.Hole(_bus, _document, command),
+            CadSessionActionIds.Fillet => CadFeatureActions.Fillet(_bus, _document, command),
+            CadSessionActionIds.Chamfer => CadFeatureActions.Chamfer(_bus, _document, command),
+            CadSessionActionIds.SetFeatureSize => CadFeatureActions.SetFeatureSize(_bus, _document, command),
+            CadSessionActionIds.SolveSketch => CadFeatureActions.SolveSketch(_document, command),
             CadSessionActionIds.AddDimension => CadDraftingActions.AddDimension(_bus, command),
-            CadSessionActionIds.AddLine => CadDraftingActions.AddLine(_bus, command),
-            CadSessionActionIds.AddCircle => CadDraftingActions.AddCircle(_bus, command),
-            CadSessionActionIds.AddRect => CadDraftingActions.AddRect(_bus, command),
-            CadSessionActionIds.AddSpline => CadDraftingActions.AddSpline(_bus, command),
+            CadSessionActionIds.AddLine => AttachSketch(CadDraftingActions.AddLine(_bus, command)),
+            CadSessionActionIds.AddCircle => AttachSketch(CadDraftingActions.AddCircle(_bus, command)),
+            CadSessionActionIds.AddRect => AttachSketch(CadDraftingActions.AddRect(_bus, command)),
+            CadSessionActionIds.AddSpline => AttachSketch(CadDraftingActions.AddSpline(_bus, command)),
             CadSessionActionIds.AddBox => CadDraftingActions.AddBox(_bus, command),
             _ => Fail(id, $"Unknown action '{id}'.", "unknownAction"),
         };
+    }
+
+    private CadCommandResultDto AttachSketch(CadCommandResultDto result)
+    {
+        if (!result.Ok || _document.SelectedId is not { } id)
+            return result;
+        var entity = _document.Document.Entities.FirstOrDefault(e => e.Id == id);
+        if (entity is not null)
+            CadFeatureActions.AttachToActiveSketch(_document, entity);
+        return result;
+    }
+
+    private static CadCommandDto WithMode(CadCommandDto command, string mode)
+    {
+        command.Mode = mode;
+        return command;
     }
 
     private CadCommandResultDto ActSetStudioWorkspace(CadCommandDto command)
@@ -770,6 +794,14 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.AddRect, "Add rect", true),
         A(CadSessionActionIds.AddSpline, "Add spline", true),
         A(CadSessionActionIds.AddBox, "Add box", true),
+        A(CadSessionActionIds.AddSketch, "Add sketch", true),
+        A(CadSessionActionIds.ExtrudeCut, "Cut extrude", true),
+        A(CadSessionActionIds.Revolve, "Revolve", true),
+        A(CadSessionActionIds.Hole, "Hole", true),
+        A(CadSessionActionIds.Fillet, "Fillet", true),
+        A(CadSessionActionIds.Chamfer, "Chamfer", true),
+        A(CadSessionActionIds.SetFeatureSize, "Set feature size", _document.SelectedId is not null, "Nothing selected"),
+        A(CadSessionActionIds.SolveSketch, "Solve sketch", true),
         .._extra.Keys.Select(k => A(k, k, true)),
     ];
 

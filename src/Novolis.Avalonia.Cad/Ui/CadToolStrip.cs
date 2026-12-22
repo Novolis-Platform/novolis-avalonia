@@ -74,7 +74,13 @@ public sealed class CadToolStrip : StackPanel
                 ("group", "Group"),
                 ("exportScene", "Export Scene"),
                 ("bridgeScene", "Bridge Scene"),
+                ("addSketch", "Sketch"),
                 ("extrudeProfile", "Extrude"),
+                ("extrudeCut", "Cut"),
+                ("revolve", "Revolve"),
+                ("hole", "Hole"),
+                ("fillet", "Fillet"),
+                ("chamfer", "Chamfer"),
             ],
         };
 }

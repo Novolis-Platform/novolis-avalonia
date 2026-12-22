@@ -52,7 +52,8 @@ public static class CadSceneGraph
         {
             "group" => CadSceneNodeCategory.Group,
             "boolean" or "symmetry" or "arrayinstance" or "instance" or "clone" or "connect" or "split"
-                or "extrude" or "revolve" or "sweep" or "fillet" or "chamfer" => CadSceneNodeCategory.Generator,
+                or "extrude" or "revolve" or "sweep" or "fillet" or "chamfer" or "hole"
+                or "sketchrelation" => CadSceneNodeCategory.Generator,
             "meshfromsolid" => CadSceneNodeCategory.MeshFromSolid,
             "weld" or "optimize" or "bridge" or "inset" or "faceextrude" or "subdivide" or "smooth"
                 or "normals" or "uvproject" => CadSceneNodeCategory.MeshModifier,
@@ -61,7 +62,8 @@ public static class CadSceneGraph
             "camera" => CadSceneNodeCategory.Camera,
             "transform" => CadSceneNodeCategory.Transform,
             "box" or "cylinder" or "sphere" or "cone" or "wedge" or "mesh" or "wall" or "space"
-                or "line" or "circle" or "rect" or "spline" or "opening" => CadSceneNodeCategory.Geometry,
+                or "line" or "circle" or "rect" or "spline" or "opening" or "sketch" or "dimension"
+                => CadSceneNodeCategory.Geometry,
             _ => CadSceneNodeCategory.Unknown,
         };
     }

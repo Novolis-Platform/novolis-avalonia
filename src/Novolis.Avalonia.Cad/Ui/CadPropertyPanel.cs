@@ -91,6 +91,7 @@ public sealed class CadPropertyPanel : UserControl
         _body.Children.Add(new TextBlock { Text = "Material", FontSize = 11, Opacity = 0.7 });
         _body.Children.Add(materialBox);
         _body.Children.Add(applyMat);
+        AddSizeEditors(entity);
 
         if (entity.Kind.Equals("wall", StringComparison.OrdinalIgnoreCase))
         {
@@ -143,6 +144,60 @@ public sealed class CadPropertyPanel : UserControl
             _body.Children.Add(sideA);
             _body.Children.Add(sideB);
             _body.Children.Add(applySides);
+        }
+    }
+
+    private void AddSizeEditors(CadEntity entity)
+    {
+        void Field(string label, string field, float value)
+        {
+            var box = new TextBox { Text = value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) };
+            var apply = new Button { Content = $"Apply {label}", HorizontalAlignment = HorizontalAlignment.Stretch };
+            apply.Click += (_, _) =>
+            {
+                _session?.Execute(new CadCommandDto
+                {
+                    ActionId = CadSessionActionIds.SetFeatureSize,
+                    EntityId = entity.Id,
+                    Properties = new Dictionary<string, string>
+                    {
+                        ["field"] = field,
+                        ["value"] = box.Text ?? "",
+                    },
+                });
+                Refresh();
+            };
+            _body.Children.Add(new TextBlock { Text = label, FontSize = 11, Opacity = 0.7 });
+            _body.Children.Add(box);
+            _body.Children.Add(apply);
+        }
+
+        var kind = entity.Kind.ToLowerInvariant();
+        if (kind is "box" or "wedge" && entity.HalfExtents is { Length: >= 3 })
+        {
+            Field("Width", "width", entity.HalfExtents[0] * 2f);
+            Field("Height", "boxheight", entity.HalfExtents[1] * 2f);
+            Field("Depth", "boxdepth", entity.HalfExtents[2] * 2f);
+        }
+        else if (kind is "cylinder" or "hole")
+        {
+            Field("Diameter", "diameter", entity.Radius * 2f);
+            Field(kind is "hole" ? "Depth" : "Height", "height", entity.Height);
+        }
+        else if (kind is "sphere" or "fillet")
+            Field("Radius", "radius", entity.Radius);
+        else if (kind is "extrude")
+            Field("Depth", "height", entity.Height);
+        else if (kind is "chamfer")
+            Field("Distance", "thickness", entity.Thickness);
+        else if (kind is "dimension" && entity.Value > 0f)
+            Field("Value", "value", entity.Value);
+        else if (kind is "sketch")
+        {
+            var status = CadSketchSolver.Status(_document.Document, entity.Id);
+            _body.Children.Add(Info(status.FullyDefined
+                ? "Sketch fully defined."
+                : $"Sketch under-defined ({status.RemainingDof} DOF)."));
         }
     }
 

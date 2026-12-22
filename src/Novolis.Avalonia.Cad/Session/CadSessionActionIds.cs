@@ -54,4 +54,12 @@ public static class CadSessionActionIds
     public const string AddRect = "addrect";
     public const string AddSpline = "addspline";
     public const string AddBox = "addbox";
+    public const string AddSketch = "addsketch";
+    public const string ExtrudeCut = "extrudecut";
+    public const string Revolve = "revolve";
+    public const string Hole = "hole";
+    public const string Fillet = "fillet";
+    public const string Chamfer = "chamfer";
+    public const string SetFeatureSize = "setfeaturesize";
+    public const string SolveSketch = "solvesketch";
 }

@@ -180,7 +180,8 @@ public sealed class CadModelRenderer
         // Generators / adapters are evaluated into meshes; skip raw op entities when we have cache
         if (kind is "boolean" or "weld" or "optimize" or "bridge" or "arrayinstance" or "instance"
             or "symmetry" or "clone" or "connect" or "split" or "meshfromsolid" or "group"
-            or "material" or "light" or "camera")
+            or "material" or "light" or "camera" or "extrude" or "revolve" or "hole"
+            or "fillet" or "chamfer" or "sketchrelation")
             return true;
 
         return _settings.Settings.IsolateLevel
@@ -192,9 +193,10 @@ public sealed class CadModelRenderer
 
     private void DrawEvaluated(CadEvaluationCache cache)
     {
+        var consumed = CadConsumedOperands.Collect(_session.Document);
         foreach (var (id, mesh) in cache.ModeledMeshes)
         {
-            if (!IsEntityVisible(id))
+            if (!IsEntityVisible(id) || consumed.Contains(id))
                 continue;
             var selected = id == _session.SelectedId;
             DrawEditableMesh(mesh, selected ? Selected : Solid);
