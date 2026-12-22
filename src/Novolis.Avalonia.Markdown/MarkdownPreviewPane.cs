@@ -33,6 +33,9 @@ public sealed class MarkdownPreviewPane : Border
     private readonly ScaleTransform _scale;
     private string? _lastBodyHtml;
     private double _lastExtentHeight;
+    private bool _themeHooked;
+    private bool _followApplicationTheme = true;
+    private bool _applyingResolvedTheme;
 
     /// <summary>Creates a styled Markdown preview pane.</summary>
     public MarkdownPreviewPane()
@@ -111,7 +114,12 @@ public sealed class MarkdownPreviewPane : Border
     public MarkdownPreviewTheme PreviewTheme
     {
         get => GetValue(PreviewThemeProperty);
-        set => SetValue(PreviewThemeProperty, value);
+        set
+        {
+            if (!_applyingResolvedTheme)
+                _followApplicationTheme = false;
+            SetValue(PreviewThemeProperty, value);
+        }
     }
 
     /// <summary>Fraction of viewport width used as side margin on each side (default 10%).</summary>
@@ -123,6 +131,63 @@ public sealed class MarkdownPreviewPane : Border
 
     /// <summary>Refreshes the preview from the current content.</summary>
     public void Refresh() => RefreshHtml();
+
+    /// <inheritdoc />
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        HookTheme();
+        ApplyResolvedTheme();
+    }
+
+    /// <inheritdoc />
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        UnhookTheme();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void HookTheme()
+    {
+        if (_themeHooked || Application.Current is null)
+            return;
+        Application.Current.ActualThemeVariantChanged += OnActualThemeVariantChanged;
+        _themeHooked = true;
+    }
+
+    private void UnhookTheme()
+    {
+        if (!_themeHooked || Application.Current is null)
+            return;
+        Application.Current.ActualThemeVariantChanged -= OnActualThemeVariantChanged;
+        _themeHooked = false;
+    }
+
+    private void OnActualThemeVariantChanged(object? sender, EventArgs e) =>
+        ApplyResolvedTheme();
+
+    private void ApplyResolvedTheme()
+    {
+        if (!_followApplicationTheme)
+            return;
+
+        var resolved = MarkdownPreviewThemeResolver.FromApplication();
+        if (PreviewTheme == resolved)
+        {
+            ApplyThemeChrome();
+            return;
+        }
+
+        _applyingResolvedTheme = true;
+        try
+        {
+            PreviewTheme = resolved;
+        }
+        finally
+        {
+            _applyingResolvedTheme = false;
+        }
+    }
 
     /// <inheritdoc />
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
