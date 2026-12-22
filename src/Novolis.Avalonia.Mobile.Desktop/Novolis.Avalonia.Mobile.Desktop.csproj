@@ -3,7 +3,7 @@
   <PropertyGroup>
     <PackageId>Novolis.Avalonia.Mobile.Desktop</PackageId>
     <IsPackable>true</IsPackable>
-    <Description>Windows desktop implementations of Novolis.Avalonia.Mobile (Credential Manager, LocalAppData, system browser).</Description>
+    <Description>Desktop implementations of Novolis.Avalonia.Mobile. Windows uses Credential Manager; Linux uses a user-only token file and xdg-open.</Description>
     <RootNamespace>Novolis.Avalonia.Mobile.Desktop</RootNamespace>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>

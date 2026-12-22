@@ -11,6 +11,17 @@ public sealed class ProcessBrowserLauncher : IBrowserLauncher
     {
         ArgumentNullException.ThrowIfNull(uri);
         cancellationToken.ThrowIfCancellationRequested();
+        if (OperatingSystem.IsLinux())
+        {
+            var linux = new ProcessStartInfo("xdg-open", uri.AbsoluteUri)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            Process.Start(linux);
+            return Task.CompletedTask;
+        }
+
         var psi = new ProcessStartInfo
         {
             FileName = uri.AbsoluteUri,

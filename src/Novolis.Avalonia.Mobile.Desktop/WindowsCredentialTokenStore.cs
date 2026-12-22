@@ -1,20 +1,37 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Text;
 using Novolis.Avalonia.Mobile;
 
 namespace Novolis.Avalonia.Mobile.Desktop;
 
-/// <summary>Windows Credential Manager backed token store (GENERIC credentials).</summary>
-[SupportedOSPlatform("windows")]
+/// <summary>
+/// Desktop token store. Windows uses Credential Manager. Linux uses a user-only token file.
+/// </summary>
 public sealed class WindowsCredentialTokenStore : ISecureTokenStore
 {
     const string TargetPrefix = "Novolis/";
+    readonly FileSecureTokenStore? _linux;
+
+    /// <summary>Creates a store that uses Credential Manager on Windows and a user token directory on Linux.</summary>
+    public WindowsCredentialTokenStore()
+        : this(DefaultLinuxDirectory())
+    {
+    }
+
+    /// <summary>Creates a store that uses <paramref name="linuxDirectory"/> when the process is not on Windows.</summary>
+    public WindowsCredentialTokenStore(string linuxDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(linuxDirectory);
+        if (!OperatingSystem.IsWindows())
+            _linux = new FileSecureTokenStore(linuxDirectory);
+    }
 
     /// <inheritdoc />
     public Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
     {
+        if (_linux is not null)
+            return _linux.GetAsync(key, cancellationToken);
+
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         var target = TargetPrefix + key;
@@ -39,6 +56,9 @@ public sealed class WindowsCredentialTokenStore : ISecureTokenStore
     /// <inheritdoc />
     public Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
     {
+        if (_linux is not null)
+            return _linux.SetAsync(key, value, cancellationToken);
+
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentNullException.ThrowIfNull(value);
@@ -75,11 +95,20 @@ public sealed class WindowsCredentialTokenStore : ISecureTokenStore
     /// <inheritdoc />
     public Task RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
+        if (_linux is not null)
+            return _linux.RemoveAsync(key, cancellationToken);
+
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         CredDelete(TargetPrefix + key, CredType.Generic, 0);
         return Task.CompletedTask;
     }
+
+    static string DefaultLinuxDirectory() =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Novolis",
+            "credentials");
 
     enum CredType
     {
