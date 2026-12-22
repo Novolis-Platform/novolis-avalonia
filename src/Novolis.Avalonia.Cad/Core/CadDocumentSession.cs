@@ -1,5 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Novolis.Cad.Hierarchy;
 using Novolis.Cad.Primitives;
 using Novolis.Cad.Visibility;
@@ -10,13 +8,7 @@ public sealed class CadDocumentSession
 {
     private readonly CadEditorSettings _settings;
     private readonly CadHierarchyRegistry _plainHierarchy = new();
-    private readonly JsonSerializerOptions _json = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        PropertyNameCaseInsensitive = true,
-    };
+
 
     public CadDocument Document { get; private set; } = new();
 
@@ -91,8 +83,7 @@ public sealed class CadDocumentSession
 
     public void OpenFromPath(string path)
     {
-        var text = File.ReadAllText(path);
-        Document = JsonSerializer.Deserialize<CadDocument>(text, _json) ?? CreateStarter();
+        Document = CadDocumentFile.Open(path);
         CadVec.EnsureDefaultLayer(Document);
         ClearHierarchyBinding();
         DocumentPath = path;
@@ -132,16 +123,9 @@ public sealed class CadDocumentSession
         if (!string.IsNullOrWhiteSpace(dir))
             Directory.CreateDirectory(dir);
 
-        Document.Format = "novolis.cad";
-        Document.SchemaVersion = 1;
-        Document.LinearUnit = "meter";
-        if (Document.UnitScaleMeters <= 0)
-            Document.UnitScaleMeters = 1f;
-        Document.ModifiedAt = DateTime.UtcNow.ToString("O");
-        Document.CreatedAt ??= Document.ModifiedAt;
-        Document.Generator = new CadGenerator { Name = "Novolis.Avalonia.Cad", Version = "2026.1.0" };
+        Document.CreatedAt ??= DateTime.UtcNow.ToString("O");
         CadVec.EnsureDefaultLayer(Document);
-        File.WriteAllText(path, JsonSerializer.Serialize(Document, _json));
+        CadDocumentFile.Save(Document, path);
         DocumentPath = path;
         _settings.Settings.LastDocumentPath = path;
         IsDirty = false;
