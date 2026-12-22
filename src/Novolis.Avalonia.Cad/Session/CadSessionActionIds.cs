@@ -62,4 +62,7 @@ public static class CadSessionActionIds
     public const string Chamfer = "chamfer";
     public const string SetFeatureSize = "setfeaturesize";
     public const string SolveSketch = "solvesketch";
+    public const string AddMannequin = "addmannequin";
+    public const string PoseMannequin = "posemannequin";
+    public const string RigMannequin = "rigmannequin";
 }

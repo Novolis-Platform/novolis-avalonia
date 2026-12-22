@@ -413,6 +413,7 @@ public sealed class CadModelRenderer
             "space" when entity.Flags?.Hollow == true => Color.FromArgb(255, 36, 40, 46),
             "space" => Color.FromArgb(255, 58, 62, 68),
             "box" => Solid,
+            "mannequin" => Color.FromArgb(255, 194, 158, 115),
             _ => entity.IsSolid ? Solid : Sketch,
         };
     }

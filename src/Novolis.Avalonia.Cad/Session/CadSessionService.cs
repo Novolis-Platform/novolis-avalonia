@@ -277,6 +277,9 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.Chamfer => CadFeatureActions.Chamfer(_bus, _document, command),
             CadSessionActionIds.SetFeatureSize => CadFeatureActions.SetFeatureSize(_bus, _document, command),
             CadSessionActionIds.SolveSketch => CadFeatureActions.SolveSketch(_document, command),
+            CadSessionActionIds.AddMannequin => CadMannequinActions.Add(_bus, _document, command),
+            CadSessionActionIds.PoseMannequin => CadMannequinActions.Pose(_document, command),
+            CadSessionActionIds.RigMannequin => CadMannequinActions.Rig(_document, command),
             CadSessionActionIds.AddDimension => CadDraftingActions.AddDimension(_bus, command),
             CadSessionActionIds.AddLine => AttachSketch(CadDraftingActions.AddLine(_bus, command)),
             CadSessionActionIds.AddCircle => AttachSketch(CadDraftingActions.AddCircle(_bus, command)),
@@ -802,6 +805,9 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.Chamfer, "Chamfer", true),
         A(CadSessionActionIds.SetFeatureSize, "Set feature size", _document.SelectedId is not null, "Nothing selected"),
         A(CadSessionActionIds.SolveSketch, "Solve sketch", true),
+        A(CadSessionActionIds.AddMannequin, "Add mannequin", true),
+        A(CadSessionActionIds.PoseMannequin, "Pose mannequin", true),
+        A(CadSessionActionIds.RigMannequin, "Rig mannequin", true),
         .._extra.Keys.Select(k => A(k, k, true)),
     ];
 
