@@ -93,13 +93,43 @@ public sealed class AgentParityCatalogTests
             },
         });
         await Assert.That(extrude.Ok).IsTrue();
+        await Assert.That(document.Document.Entities.Any(e => e.Kind == "extrude")).IsTrue();
 
+        var sized = session.Execute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.SetFeatureSize,
+            EntityId = document.SelectedId,
+            Properties = new Dictionary<string, string>
+            {
+                ["field"] = "height",
+                ["value"] = "1.2",
+            },
+        });
+        await Assert.That(sized.Ok).IsTrue().Because(sized.Message);
+        await Assert.That(document.SelectedEntity?.Height).IsEqualTo(1.2f);
+
+        var hole = session.Execute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Hole,
+            TargetId = document.Document.Entities.Last(e => e.Kind == "extrude").Id,
+            Center = [2f, 1.2f, 1.5f],
+            Properties = new Dictionary<string, string> { ["diameter"] = "0.4" },
+        });
+        await Assert.That(hole.Ok).IsTrue().Because(hole.Message);
+        await Assert.That(document.Document.Entities.Any(e => e.Kind == "hole")).IsTrue();
+
+        var undo = session.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Undo });
+        await Assert.That(undo.Ok).IsTrue();
+        await Assert.That(document.Document.Entities.Any(e => e.Kind == "hole")).IsFalse();
+
+        var extrudeId = document.Document.Entities.Last(e => e.Kind == "extrude").Id;
         var mat = session.Execute(new CadCommandDto
         {
             ActionId = CadSessionActionIds.SetMaterial,
+            EntityId = extrudeId,
             Kind = "Concrete",
         });
-        await Assert.That(mat.Ok).IsTrue();
+        await Assert.That(mat.Ok).IsTrue().Because(mat.Message);
 
         var path = Path.Combine(Path.GetTempPath(), $"parity-{Guid.NewGuid():N}.nov3djson");
         try
