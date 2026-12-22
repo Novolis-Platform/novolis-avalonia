@@ -15,8 +15,8 @@ internal static class CadMannequinActions
         var ground = command.Center is { Length: >= 3 } ? CadVec.To(command.Center) : Vector3.Zero;
         var yaw = PropFloat(command, "yaw", 0f);
         var figure = CadMannequinAuthoring.Add(document.Document, Prop(command, "name"), pose, height, ground, yaw);
-        if (Prop(command, "express") is { } express)
-            ApplyExpression(figure, express);
+        if (Prop(command, "express") is { } text)
+            CadMannequinAuthoring.ApplyText(figure, text);
         bus.Execute(new AddEntityCommand(figure));
         document.SelectedId = figure.Id;
         return Ok(CadSessionActionIds.AddMannequin, $"Mannequin {figure.Name}", [figure.Id.ToString()]);
@@ -29,8 +29,8 @@ internal static class CadMannequinActions
             return Fail(CadSessionActionIds.PoseMannequin, "Select a mannequin.", "noSelection");
         var pose = ParsePose(Prop(command, "pose") ?? command.Mode ?? "stand");
         CadMannequinAuthoring.ApplyPose(figure, pose);
-        if (Prop(command, "express") is { } express)
-            ApplyExpression(figure, express);
+        if (Prop(command, "express") is { } text)
+            CadMannequinAuthoring.ApplyText(figure, text);
         return Ok(CadSessionActionIds.PoseMannequin, $"Pose {figure.Name} {figure.Mode}", [figure.Id.ToString()]);
     }
 
@@ -39,10 +39,10 @@ internal static class CadMannequinActions
         var figure = Resolve(document, command);
         if (figure is null)
             return Fail(CadSessionActionIds.RigMannequin, "Select a mannequin.", "noSelection");
-        var express = Prop(command, "express") ?? command.Prompt;
-        if (string.IsNullOrWhiteSpace(express))
-            return Fail(CadSessionActionIds.RigMannequin, "Rig needs an express string.", "badArgs");
-        ApplyExpression(figure, express);
+        var text = Prop(command, "express") ?? command.Prompt;
+        if (string.IsNullOrWhiteSpace(text))
+            return Fail(CadSessionActionIds.RigMannequin, "Rig needs joint assignments.", "badArgs");
+        CadMannequinAuthoring.ApplyText(figure, text);
         return Ok(CadSessionActionIds.RigMannequin, $"Rig {figure.Name}", [figure.Id.ToString()]);
     }
 
@@ -62,28 +62,6 @@ internal static class CadMannequinActions
                 e.IsMannequin() && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
 
         return document.Document.Entities.LastOrDefault(e => e.IsMannequin());
-    }
-
-    private static void ApplyExpression(CadEntity figure, string expression)
-    {
-        foreach (var raw in expression.Split([';', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (CadMannequinPoseNames.TryParse(raw, out var pose))
-            {
-                CadMannequinAuthoring.ApplyPose(figure, pose);
-                continue;
-            }
-
-            var eq = raw.IndexOf('=');
-            if (eq <= 0)
-                throw new ArgumentException($"Unknown mannequin expression '{raw}'.");
-            var key = raw[..eq].Trim();
-            if (!CadMannequinJointNames.TryParse(key, out var joint))
-                throw new ArgumentException($"Unknown mannequin joint '{key}'.");
-            if (!float.TryParse(raw[(eq + 1)..].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var degrees))
-                throw new ArgumentException($"Joint '{key}' needs a numeric angle.");
-            CadMannequinAuthoring.SetJoint(figure, joint, degrees);
-        }
     }
 
     private static CadMannequinPose ParsePose(string? value) =>
