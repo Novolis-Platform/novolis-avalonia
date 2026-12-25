@@ -318,7 +318,7 @@ public sealed class CadCommandDispatcher
             B = b,
             Thickness = thickness ?? 0.15f,
             Height = height ?? 2.4f,
-            Deck = CadVec.DeckFromElevation(_settings.Settings.DrawElevation),
+            Level = CadVec.LevelFromElevation(_settings.Settings.DrawElevation),
         }));
         return null;
     }
@@ -813,7 +813,7 @@ public sealed class CadCommandDispatcher
 
     private CadEntity TagShipExterior(CadEntity entity)
     {
-        if (!CadVec.LooksLikeShipDocument(_session.Document))
+        if (!CadVec.LooksLikeStackedDocument(_session.Document))
             return entity;
         entity.Properties ??= new Dictionary<string, JsonElement>();
         entity.Properties["exterior"] = JsonSerializer.SerializeToElement(true);

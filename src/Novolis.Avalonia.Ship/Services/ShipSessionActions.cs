@@ -75,7 +75,7 @@ internal static class ShipSessionActions
                 Kind = "opening",
                 Name = Prop(command, "name") ?? "Hatch",
                 OpeningType = Prop(command, "openingType") ?? "hatch",
-                Deck = wall.Deck,
+                Level = wall.Level,
                 HostWallId = wallId,
                 Height = clearH,
                 Footprint =

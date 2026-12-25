@@ -67,14 +67,14 @@ public sealed class CadDocumentSession
         {
             // Prefer new path; leave legacy file in place.
             Document = CreateStarter();
-            ClearHierarchyBinding();
+            BindDocumentHierarchy();
             DocumentPath = _settings.DocumentPath;
             Save();
             return;
         }
 
         Document = CreateStarter();
-        ClearHierarchyBinding();
+        BindDocumentHierarchy();
         DocumentPath = _settings.DocumentPath;
         Save();
     }
@@ -83,7 +83,7 @@ public sealed class CadDocumentSession
     {
         LeaveWorkingSet(saveIfDirty: true);
         Document = CreateStarter();
-        ClearHierarchyBinding();
+        BindDocumentHierarchy();
         DocumentPath = _settings.DocumentPath;
         SelectedId = null;
         SelectedIds.Clear();
@@ -96,7 +96,8 @@ public sealed class CadDocumentSession
         LeaveWorkingSet(saveIfDirty: true);
         Document = CadDocumentFile.Open(path);
         CadVec.EnsureDefaultLayer(Document);
-        ClearHierarchyBinding();
+        BindDocumentHierarchy();
+        ApplyStackedPlanElevation();
         DocumentPath = path;
         _settings.Settings.LastDocumentPath = path;
         SelectedId = null;
@@ -122,7 +123,8 @@ public sealed class CadDocumentSession
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
         SelectedIds.Clear();
-        ClearHierarchyBinding();
+        BindDocumentHierarchy();
+        ApplyStackedPlanElevation();
         IsDirty = markDirty;
         Notify();
     }
@@ -177,7 +179,8 @@ public sealed class CadDocumentSession
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
         SelectedIds.Clear();
-        ClearHierarchyBinding();
+        BindDocumentHierarchy();
+        ApplyStackedPlanElevation();
         IsDirty = true;
         Notify();
     }
@@ -187,6 +190,7 @@ public sealed class CadDocumentSession
         if (!InWorkingSet)
             throw new InvalidOperationException("Local and document space apply to an isolated working set.");
         CadWorkFrame.SetMode(Document, local);
+        ApplyWorkingSetElevation();
         IsDirty = true;
         Notify();
     }
@@ -262,6 +266,57 @@ public sealed class CadDocumentSession
         Visibility.BindHierarchy(_plainHierarchy, Document);
     }
 
+    private void BindDocumentHierarchy()
+    {
+        while (Visibility.IsolationActive)
+            Visibility.EndIsolation();
+
+        Visibility.ClearAllOverrides(recordUndo: false);
+        var registry = CadHierarchyRegistry.FromDocument(Document);
+        if (registry.Assemblies.Count == 0 && registry.Parts.Count == 0)
+        {
+            Hierarchy = null;
+            Visibility.BindHierarchy(_plainHierarchy, Document);
+            return;
+        }
+
+        BindHierarchy(registry);
+    }
+
+    private void ApplyStackedPlanElevation()
+    {
+        if (!CadVec.LooksLikeStackedDocument(Document))
+            return;
+        if (CadDocumentHierarchy.LevelFloorElevation(Document) is { } floor)
+            _settings.Settings.DrawElevation = floor;
+    }
+
+    private void ApplyWorkingSetElevation()
+    {
+        if (CadDocumentHierarchy.LevelFloorElevation(Document) is { } floor)
+        {
+            _settings.Settings.DrawElevation = floor;
+            return;
+        }
+
+        if (CadWorkFrame.IsLocal(Document))
+            _settings.Settings.DrawElevation = 0f;
+    }
+
+    public void SelectEntities(IEnumerable<Guid> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        SelectedIds.Clear();
+        foreach (var id in ids)
+        {
+            if (SelectedIds.Contains(id))
+                continue;
+            SelectedIds.Add(id);
+        }
+
+        SelectedId = SelectedIds.Count > 0 ? SelectedIds[0] : null;
+    }
+
     private void EnterWorkingSet(IEnumerable<Guid> seeds, bool local, string? spaceName, bool related)
     {
         var isolated = CadWorkFrame.Isolate(Document, seeds, spaceName ?? SelectedEntity?.Name, local, origin: null, spaceName, related);
@@ -271,7 +326,8 @@ public sealed class CadDocumentSession
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
         SelectedIds.Clear();
-        ClearHierarchyBinding();
+        BindDocumentHierarchy();
+        ApplyWorkingSetElevation();
         IsDirty = true;
         Notify();
     }
@@ -289,6 +345,7 @@ public sealed class CadDocumentSession
         Document = _parentDocument;
         DocumentPath = _parentPath ?? DocumentPath;
         ClearWorkingSet();
+        ApplyStackedPlanElevation();
     }
 
     private void ClearWorkingSet()

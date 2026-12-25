@@ -1,11 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Media;
 using Novolis.Avalonia.Cad.Core;
-using Novolis.Avalonia.Cad.Scene;
-using Novolis.Cad.Hierarchy;
 using Novolis.Cad.Primitives;
-using Novolis.Cad.Visibility;
 
 namespace Novolis.Avalonia.Cad.Ui;
 
@@ -17,13 +13,24 @@ public sealed class CadSceneTree : UserControl
     {
         SelectionMode = SelectionMode.Single,
     };
+    private readonly TextBox _filter = new()
+    {
+        PlaceholderText = "Filter assemblies, spaces, parts",
+        Margin = new global::Avalonia.Thickness(4, 4, 4, 2),
+    };
     private CadWorkspace _workspace = CadWorkspace.Cad;
     private bool _suppress;
+    private CadHierarchyNode? _model;
 
     public CadSceneTree(CadDocumentSession session)
     {
         _session = session;
-        Content = _tree;
+        var layout = new DockPanel();
+        DockPanel.SetDock(_filter, Dock.Top);
+        layout.Children.Add(_filter);
+        layout.Children.Add(_tree);
+        Content = layout;
+        _filter.TextChanged += (_, _) => Refresh();
         _tree.SelectionChanged += OnSelectionChanged;
         _session.Changed += Refresh;
         Refresh();
@@ -41,18 +48,23 @@ public sealed class CadSceneTree : UserControl
         }
     }
 
-    public event Action<Guid?>? EntitySelected;
+    public event Action<IReadOnlyList<Guid>>? EntitiesSelected;
 
     public void Refresh()
     {
         _suppress = true;
         try
         {
-            _tree.ItemsSource = _session.Hierarchy is { } hierarchy
-                ? BuildHierarchy(hierarchy)
-                : CadSceneGraph.BuildTree(_session.Document, _workspace).Select(ToItem).ToList();
+            var filter = _filter.Text?.Trim() ?? "";
+            _model = CadDocumentHierarchy.Build(_session.Document);
+            var expand = filter.Length > 0 || _session.Document.Entities.Count <= 80;
+            _tree.ItemsSource = _model.Children
+                .Select(child => ToItem(child, filter, expand, depth: 0))
+                .Where(item => item is not null)
+                .Cast<TreeViewItem>()
+                .ToList();
             if (_session.SelectedId is { } sid)
-                SelectById(sid);
+                SelectByEntity(sid);
         }
         finally
         {
@@ -60,162 +72,53 @@ public sealed class CadSceneTree : UserControl
         }
     }
 
-    private TreeViewItem ToItem(CadSceneTreeNode node)
+    private TreeViewItem? ToItem(CadHierarchyNode node, string filter, bool expand, int depth)
     {
+        var children = node.Children
+            .Select(child => ToItem(child, filter, expand, depth + 1))
+            .Where(child => child is not null)
+            .Cast<TreeViewItem>()
+            .ToList();
+        var matches = filter.Length == 0
+            || node.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || node.Id.Contains(filter, StringComparison.OrdinalIgnoreCase);
+        if (!matches && children.Count == 0)
+            return null;
+
+        var count = node.EntityIds.Count;
+        var header = count > 1 && node.Kind is not "entity" and not "part"
+            ? $"{Glyph(node.Kind)} {node.Name}  ({count})"
+            : $"{Glyph(node.Kind)} {node.Name}";
         var item = new TreeViewItem
         {
-            Header = $"{CategoryGlyph(node.Category)} {node.Name}",
-            Tag = node.Id,
-            IsExpanded = true,
+            Header = header,
+            Tag = node,
+            IsExpanded = expand || depth == 0 || filter.Length > 0,
         };
-        foreach (var child in node.Children)
-            item.Items.Add(ToItem(child));
+        foreach (var child in children)
+            item.Items.Add(child);
         return item;
     }
-
-    private List<TreeViewItem> BuildHierarchy(CadHierarchyRegistry hierarchy)
-    {
-        var roots = new List<TreeViewItem>();
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var rootId = AssemblyId.Of(hierarchy.RootId);
-        if (hierarchy.TryGetAssembly(rootId, out var root))
-        {
-            roots.Add(ToHierarchyAssembly(root, hierarchy, visited));
-            return roots;
-        }
-
-        foreach (var assembly in hierarchy.Assemblies
-                     .Where(a => a.ParentAssemblyId is null
-                                 || string.Equals(
-                                     a.ParentAssemblyId.Value.Value,
-                                     hierarchy.RootId,
-                                     StringComparison.OrdinalIgnoreCase))
-                     .OrderBy(a => a.DisplayName, StringComparer.OrdinalIgnoreCase))
-        {
-            roots.Add(ToHierarchyAssembly(assembly, hierarchy, visited));
-        }
-
-        foreach (var part in hierarchy.PartsOf(rootId)
-                     .OrderBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase))
-        {
-            roots.Add(ToHierarchyPart(part));
-        }
-
-        foreach (var assembly in hierarchy.Assemblies
-                     .Where(a => !visited.Contains(a.Id.Value))
-                     .OrderBy(a => a.DisplayName, StringComparer.OrdinalIgnoreCase))
-        {
-            roots.Add(ToHierarchyAssembly(assembly, hierarchy, visited));
-        }
-
-        return roots;
-    }
-
-    private TreeViewItem ToHierarchyAssembly(
-        CadHierarchyAssembly assembly,
-        CadHierarchyRegistry hierarchy,
-        ISet<string> visited)
-    {
-        var item = new TreeViewItem
-        {
-            Header = HierarchyHeader(
-                "▢",
-                DisplayName(assembly.DisplayName, assembly.Id.Value),
-                assembly.Id.Value),
-            IsExpanded = true,
-        };
-        if (!visited.Add(assembly.Id.Value))
-            return item;
-
-        foreach (var child in hierarchy.ChildAssemblies(assembly.Id)
-                     .OrderBy(a => a.DisplayName, StringComparer.OrdinalIgnoreCase))
-        {
-            item.Items.Add(ToHierarchyAssembly(child, hierarchy, visited));
-        }
-
-        foreach (var part in hierarchy.PartsOf(assembly.Id)
-                     .OrderBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase))
-        {
-            item.Items.Add(ToHierarchyPart(part));
-        }
-
-        return item;
-    }
-
-    private TreeViewItem ToHierarchyPart(CadHierarchyPart part) =>
-        new()
-        {
-            Header = HierarchyHeader(
-                "◆",
-                DisplayName(part.DisplayName, part.Id.Value),
-                part.Id.Value),
-            Tag = part.EntityId,
-        };
-
-    private Control HierarchyHeader(string glyph, string name, string nodeId)
-    {
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        row.Children.Add(new TextBlock
-        {
-            Text = $"{glyph} {name}",
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var local = new ComboBox
-        {
-            ItemsSource = new[]
-            {
-                LocalVisibility.Inherit,
-                LocalVisibility.Visible,
-                LocalVisibility.Hidden,
-            },
-            SelectedItem = _session.Visibility.GetLocal(nodeId),
-            MinWidth = 76,
-        };
-        local.SelectionChanged += (_, _) =>
-        {
-            if (local.SelectedItem is LocalVisibility state)
-                _session.Visibility.SetLocal(nodeId, state);
-        };
-        row.Children.Add(local);
-
-        var isolate = new Button
-        {
-            Content = _session.Visibility.IsolationActive ? "End isolate" : "Isolate",
-            Padding = new global::Avalonia.Thickness(6, 2),
-        };
-        isolate.Click += (_, _) =>
-        {
-            if (_session.Visibility.IsolationActive)
-                _session.Visibility.EndIsolation();
-            else
-                _session.Visibility.BeginIsolation(nodeId);
-        };
-        row.Children.Add(isolate);
-        return row;
-    }
-
-    private static string DisplayName(string? name, string fallback) =>
-        string.IsNullOrWhiteSpace(name) ? fallback : name;
 
     private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_suppress)
             return;
-        if (_tree.SelectedItem is TreeViewItem { Tag: Guid id })
-        {
-            _session.SelectedId = id;
-            EntitySelected?.Invoke(id);
-            _session.Notify();
-        }
+        if (_tree.SelectedItem is not TreeViewItem { Tag: CadHierarchyNode node })
+            return;
+
+        var ids = node.EntityIds.Count > 0
+            ? node.EntityIds
+            : node.EntityId is { } id ? [id] : [];
+        if (ids.Count == 0)
+            return;
+
+        _session.SelectEntities(ids);
+        EntitiesSelected?.Invoke(ids);
+        _session.Notify();
     }
 
-    private void SelectById(Guid id)
+    private void SelectByEntity(Guid id)
     {
         foreach (var obj in _tree.Items)
         {
@@ -229,27 +132,23 @@ public sealed class CadSceneTree : UserControl
 
     private static TreeViewItem? Find(TreeViewItem item, Guid id)
     {
-        if (item.Tag is Guid g && g == id)
+        if (item.Tag is CadHierarchyNode { EntityId: { } entityId } && entityId == id)
             return item;
         foreach (var child in item.Items)
         {
-            if (child is TreeViewItem ti && Find(ti, id) is { } hit)
+            if (child is TreeViewItem nested && Find(nested, id) is { } hit)
                 return hit;
         }
 
         return null;
     }
 
-    private static string CategoryGlyph(CadSceneNodeCategory c) => c switch
+    private static string Glyph(string kind) => kind switch
     {
-        CadSceneNodeCategory.Group => "▢",
-        CadSceneNodeCategory.Generator => "◈",
-        CadSceneNodeCategory.MeshFromSolid => "▦",
-        CadSceneNodeCategory.MeshModifier => "↻",
-        CadSceneNodeCategory.Material => "◐",
-        CadSceneNodeCategory.Light => "☀",
-        CadSceneNodeCategory.Camera => "◉",
-        CadSceneNodeCategory.Geometry => "◆",
+        "assembly" => "▢",
+        "space" => "▣",
+        "layer" => "▤",
+        "part" or "entity" => "◆",
         _ => "•",
     };
 }

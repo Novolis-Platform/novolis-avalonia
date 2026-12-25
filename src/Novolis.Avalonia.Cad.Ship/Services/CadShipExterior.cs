@@ -21,7 +21,7 @@ public static class CadShipExterior
     /// Isolate Level in the host still falls back to deck CAD (walls/spaces).
     /// </summary>
     public static bool ShouldUseExterior(CadDocument document) =>
-        CadVec.LooksLikeShipDocument(document) && document.Entities.Any(IsExteriorDrawable);
+        CadVec.LooksLikeStackedDocument(document) && document.Entities.Any(IsExteriorDrawable);
 
     public static void Draw(CadDocument document)
     {

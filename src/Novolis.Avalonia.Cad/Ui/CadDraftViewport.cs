@@ -24,6 +24,8 @@ public sealed class CadDraftViewport : Control
     private double _scale = 40;
     private double _originX;
     private double _originZ;
+    private CadDocument? _fittedDocument;
+    private bool _pendingFit = true;
     private bool _panning;
     private Point _lastPointer;
     private Point? _hoverScreen;
@@ -62,27 +64,108 @@ public sealed class CadDraftViewport : Control
     /// </summary>
     public Func<Vector3, bool>? WorldClickFilter { get; set; }
 
-    public void Fit()
-    {
-        var bounds = EntityBounds.Compute(_session.Document);
-        if (bounds.Radius < 0.01f)
-            bounds = (new Vector3(0, 0, 0), 5f);
+    public void Fit() => Fit(invalidate: true);
 
+    private void Fit(bool invalidate)
+    {
+        if (Bounds.Width < 2 || Bounds.Height < 2)
+        {
+            _pendingFit = true;
+            return;
+        }
+
+        var bounds = EntityBounds.Compute(_session.Document);
+        FramePlan(bounds.Center, bounds.Radius, invalidate);
+        _fittedDocument = _session.Document;
+        _pendingFit = false;
+    }
+
+    public void Frame(CadEntity entity)
+    {
+        var points = CadVec.EnumerateWorldPoints(entity).ToArray();
+        if (points.Length == 0)
+        {
+            Fit();
+            return;
+        }
+
+        var min = points[0];
+        var max = points[0];
+        for (var i = 1; i < points.Length; i++)
+        {
+            min = Vector3.Min(min, points[i]);
+            max = Vector3.Max(max, points[i]);
+        }
+
+        var center = (min + max) * 0.5f;
+        var radius = System.Math.Max(0.4f, (max - min).Length() * 0.5f);
+        FramePlan(center, radius, invalidate: true);
+        _fittedDocument = _session.Document;
+        _pendingFit = false;
+    }
+
+    public void Frame(IReadOnlyList<Guid> ids)
+    {
+        var points = ids
+            .Select(id => _session.Document.Entities.FirstOrDefault(entity => entity.Id == id))
+            .Where(entity => entity is not null)
+            .SelectMany(entity => CadVec.EnumerateWorldPoints(entity!))
+            .ToArray();
+        if (points.Length == 0)
+        {
+            Fit();
+            return;
+        }
+
+        var min = points[0];
+        var max = points[0];
+        for (var i = 1; i < points.Length; i++)
+        {
+            min = Vector3.Min(min, points[i]);
+            max = Vector3.Max(max, points[i]);
+        }
+
+        var center = (min + max) * 0.5f;
+        var radius = System.Math.Max(0.4f, (max - min).Length() * 0.5f);
+        FramePlan(center, radius, invalidate: true);
+        _fittedDocument = _session.Document;
+        _pendingFit = false;
+    }
+
+    private void FramePlan(Vector3 center, float radius, bool invalidate)
+    {
+        if (radius < 0.01f)
+            radius = 5f;
         var w = System.Math.Max(1, Bounds.Width);
         var h = System.Math.Max(1, Bounds.Height);
-        _scale = System.Math.Min(w, h) / (bounds.Radius * 2.5);
-        _scale = System.Math.Clamp(_scale, 1, 800);
-        _originX = bounds.Center.X;
-        _originZ = bounds.Center.Z;
+        _scale = System.Math.Min(w, h) / (radius * 2.5);
+        _scale = System.Math.Clamp(_scale, 0.2, 800);
+        _originX = center.X;
+        _originZ = center.Z;
+        if (!invalidate)
+            return;
         InvalidateVisual();
         ViewChanged?.Invoke();
+    }
+
+    private void EnsureFitted()
+    {
+        if (!_pendingFit && ReferenceEquals(_fittedDocument, _session.Document))
+            return;
+        if (Bounds.Width < 2 || Bounds.Height < 2)
+        {
+            _pendingFit = true;
+            return;
+        }
+
+        Fit(invalidate: false);
     }
 
     public void ZoomBy(double factor)
     {
         var center = new Point(Bounds.Width * 0.5, Bounds.Height * 0.5);
         var before = ScreenToWorld(center);
-        _scale = System.Math.Clamp(_scale * factor, 1, 800);
+        _scale = System.Math.Clamp(_scale * factor, 0.2, 800);
         var after = ScreenToWorld(center);
         _originX += before.X - after.X;
         _originZ += before.Z - after.Z;
@@ -212,7 +295,7 @@ public sealed class CadDraftViewport : Control
         base.OnPointerWheelChanged(e);
         var factor = e.Delta.Y > 0 ? 1.1 : 0.9;
         var before = ScreenToWorld(e.GetPosition(this));
-        _scale = System.Math.Clamp(_scale * factor, 1, 800);
+        _scale = System.Math.Clamp(_scale * factor, 0.2, 800);
         var after = ScreenToWorld(e.GetPosition(this));
         _originX += before.X - after.X;
         _originZ += before.Z - after.Z;
@@ -223,17 +306,18 @@ public sealed class CadDraftViewport : Control
 
     public override void Render(DrawingContext context)
     {
+        EnsureFitted();
         var rect = new Rect(Bounds.Size);
         context.FillRectangle(_canvasBrush, rect);
         DrawGrid(context);
         foreach (var entity in _session.Document.Entities)
         {
-            if (!IsEntityVisible(entity))
+            if (!entity.Visible || !IsEntityVisible(entity))
                 continue;
             if (_settings.Settings.IsolateLevel && !IsOnLevel(entity))
                 continue;
 
-            DrawEntity(context, entity, entity.Id == _session.SelectedId, dimmed: false);
+            DrawEntity(context, entity, IsSelected(entity), dimmed: false);
         }
 
         _tools.DrawPreview(context, WorldToScreen, _scale);
@@ -263,8 +347,8 @@ public sealed class CadDraftViewport : Control
     private void DrawLevelBadge(DrawingContext context)
     {
         var unit = _settings.Settings.DisplayUnit;
-        var text = CadVec.LooksLikeShipDocument(_session.Document)
-            ? $"Deck {CadVec.DeckFromElevation(_settings.Settings.DrawElevation)}  ({CadUnits.FormatLength(_settings.Settings.DrawElevation, unit)})"
+        var text = CadVec.LooksLikeStackedDocument(_session.Document)
+            ? $"Level {CadDocumentHierarchy.LevelIndexFromElevation(_session.Document, _settings.Settings.DrawElevation)}  ({CadUnits.FormatLength(_settings.Settings.DrawElevation, unit)})"
             : $"Level {CadUnits.FormatLength(_settings.Settings.DrawElevation, unit)}";
         context.DrawText(
             new FormattedText(
@@ -356,8 +440,35 @@ public sealed class CadDraftViewport : Control
             case "wedge" when entity.Center is not null:
                 DrawPlanWedgeEntity(context, selected, dimmed, entity);
                 break;
+            default:
+                DrawPlanFallbackEntity(context, pen, entity);
+                break;
         }
     }
+
+    private void DrawPlanFallbackEntity(DrawingContext context, IPen pen, CadEntity entity)
+    {
+        var points = CadVec.EnumerateWorldPoints(entity).ToArray();
+        if (points.Length == 0)
+            return;
+
+        var min = points[0];
+        var max = points[0];
+        for (var i = 1; i < points.Length; i++)
+        {
+            min = Vector3.Min(min, points[i]);
+            max = Vector3.Max(max, points[i]);
+        }
+
+        DrawRectFootprint(
+            context,
+            pen,
+            new Vector3(min.X, 0, min.Z),
+            new Vector3(max.X, 0, max.Z));
+    }
+
+    private bool IsSelected(CadEntity entity) =>
+        entity.Id == _session.SelectedId || _session.SelectedIds.Contains(entity.Id);
 
     private void DrawPlanLineEntity(DrawingContext context, IPen pen, CadEntity entity) =>
         context.DrawLine(pen, WorldToScreen(CadVec.To(entity.A!)), WorldToScreen(CadVec.To(entity.B!)));

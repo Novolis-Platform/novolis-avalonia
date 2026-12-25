@@ -125,7 +125,7 @@ public sealed class CadDocumentSessionTests
 
             session.NewDocument();
 
-            await Assert.That(session.Hierarchy).IsNull();
+            await Assert.That(session.Hierarchy).IsNotNull();
             await Assert.That(session.Visibility.IsEntityEffectivelyVisible(session.Document.Entities[0].Id)).IsTrue();
         }
         finally
@@ -177,7 +177,8 @@ public sealed class CadDocumentSessionTests
         Directory.CreateDirectory(root);
         try
         {
-            var session = new CadDocumentSession(new CadEditorSettings(root));
+            var settings = new CadEditorSettings(root);
+            var session = new CadDocumentSession(settings);
             session.NewDocument();
             var spaceId = Guid.NewGuid();
             session.Document.Entities.Add(new CadEntity
@@ -196,6 +197,8 @@ public sealed class CadDocumentSessionTests
             await Assert.That(session.Document.Entities.Any(entity => entity.Id == member.Id)).IsTrue();
             await Assert.That(session.Document.Entities.Count).IsLessThan(session.ParentDocument!.Entities.Count);
             await Assert.That(CadWorkFrame.SpaceOf(session.Document)).IsEqualTo("BRIDGE");
+            await Assert.That(session.Document.Entities.First(entity => entity.Name == "BRIDGE").Points![0][1]).IsEqualTo(0f);
+            await Assert.That(settings.Settings.DrawElevation).IsEqualTo(0f);
         }
         finally
         {

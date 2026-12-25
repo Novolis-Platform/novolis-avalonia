@@ -112,7 +112,7 @@ internal static class CadDraftingActions
                 Points = pts,
                 Height = PropFloat(command, "height", 2.4f),
                 Thickness = PropFloat(command, "thickness", 0.15f),
-                Deck = (int)PropFloat(command, "deck", 0f),
+                Level = (int)PropFloat(command, "level", PropFloat(command, "deck", 0f)),
             };
         }
         else if (command.Center is { Length: >= 3 } && TryPropVec3(command, "b", out var b))
@@ -125,7 +125,7 @@ internal static class CadDraftingActions
                 B = b,
                 Height = PropFloat(command, "height", 2.4f),
                 Thickness = PropFloat(command, "thickness", 0.15f),
-                Deck = (int)PropFloat(command, "deck", 0f),
+                Level = (int)PropFloat(command, "level", PropFloat(command, "deck", 0f)),
             };
         }
         else if (TryPropVec3(command, "a", out var a) && TryPropVec3(command, "b", out var b2))
@@ -138,7 +138,7 @@ internal static class CadDraftingActions
                 B = b2,
                 Height = PropFloat(command, "height", 2.4f),
                 Thickness = PropFloat(command, "thickness", 0.15f),
-                Deck = (int)PropFloat(command, "deck", 0f),
+                Level = (int)PropFloat(command, "level", PropFloat(command, "deck", 0f)),
             };
         }
         else
@@ -173,7 +173,7 @@ internal static class CadDraftingActions
                 Center = [cx, height * 0.5f, cz],
                 HalfExtents = [(maxX - minX) * 0.5f, height * 0.5f, (maxZ - minZ) * 0.5f],
             };
-            if (CadVec.LooksLikeShipDocument(bus.Session.Document))
+            if (CadVec.LooksLikeStackedDocument(bus.Session.Document))
             {
                 box.Properties = new Dictionary<string, JsonElement>
                 {
@@ -303,7 +303,7 @@ internal static class CadDraftingActions
             HalfExtents = he,
         };
         // Ship docs: boxes drawn in the app are exterior massing unless marked otherwise.
-        if (CadVec.LooksLikeShipDocument(bus.Session.Document))
+        if (CadVec.LooksLikeStackedDocument(bus.Session.Document))
         {
             entity.Properties = new Dictionary<string, JsonElement>
             {

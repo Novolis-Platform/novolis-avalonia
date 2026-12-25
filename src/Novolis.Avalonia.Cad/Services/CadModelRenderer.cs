@@ -134,7 +134,7 @@ public sealed class CadModelRenderer
         }
 
         World.End();
-        var deck = CadVec.DeckFromElevation(elev);
+        var level = CadDocumentHierarchy.LevelIndexFromElevation(_session.Document, elev);
         var label = Workspace switch
         {
             CadWorkspace.Modeling => "Modeling",
@@ -145,7 +145,7 @@ public sealed class CadModelRenderer
         {
             var hud = exterior?.HudLines?.Invoke(_session.Document);
             var title = hud?.Title ?? "exterior";
-            var hint = hud?.Hint ?? "Isolate ON = deck CAD · Isolate OFF = exterior · MMB orbit";
+            var hint = hud?.Hint ?? "Isolate ON = level CAD · Isolate OFF = exterior · MMB orbit";
             Graphics.DrawText(
                 $"{label} — {_session.Document.Name} · {title}",
                 8,
@@ -157,7 +157,7 @@ public sealed class CadModelRenderer
         else
         {
             Graphics.DrawText(
-                $"{label} — {_session.Document.Name} · {_session.Document.Entities.Count} ents · draw Y={elev:0.##} (deck {deck})",
+                $"{label} — {_session.Document.Name} · {_session.Document.Entities.Count} ents · draw Y={elev:0.##} (level {level})",
                 8,
                 8,
                 14,
@@ -422,7 +422,7 @@ public sealed class CadModelRenderer
     {
         var kind = entity.Kind.ToLowerInvariant();
         if (kind is "wall" or "space" or "opening")
-            return entity.Deck * CadVec.DeckHeightMeters;
+            return entity.Level * CadVec.LevelSpacingMeters;
         return 0f;
     }
 

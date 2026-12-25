@@ -37,6 +37,8 @@ public sealed class CadDraft3DViewport : Control
         SmoothRate = 0f,
     };
 
+    private CadDocument? _fittedDocument;
+    private bool _pendingFit = true;
     private bool _orbiting;
     private bool _panning;
     private bool _moving;
@@ -90,13 +92,91 @@ public sealed class CadDraft3DViewport : Control
 
     public event Action? ViewChanged;
 
-    public void Fit()
+    public void Fit() => Fit(invalidate: true);
+
+    private void Fit(bool invalidate)
     {
+        if (Bounds.Width < 2 || Bounds.Height < 2)
+        {
+            _pendingFit = true;
+            return;
+        }
+
         var (center, radius) = EntityBounds.Compute(_session.Document);
+        FrameOrbit(center, radius, invalidate);
+        _fittedDocument = _session.Document;
+        _pendingFit = false;
+    }
+
+    public void Frame(CadEntity entity)
+    {
+        var points = CadVec.EnumerateWorldPoints(entity).ToArray();
+        if (points.Length == 0)
+        {
+            Fit();
+            return;
+        }
+
+        var min = points[0];
+        var max = points[0];
+        for (var i = 1; i < points.Length; i++)
+        {
+            min = Vector3.Min(min, points[i]);
+            max = Vector3.Max(max, points[i]);
+        }
+
+        FrameOrbit((min + max) * 0.5f, System.Math.Max(0.4f, (max - min).Length() * 0.5f), invalidate: true);
+        _fittedDocument = _session.Document;
+        _pendingFit = false;
+    }
+
+    public void Frame(IReadOnlyList<Guid> ids)
+    {
+        var points = ids
+            .Select(id => _session.Document.Entities.FirstOrDefault(entity => entity.Id == id))
+            .Where(entity => entity is not null)
+            .SelectMany(entity => CadVec.EnumerateWorldPoints(entity!))
+            .ToArray();
+        if (points.Length == 0)
+        {
+            Fit();
+            return;
+        }
+
+        var min = points[0];
+        var max = points[0];
+        for (var i = 1; i < points.Length; i++)
+        {
+            min = Vector3.Min(min, points[i]);
+            max = Vector3.Max(max, points[i]);
+        }
+
+        FrameOrbit((min + max) * 0.5f, System.Math.Max(0.4f, (max - min).Length() * 0.5f), invalidate: true);
+        _fittedDocument = _session.Document;
+        _pendingFit = false;
+    }
+
+    private void FrameOrbit(Vector3 center, float radius, bool invalidate)
+    {
         _orbit.SnapTarget(center + new Vector3(0, MathF.Max(0.4f, radius * 0.12f), 0));
         _orbit.Distance = System.Math.Clamp(MathF.Max(6f, radius * 2.6f), _orbit.MinDistance, _orbit.MaxDistance);
+        if (!invalidate)
+            return;
         InvalidateVisual();
         ViewChanged?.Invoke();
+    }
+
+    private void EnsureFitted()
+    {
+        if (!_pendingFit && ReferenceEquals(_fittedDocument, _session.Document))
+            return;
+        if (Bounds.Width < 2 || Bounds.Height < 2)
+        {
+            _pendingFit = true;
+            return;
+        }
+
+        Fit(invalidate: false);
     }
 
     public void OrbitDrag(float dx, float dy)
@@ -306,6 +386,7 @@ public sealed class CadDraft3DViewport : Control
         var size = Bounds.Size;
         if (size.Width < 2 || size.Height < 2)
             return;
+        EnsureFitted();
 
         context.FillRectangle(CanvasBrush, new Rect(size));
 
@@ -322,7 +403,7 @@ public sealed class CadDraft3DViewport : Control
 
         foreach (var entity in _session.Document.Entities)
         {
-            if (!IsEntityVisible(entity))
+            if (!entity.Visible || !IsEntityVisible(entity))
                 continue;
             if (_settings.Settings.IsolateLevel
                 && !CadVec.MatchesLevel(entity, elev, _settings.Settings.LevelTolerance))
@@ -376,7 +457,7 @@ public sealed class CadDraft3DViewport : Control
             case "circle" when entity.Center is not null:
                 DrawCircleEntity(context, vp, size, entity, pen);
                 break;
-            case "box" when entity.Center is not null && entity.HalfExtents is { Length: >= 3 }:
+            case "box" when CadShipGeometry.TryGetBox(entity, out _, out _):
                 CadDraft3DBoxWirePainter.Draw(context, vp, size, entity, pen);
                 break;
             case "sphere" when entity.Center is not null:

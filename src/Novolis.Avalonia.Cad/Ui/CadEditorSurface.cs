@@ -56,7 +56,24 @@ public sealed class CadEditorSurface : Panel
             SelectionModeChanged?.Invoke(mode);
         };
         ToolStrip.ToolRequested += id => ToolRequested?.Invoke(id);
-        SceneTree.EntitySelected += _ => PropertyPanel.Refresh();
+        SceneTree.EntitiesSelected += ids =>
+        {
+            PropertyPanel.Refresh();
+            if (ids.Count == 0)
+                return;
+            if (ids.Count == 1)
+            {
+                var entity = session.Document.Entities.FirstOrDefault(candidate => candidate.Id == ids[0]);
+                if (entity is null)
+                    return;
+                DraftViewport.Frame(entity);
+                Draft3DViewport.Frame(entity);
+                return;
+            }
+
+            DraftViewport.Frame(ids);
+            Draft3DViewport.Frame(ids);
+        };
 
         ApplyWorkspace(CadWorkspaceMapping.Parse(settings.Settings.ViewMode));
     }

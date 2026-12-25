@@ -14,15 +14,17 @@ internal static class CadDraft3DBoxWirePainter
         CadEntity entity,
         IPen pen)
     {
-        var corners = BoxCorners(CadVec.To(entity.Center!), entity.HalfExtents!);
+        if (!CadShipGeometry.TryGetBox(entity, out var center, out var halfExtents))
+            return;
+        var corners = BoxCorners(center, halfExtents);
         DrawEdges(context, vp, size, corners, pen);
     }
 
-    private static Vector3[] BoxCorners(Vector3 c, float[] halfExtents)
+    private static Vector3[] BoxCorners(Vector3 c, Vector3 halfExtents)
     {
-        var hx = halfExtents[0];
-        var hy = halfExtents[1];
-        var hz = halfExtents[2];
+        var hx = halfExtents.X;
+        var hy = halfExtents.Y;
+        var hz = halfExtents.Z;
         var corners = new Vector3[8];
         var n = 0;
         for (var iy = -1; iy <= 1; iy += 2)
