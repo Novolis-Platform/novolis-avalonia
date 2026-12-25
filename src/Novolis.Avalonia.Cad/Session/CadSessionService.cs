@@ -286,6 +286,10 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.AddRect => AttachSketch(CadDraftingActions.AddRect(_bus, command)),
             CadSessionActionIds.AddSpline => AttachSketch(CadDraftingActions.AddSpline(_bus, command)),
             CadSessionActionIds.AddBox => CadDraftingActions.AddBox(_bus, command),
+            CadSessionActionIds.IsolateSubgraph => IsolateSubgraph(command),
+            CadSessionActionIds.IsolateSpace => IsolateSpace(command),
+            CadSessionActionIds.CommitWorkingSet => CommitWorkingSet(),
+            CadSessionActionIds.SetWorkingSpace => SetWorkingSpace(command),
             _ => Fail(id, $"Unknown action '{id}'.", "unknownAction"),
         };
     }
@@ -365,6 +369,52 @@ public sealed class CadSessionService : ICadSession
             return Fail(CadSessionActionIds.DeleteSelection, "Nothing selected.", "noSelection");
         _bus.Execute(new DeleteEntitiesCommand([sid]));
         return Ok(CadSessionActionIds.DeleteSelection, "Deleted.");
+    }
+
+    private CadCommandResultDto IsolateSubgraph(CadCommandDto command)
+    {
+        var local = !string.Equals(command.Mode, "document", StringComparison.OrdinalIgnoreCase);
+        _document.IsolateSelection(local);
+        FitHandler?.Invoke();
+        Editor?.Fit();
+        return Ok(CadSessionActionIds.IsolateSubgraph, WorkingSetMessage());
+    }
+
+    private CadCommandResultDto IsolateSpace(CadCommandDto command)
+    {
+        var local = !string.Equals(command.Mode, "document", StringComparison.OrdinalIgnoreCase);
+        var space = command.Kind
+                    ?? command.Prompt
+                    ?? (command.Properties is not null && command.Properties.TryGetValue("space", out var named) ? named : null);
+        _document.IsolateSpace(space, local);
+        FitHandler?.Invoke();
+        Editor?.Fit();
+        return Ok(CadSessionActionIds.IsolateSpace, WorkingSetMessage());
+    }
+
+    private CadCommandResultDto CommitWorkingSet()
+    {
+        _document.CommitWorkingSet();
+        FitHandler?.Invoke();
+        Editor?.Fit();
+        return Ok(CadSessionActionIds.CommitWorkingSet, "Committed working set to the parent document.");
+    }
+
+    private CadCommandResultDto SetWorkingSpace(CadCommandDto command)
+    {
+        var mode = (command.Mode ?? command.Kind ?? "local").Trim().ToLowerInvariant();
+        var local = mode is not ("document" or "global" or "ship");
+        _document.SetWorkingSpaceMode(local);
+        return Ok(CadSessionActionIds.SetWorkingSpace, WorkingSetMessage());
+    }
+
+    private string WorkingSetMessage()
+    {
+        var mode = CadWorkFrame.IsLocal(_document.Document) ? "local" : "document";
+        var origin = CadWorkFrame.OriginOf(_document.Document);
+        var space = CadWorkFrame.SpaceOf(_document.Document);
+        var spaceText = string.IsNullOrWhiteSpace(space) ? "" : $" space {space}";
+        return $"Working set {_document.Document.Entities.Count} entities{spaceText} in {mode} space, origin {origin[0]:0.###},{origin[1]:0.###},{origin[2]:0.###}.";
     }
 
     private CadCommandResultDto Select(CadCommandDto command)
@@ -808,6 +858,10 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.AddMannequin, "Add mannequin", true),
         A(CadSessionActionIds.PoseMannequin, "Pose mannequin", true),
         A(CadSessionActionIds.RigMannequin, "Rig mannequin", true),
+        A(CadSessionActionIds.IsolateSubgraph, "Isolate subgraph", _document.SelectedId is not null && !_document.InWorkingSet, "Select a subgraph"),
+        A(CadSessionActionIds.IsolateSpace, "Isolate space", !_document.InWorkingSet, "Already in a working set"),
+        A(CadSessionActionIds.CommitWorkingSet, "Commit working set", _document.InWorkingSet, "No working set"),
+        A(CadSessionActionIds.SetWorkingSpace, "Set working space (local|document)", _document.InWorkingSet, "No working set"),
         .._extra.Keys.Select(k => A(k, k, true)),
     ];
 
@@ -820,6 +874,9 @@ public sealed class CadSessionService : ICadSession
             DocumentName = _document.Document.Name,
             DocumentPath = _document.DocumentPath,
             Dirty = _document.IsDirty,
+            WorkingSet = _document.InWorkingSet,
+            WorkingSpace = _document.InWorkingSet ? CadWorkFrame.ModeOf(_document.Document) : "document",
+            WorkingOrigin = _document.InWorkingSet ? CadWorkFrame.OriginOf(_document.Document) : [0f, 0f, 0f],
             EntityCount = _document.Document.Entities.Count,
             SelectedId = _document.SelectedId,
             SelectedIds = _document.SelectedIds.ToArray(),

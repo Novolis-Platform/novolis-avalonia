@@ -66,6 +66,7 @@ public sealed class CadPropertyPanel : UserControl
                 Opacity = 0.85,
                 FontSize = 12,
             });
+            AddWorkingSetInfo();
             return;
         }
 
@@ -75,6 +76,7 @@ public sealed class CadPropertyPanel : UserControl
             $"Kind: {entity.Kind}\nCategory: {cat}\nId: {entity.Id}" +
             (entity.ParentId is { } p ? $"\nParent: {p}" : "") +
             WorkspaceHint(entity, cat)));
+        AddWorkingSetInfo(entity);
 
         var materialBox = new TextBox { Text = entity.Material ?? "", PlaceholderText = "Material name" };
         var applyMat = new Button { Content = "Apply material", HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -199,6 +201,45 @@ public sealed class CadPropertyPanel : UserControl
                 ? "Sketch fully defined."
                 : $"Sketch under-defined ({status.RemainingDof} DOF)."));
         }
+    }
+
+    private void AddWorkingSetInfo(CadEntity? entity = null)
+    {
+        if (!_document.InWorkingSet && entity is null)
+            return;
+
+        var lines = new List<string>();
+        if (_document.InWorkingSet)
+        {
+            var origin = CadWorkFrame.OriginOf(_document.Document);
+            var space = CadWorkFrame.SpaceOf(_document.Document);
+            lines.Add($"Working set: {_document.Document.Entities.Count} entities");
+            lines.Add($"Space mode: {CadWorkFrame.ModeOf(_document.Document)}");
+            if (!string.IsNullOrWhiteSpace(space))
+                lines.Add($"Named space: {space}");
+            lines.Add($"Origin: {origin[0]:0.###}, {origin[1]:0.###}, {origin[2]:0.###}");
+        }
+
+        if (entity is not null && CadWorkFrame.TryPose(entity, out var pose))
+        {
+            lines.Add($"Local: {pose[0]:0.###}, {pose[1]:0.###}, {pose[2]:0.###}");
+            var documentPose = CadWorkFrame.DocumentPose(_document.Document, pose);
+            lines.Add($"Document: {documentPose[0]:0.###}, {documentPose[1]:0.###}, {documentPose[2]:0.###}");
+        }
+
+        if (entity?.Tags is { Count: > 0 })
+            lines.Add("Tags: " + string.Join(", ", entity.Tags));
+        if (entity?.SpaceIds is { Count: > 0 })
+        {
+            var names = entity.SpaceIds
+                .Select(id => _document.Document.Entities.FirstOrDefault(candidate => candidate.Id == id)?.Name ?? id.ToString("N"))
+                .ToArray();
+            if (!_document.InWorkingSet || names.Length > 0)
+                lines.Add("Spaces: " + string.Join(", ", names));
+        }
+
+        if (lines.Count > 0)
+            _body.Children.Add(Info(string.Join("\n", lines)));
     }
 
     private static TextBlock Info(string text) => new()

@@ -133,4 +133,73 @@ public sealed class CadDocumentSessionTests
             try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
         }
     }
+
+    [Test]
+    public async Task IsolateSave_WritesParentDocumentNotTheWorkingSet()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-workset-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var settings = new CadEditorSettings(root);
+            var session = new CadDocumentSession(settings);
+            session.NewDocument();
+            var parentCount = session.Document.Entities.Count;
+            var path = Path.Combine(root, "ship.cadjson");
+            session.SaveTo(path);
+
+            session.SetSelection(session.Document.Entities[0].Id);
+            session.IsolateSelection(local: true);
+            await Assert.That(session.InWorkingSet).IsTrue();
+            await Assert.That(session.Document.Entities.Count).IsEqualTo(1);
+            await Assert.That(CadWorkFrame.IsLocal(session.Document)).IsTrue();
+
+            session.Save();
+            var saved = CadDocumentFile.Open(path);
+            await Assert.That(saved.Entities.Count).IsEqualTo(parentCount);
+            await Assert.That(session.InWorkingSet).IsTrue();
+            await Assert.That(session.Document.Entities.Count).IsEqualTo(1);
+
+            session.CommitWorkingSet();
+            await Assert.That(session.InWorkingSet).IsFalse();
+            await Assert.That(session.Document.Entities.Count).IsEqualTo(parentCount);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Test]
+    public async Task IsolateSpace_KeepsNamedSpaceMembers()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-space-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var session = new CadDocumentSession(new CadEditorSettings(root));
+            session.NewDocument();
+            var spaceId = Guid.NewGuid();
+            session.Document.Entities.Add(new CadEntity
+            {
+                Id = spaceId,
+                Kind = "space",
+                Name = "BRIDGE",
+                Points = [[-2f, 4.4f, 22f], [2f, 7.2f, 28f]],
+                Hooks = [new CadHook { Id = Guid.NewGuid(), Tag = "origin", Position = [0f, 6f, 25f] }],
+            });
+            var member = session.Document.Entities[0];
+            member.SpaceIds = [spaceId];
+            session.SetSelection(spaceId);
+            session.IsolateSpace(local: true);
+            await Assert.That(session.Document.Entities.Any(entity => entity.Name == "BRIDGE")).IsTrue();
+            await Assert.That(session.Document.Entities.Any(entity => entity.Id == member.Id)).IsTrue();
+            await Assert.That(session.Document.Entities.Count).IsLessThan(session.ParentDocument!.Entities.Count);
+            await Assert.That(CadWorkFrame.SpaceOf(session.Document)).IsEqualTo("BRIDGE");
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        }
+    }
 }

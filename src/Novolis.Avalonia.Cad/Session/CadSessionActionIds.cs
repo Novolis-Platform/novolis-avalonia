@@ -65,4 +65,8 @@ public static class CadSessionActionIds
     public const string AddMannequin = "addmannequin";
     public const string PoseMannequin = "posemannequin";
     public const string RigMannequin = "rigmannequin";
+    public const string IsolateSubgraph = "isolatesubgraph";
+    public const string IsolateSpace = "isolatespace";
+    public const string CommitWorkingSet = "commitworkingset";
+    public const string SetWorkingSpace = "setworkingspace";
 }

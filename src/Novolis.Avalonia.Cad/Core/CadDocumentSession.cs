@@ -32,6 +32,15 @@ public sealed class CadDocumentSession
 
     public event Action? Changed;
 
+    private CadDocument? _parentDocument;
+    private string? _parentPath;
+
+    public bool InWorkingSet => _parentDocument is not null;
+
+    public CadDocument? ParentDocument => _parentDocument;
+
+    public string? ParentPath => _parentPath;
+
     public CadDocumentSession(CadEditorSettings settings)
     {
         _settings = settings;
@@ -72,6 +81,7 @@ public sealed class CadDocumentSession
 
     public void NewDocument()
     {
+        LeaveWorkingSet(saveIfDirty: true);
         Document = CreateStarter();
         ClearHierarchyBinding();
         DocumentPath = _settings.DocumentPath;
@@ -83,6 +93,7 @@ public sealed class CadDocumentSession
 
     public void OpenFromPath(string path)
     {
+        LeaveWorkingSet(saveIfDirty: true);
         Document = CadDocumentFile.Open(path);
         CadVec.EnsureDefaultLayer(Document);
         ClearHierarchyBinding();
@@ -106,12 +117,77 @@ public sealed class CadDocumentSession
     public void ReplaceDocument(CadDocument document, bool markDirty = true)
     {
         ArgumentNullException.ThrowIfNull(document);
+        LeaveWorkingSet(saveIfDirty: false);
         Document = document;
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
         SelectedIds.Clear();
         ClearHierarchyBinding();
         IsDirty = markDirty;
+        Notify();
+    }
+
+    public void IsolateSelection(bool local = true)
+    {
+        if (SelectedIds.Count == 0 && SelectedId is null)
+            throw new InvalidOperationException("Select an assembly, part, or space member first.");
+        if (InWorkingSet)
+            throw new InvalidOperationException("Commit the current working set before isolating another subgraph.");
+
+        var seeds = SelectedIds.Count > 0 ? SelectedIds.ToArray() : [SelectedId!.Value];
+        EnterWorkingSet(seeds, local, spaceName: null, related: true);
+    }
+
+    public void IsolateSpace(string? spaceName = null, bool local = true)
+    {
+        if (InWorkingSet)
+            throw new InvalidOperationException("Commit the current working set before isolating a space.");
+
+        var name = string.IsNullOrWhiteSpace(spaceName) ? SpaceNameOfSelection() : spaceName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            throw new InvalidOperationException("Select a space or a member of a named space first.");
+
+        var spaces = CadClassification.SpacesNamed(Document, name);
+        if (spaces.Count == 0)
+            throw new InvalidOperationException($"No space named '{name}'.");
+        if (spaces.Count > 1)
+            throw new InvalidOperationException($"Space name '{name}' is ambiguous.");
+
+        var ids = CadClassificationQuery.SelectIds(Document, new CadClassificationFilter { IncludeSpaceNames = [name] });
+        ids.Add(spaces[0].Id);
+        EnterWorkingSet(ids, local, name, related: false);
+    }
+
+    public void CommitWorkingSet(bool restoreParent = true)
+    {
+        if (_parentDocument is null)
+            throw new InvalidOperationException("No isolated working set is open.");
+
+        CadWorkFrame.Commit(_parentDocument, Document);
+        if (!restoreParent)
+        {
+            IsDirty = true;
+            Notify();
+            return;
+        }
+
+        Document = _parentDocument;
+        DocumentPath = _parentPath ?? DocumentPath;
+        ClearWorkingSet();
+        CadVec.EnsureDefaultLayer(Document);
+        SelectedId = null;
+        SelectedIds.Clear();
+        ClearHierarchyBinding();
+        IsDirty = true;
+        Notify();
+    }
+
+    public void SetWorkingSpaceMode(bool local)
+    {
+        if (!InWorkingSet)
+            throw new InvalidOperationException("Local and document space apply to an isolated working set.");
+        CadWorkFrame.SetMode(Document, local);
+        IsDirty = true;
         Notify();
     }
 
@@ -123,9 +199,28 @@ public sealed class CadDocumentSession
         if (!string.IsNullOrWhiteSpace(dir))
             Directory.CreateDirectory(dir);
 
-        Document.CreatedAt ??= DateTime.UtcNow.ToString("O");
-        CadVec.EnsureDefaultLayer(Document);
-        CadDocumentFile.Save(Document, path);
+        if (InWorkingSet)
+        {
+            var parentPath = Path.GetFullPath(_parentPath ?? DocumentPath);
+            var requested = Path.GetFullPath(path);
+            if (string.Equals(parentPath, requested, StringComparison.OrdinalIgnoreCase))
+            {
+                CommitWorkingSet(restoreParent: false);
+                SaveDocument(_parentDocument!, parentPath);
+                DocumentPath = parentPath;
+                _settings.Settings.LastDocumentPath = parentPath;
+                IsDirty = false;
+                Notify();
+                return;
+            }
+
+            SaveDocument(Document, requested);
+            IsDirty = false;
+            Notify();
+            return;
+        }
+
+        SaveDocument(Document, path);
         DocumentPath = path;
         _settings.Settings.LastDocumentPath = path;
         IsDirty = false;
@@ -165,6 +260,61 @@ public sealed class CadDocumentSession
         Visibility.ClearAllOverrides(recordUndo: false);
         Hierarchy = null;
         Visibility.BindHierarchy(_plainHierarchy, Document);
+    }
+
+    private void EnterWorkingSet(IEnumerable<Guid> seeds, bool local, string? spaceName, bool related)
+    {
+        var isolated = CadWorkFrame.Isolate(Document, seeds, spaceName ?? SelectedEntity?.Name, local, origin: null, spaceName, related);
+        _parentDocument = Document;
+        _parentPath = DocumentPath;
+        Document = isolated;
+        CadVec.EnsureDefaultLayer(Document);
+        SelectedId = null;
+        SelectedIds.Clear();
+        ClearHierarchyBinding();
+        IsDirty = true;
+        Notify();
+    }
+
+    private void LeaveWorkingSet(bool saveIfDirty)
+    {
+        if (_parentDocument is null)
+            return;
+        if (saveIfDirty && IsDirty)
+        {
+            CadWorkFrame.Commit(_parentDocument, Document);
+            SaveDocument(_parentDocument, _parentPath ?? DocumentPath);
+        }
+
+        Document = _parentDocument;
+        DocumentPath = _parentPath ?? DocumentPath;
+        ClearWorkingSet();
+    }
+
+    private void ClearWorkingSet()
+    {
+        _parentDocument = null;
+        _parentPath = null;
+    }
+
+    private string? SpaceNameOfSelection()
+    {
+        var entity = SelectedEntity;
+        if (entity is null)
+            return null;
+        if (string.Equals(entity.Kind, "space", StringComparison.OrdinalIgnoreCase))
+            return entity.Name;
+        if (entity.SpaceIds is not { Count: > 0 })
+            return null;
+        var space = Document.Entities.FirstOrDefault(candidate => candidate.Id == entity.SpaceIds[0]);
+        return space?.Name;
+    }
+
+    private static void SaveDocument(CadDocument document, string path)
+    {
+        document.CreatedAt ??= DateTime.UtcNow.ToString("O");
+        CadVec.EnsureDefaultLayer(document);
+        CadDocumentFile.Save(document, path);
     }
 
     public static CadDocument CreateStarter()

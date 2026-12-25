@@ -51,6 +51,10 @@ public sealed class AgentParityCatalogTests
         CadSessionActionIds.AddMaterial,
         CadSessionActionIds.AddLight,
         CadSessionActionIds.AddCamera,
+        CadSessionActionIds.IsolateSubgraph,
+        CadSessionActionIds.IsolateSpace,
+        CadSessionActionIds.CommitWorkingSet,
+        CadSessionActionIds.SetWorkingSpace,
     ];
 
     [Test]

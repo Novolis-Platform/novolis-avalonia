@@ -6,6 +6,12 @@ public sealed class CadSnapshotDto
 
     public string DocumentPath { get; set; } = "";
 
+    public bool WorkingSet { get; set; }
+
+    public string WorkingSpace { get; set; } = "document";
+
+    public float[] WorkingOrigin { get; set; } = [0f, 0f, 0f];
+
     public bool Dirty { get; set; }
 
     public int EntityCount { get; set; }
