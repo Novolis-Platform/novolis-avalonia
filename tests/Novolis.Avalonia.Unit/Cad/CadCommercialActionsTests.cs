@@ -181,6 +181,15 @@ public sealed class CadCommercialActionsTests
                 Mode = "iso",
                 Path = path,
             });
+            if (!result.Ok && !OperatingSystem.IsWindows() && SilkCaptureUnavailable(result.Message))
+            {
+                Skip.Test("Silk headless capture needs a GL context: " + result.Message);
+                return;
+            }
+
+            if (!result.Ok)
+                throw new InvalidOperationException(result.Message ?? "Silk selection render failed.");
+
             await Assert.That(result.Ok).IsTrue();
             await Assert.That(File.Exists(path)).IsTrue();
             await Assert.That(new FileInfo(path).Length).IsGreaterThan(80);
@@ -259,5 +268,20 @@ public sealed class CadCommercialActionsTests
     private static void TryDelete(string root)
     {
         try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+    }
+
+    private static bool SilkCaptureUnavailable(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return false;
+        return message.Contains("GLFW", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("OpenGL", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("GLX", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("EGL", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("DISPLAY", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("Unable to create", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("Failed to create", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("headless", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("Silk offscreen capture failed", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -218,9 +218,15 @@ public static class CadExchangeActions
     private static string? Prop(CadCommandDto command, string key) =>
         command.Properties is not null && command.Properties.TryGetValue(key, out var value) ? value : null;
 
+    private static string? ViewName(string? value)
+    {
+        var name = value?.Trim().ToLowerInvariant();
+        return name is "front" or "back" or "right" or "left" or "top" or "bottom" or "iso" ? name : null;
+    }
+
     private static CadView? ParseView(CadCommandDto command)
     {
-        var name = (command.Kind ?? command.Mode ?? command.Prompt)?.Trim().ToLowerInvariant();
+        var name = ViewName(command.Mode) ?? ViewName(command.Prompt) ?? ViewName(command.Kind);
         if (string.IsNullOrWhiteSpace(name))
             return null;
         return name switch
