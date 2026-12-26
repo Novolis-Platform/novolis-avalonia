@@ -15,13 +15,16 @@ internal static class CadDraft3DBoxGridPainter
         float gridStep,
         IPen floorMinor,
         IPen floorMajor,
-        IPen vertPen)
+        IPen vertPen,
+        bool volume = true)
     {
         var step = MathF.Max(0.05f, gridStep);
         var y0 = elev;
         var y1 = elev + MathF.Max(step * 4f, MathF.Min(12f, extent * 0.45f));
 
         DrawFloorGrid(context, vp, size, extent, step, y0, floorMinor, floorMajor);
+        if (!volume)
+            return;
         DrawVerticalPosts(context, vp, size, extent, step, y0, y1, vertPen);
         DrawTopRing(context, vp, size, extent, y1, vertPen);
     }

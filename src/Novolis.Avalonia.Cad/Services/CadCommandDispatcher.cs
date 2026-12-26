@@ -80,7 +80,8 @@ public sealed class CadCommandDispatcher
                 "redo" => Do(() => _bus.Redo()),
                 "delete" => DeleteSelection(),
                 "fit" => Do(() => FitRequested?.Invoke()),
-                "save" => Do(() => SaveRequested?.Invoke()),
+                "save" => "Save() or Save(path).",
+                "open" => "Open(path).",
                 "dump" or "dumpall" or "dumpmodel" or "dumpui" => Do(() => DumpArtifactsRequested?.Invoke()),
                 "bridgescene" or "bridge" => ExecSession(CadSessionActionIds.BridgeScene),
                 "snap" => "Snap(on|off) or Snap(true|false).",
@@ -88,12 +89,20 @@ public sealed class CadCommandDispatcher
                 "exportscene" => "ExportScene(path) writes .nov3djson.",
                 "level" or "elevation" or "zlevel" => "Level(y) sets drawing elevation (world Y).",
                 "box" => "Box(w,h,d) or Box(x,y,z,w,h,d).",
+                "cylinder" => "Cylinder(r,h), Cylinder(x,y,z,r,h), or Cylinder(x,y,z,r,h,ax,ay,az).",
+                "normal" or "cylindernormal" => "Normal(ax,ay,az) sets the selected cylinder axis.",
+                "door" => "Door(x1,y1,z1,x2,y2,z2[, height]) adds a swinging door.",
+                "hatch" => "Hatch(x1,y1,z1,x2,y2,z2[, height]) adds a double-leaf hatch.",
+                "swing" => "Swing(percent[, leaf]) opens the selected door or hatch.",
                 "extrude" or "extrudeprofile" => "Extrude(points…, height) or Extrude(height) on a rect selection.",
                 "sketch" => ExecSession(CadSessionActionIds.AddSketch),
                 "hole" => ExecSession(CadSessionActionIds.Hole),
                 "revolve" => ExecSession(CadSessionActionIds.Revolve),
                 "fillet" => ExecSession(CadSessionActionIds.Fillet),
                 "chamfer" => ExecSession(CadSessionActionIds.Chamfer),
+                "sweep" => ExecSession(CadSessionActionIds.Sweep),
+                "loft" => ExecSession(CadSessionActionIds.Loft),
+                "shell" => ExecSession(CadSessionActionIds.Shell),
                 "cut" or "extrudecut" => ExecSession(CadSessionActionIds.ExtrudeCut),
                 "material" or "setmaterial" => "Material(name) or SetMaterial(name) on selection.",
                 "workspace" or "setworkspace" => "Workspace(cad|modeling|preview).",
@@ -112,6 +121,10 @@ public sealed class CadCommandDispatcher
             "dimension" or "dim" => AddDimension(call),
             "box" => AddBox(call),
             "cylinder" => AddCylinder(call),
+            "normal" or "cylindernormal" => SetCylinderNormal(call),
+            "door" => AddDoor(call, french: false),
+            "hatch" => AddDoor(call, french: true),
+            "swing" => SwingDoor(call),
             "sphere" => AddSphere(call),
             "move" => Move(call),
             "level" or "elevation" or "zlevel" => SetLevel(call),
@@ -124,14 +137,15 @@ public sealed class CadCommandDispatcher
             "workspace" or "setworkspace" => SessionWorkspace(CadSessionActionIds.SetWorkspace, call),
             "studio" or "setstudioworkspace" => SessionWorkspace(CadSessionActionIds.SetStudioWorkspace, call),
             "tool" or "settool" => SessionTool(call),
-            "save" => Do(() => SaveRequested?.Invoke()),
+            "save" => SaveToPath(call),
+            "open" => OpenFromPath(call),
             "dump" or "dumpall" or "dumpmodel" or "dumpui" => Do(() => DumpArtifactsRequested?.Invoke()),
             "delete" => DeleteSelection(),
             "undo" => Do(() => _bus.Undo()),
             "redo" => Do(() => _bus.Redo()),
             "fit" => Do(() => FitRequested?.Invoke()),
             "point" or "pt" or "vec" or "xyz" => "Point is a nested constructor, e.g. Line(Point(0,1), Point(1,1)).",
-            _ => SessionForward(call) ?? $"Unknown command '{call.Name}'.",
+            _ => SessionForward(call),
         };
     }
 
@@ -478,6 +492,40 @@ public sealed class CadCommandDispatcher
         }));
     }
 
+    private string? SaveToPath(FunctionCall call)
+    {
+        if (call.Arguments.Count == 0)
+        {
+            SaveRequested?.Invoke();
+            return null;
+        }
+
+        if (SessionExecute is null)
+            return "Save requires session Execute.";
+        if (call.Arguments.Count != 1)
+            return "Save() or Save(path).";
+        var path = call.Arguments[0].Text ?? call.Arguments[0].Raw;
+        return SessionResult(SessionExecute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Save,
+            Path = path,
+        }));
+    }
+
+    private string? OpenFromPath(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Open requires session Execute.";
+        if (call.Arguments.Count != 1)
+            return "Open(path).";
+        var path = call.Arguments[0].Text ?? call.Arguments[0].Raw;
+        return SessionResult(SessionExecute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Open,
+            Path = path,
+        }));
+    }
+
     private string? ExportScene(FunctionCall call)
     {
         if (SessionExecute is null)
@@ -582,7 +630,7 @@ public sealed class CadCommandDispatcher
     private string? SessionForward(FunctionCall call)
     {
         if (SessionExecute is null)
-            return null;
+            return $"Unknown command '{call.Name}'.";
 
         var dto = new CadCommandDto { ActionId = call.Name.ToLowerInvariant() };
         if (call.Arguments.Count > 0)
@@ -601,13 +649,31 @@ public sealed class CadCommandDispatcher
                     dto.Workspace = call.Arguments[i].Text ?? raw;
                     dto.Tool = call.Arguments[i].Text ?? raw;
                     dto.Prompt = call.Arguments[i].Text ?? raw;
+                    dto.Mode = call.Arguments[i].Text ?? raw;
                 }
+            }
+
+            if (call.Arguments.Count >= 3
+                && call.Arguments[0].Number is { } x
+                && call.Arguments[1].Number is { } y
+                && call.Arguments[2].Number is { } z)
+            {
+                dto.Properties["x"] = Fmt(x);
+                dto.Properties["y"] = Fmt(y);
+                dto.Properties["z"] = Fmt(z);
+            }
+
+            if (call.Arguments.Count == 2
+                && call.Arguments[0].Text is { Length: > 0 } field
+                && call.Arguments[1].Number is { } value)
+            {
+                dto.Properties[field] = Fmt(value);
             }
         }
 
         var result = SessionExecute(dto);
         if (!result.Ok && string.Equals(result.ErrorCode, "unknownAction", StringComparison.OrdinalIgnoreCase))
-            return null;
+            return $"Unknown command '{call.Name}'.";
         return SessionResult(result);
     }
 
@@ -629,25 +695,29 @@ public sealed class CadCommandDispatcher
         {
             if (!RequireNumbers(call, 3, out var n, out var err))
                 return err;
-            _bus.Execute(new AddEntityCommand(new CadEntity
+            var box = new CadEntity
             {
                 Name = NextName("Box"),
                 Kind = "box",
                 Center = CadVec.Xyz(0, (float)n[1] * 0.5f, 0),
                 HalfExtents = [(float)n[0] * 0.5f, (float)n[1] * 0.5f, (float)n[2] * 0.5f],
-            }));
+            };
+            _bus.Execute(new AddEntityCommand(box));
+            _session.SelectEntities([box.Id]);
             return null;
         }
 
         if (!RequireNumbers(call, 6, out var m, out var err6))
             return err6;
-        _bus.Execute(new AddEntityCommand(new CadEntity
+        var placed = new CadEntity
         {
             Name = NextName("Box"),
             Kind = "box",
             Center = CadVec.Xyz((float)m[0], (float)m[1], (float)m[2]),
             HalfExtents = [(float)m[3] * 0.5f, (float)m[4] * 0.5f, (float)m[5] * 0.5f],
-        }));
+        };
+        _bus.Execute(new AddEntityCommand(placed));
+        _session.SelectEntities([placed.Id]);
         return null;
     }
 
@@ -657,33 +727,154 @@ public sealed class CadCommandDispatcher
         {
             if (!RequireNumbers(call, 2, out var n, out var err))
                 return err;
-            _bus.Execute(new AddEntityCommand(new CadEntity
+            var upright = new CadEntity
             {
                 Name = NextName("Cylinder"),
                 Kind = "cylinder",
                 Center = CadVec.Xyz(0, (float)n[1] * 0.5f, 0),
                 Radius = (float)n[0],
                 Height = (float)n[1],
-            }));
+            };
+            _bus.Execute(new AddEntityCommand(upright));
+            _session.SelectEntities([upright.Id]);
             return null;
         }
 
-        if (call.Arguments.Count == 5)
+        if (call.Arguments.Count is 5 or 8)
         {
-            if (!RequireNumbers(call, 5, out var n, out var err))
+            if (!RequireNumbers(call, call.Arguments.Count, out var n, out var err))
                 return err;
-            _bus.Execute(new AddEntityCommand(new CadEntity
+            var placed = new CadEntity
             {
                 Name = NextName("Cylinder"),
                 Kind = "cylinder",
                 Center = CadVec.Xyz((float)n[0], (float)n[1], (float)n[2]),
                 Radius = (float)n[3],
                 Height = (float)n[4],
-            }));
+            };
+            if (call.Arguments.Count == 8)
+                placed.Normal = CadVec.Xyz((float)n[5], (float)n[6], (float)n[7]);
+            _bus.Execute(new AddEntityCommand(placed));
+            _session.SelectEntities([placed.Id]);
             return null;
         }
 
-        return "Cylinder(r,h) or Cylinder(x,y,z,r,h).";
+        return "Cylinder(r,h), Cylinder(x,y,z,r,h), or Cylinder(x,y,z,r,h,ax,ay,az).";
+    }
+
+    private string? SetCylinderNormal(FunctionCall call)
+    {
+        if (!RequireNumbers(call, 3, out var n, out var err))
+            return err;
+        if (_session.SelectedId is null)
+            return "Nothing selected.";
+        var entity = _session.Document.Entities.FirstOrDefault(e => e.Id == _session.SelectedId.Value);
+        if (entity is null || entity.Kind != "cylinder")
+            return "Select a cylinder.";
+        var axis = new Vector3((float)n[0], (float)n[1], (float)n[2]);
+        if (axis.LengthSquared() < 1e-10f)
+            return "Normal(ax,ay,az) needs a non-zero axis.";
+        axis = Vector3.Normalize(axis);
+        var before = entity.Normal is { Length: >= 3 } prev ? (float[])prev.Clone() : null;
+        var next = CadVec.From(axis);
+        _bus.Execute(new MutateEntityFieldsCommand(
+            entity.Id,
+            "Set cylinder axis",
+            e => e.Normal = next,
+            e => e.Normal = before is null ? null : (float[])before.Clone()));
+        return null;
+    }
+
+    private string? AddDoor(FunctionCall call, bool french)
+    {
+        if (call.Arguments.Count is not (6 or 7))
+            return french
+                ? "Hatch(x1,y1,z1,x2,y2,z2[, height])."
+                : "Door(x1,y1,z1,x2,y2,z2[, height]).";
+        if (!RequireNumbers(call, call.Arguments.Count, out var n, out var err))
+            return err;
+        var a = new Vector3((float)n[0], (float)n[1], (float)n[2]);
+        var b = new Vector3((float)n[3], (float)n[4], (float)n[5]);
+        var height = call.Arguments.Count == 7 ? (float)n[6] : 2.1f;
+        var door = french
+            ? CadDoors.French(NextName("Hatch"), a, b, height)
+            : CadDoors.Classic(NextName("Door"), a, b, height);
+        if (french)
+        {
+            door.OpeningType = "hatch";
+            door.Tags = ["opening", "hatch", "door"];
+        }
+
+        _bus.Execute(new AddEntityCommand(door));
+        _session.SelectEntities([door.Id]);
+        return null;
+    }
+
+    private string? SwingDoor(FunctionCall call)
+    {
+        if (call.Arguments.Count is not (1 or 2))
+            return "Swing(percent[, leaf]).";
+        if (!RequireNumbers(call, call.Arguments.Count, out var n, out var err))
+            return err;
+        if (_session.SelectedId is null)
+            return "Nothing selected.";
+        var entity = _session.Document.Entities.FirstOrDefault(e => e.Id == _session.SelectedId.Value);
+        if (entity is null || !CadDoors.IsDoor(entity))
+            return "Select a door or hatch.";
+        var before = entity.Leaves?.Select(item => item.Swing.Degrees).ToArray();
+        var beforePercent = entity.Leaves?.Select(item => item.Swing.Percent).ToArray();
+        try
+        {
+            if (call.Arguments.Count == 2)
+                CadDoors.SetOpenPercent(entity, (float)n[0], (int)n[1]);
+            else if (entity.Leaves is { Count: > 0 })
+            {
+                for (var i = 0; i < entity.Leaves.Count; i++)
+                    CadDoors.SetOpenPercent(entity, (float)n[0], i);
+            }
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+
+        var after = entity.Leaves?.Select(item => item.Swing.Degrees).ToArray();
+        var afterPercent = entity.Leaves?.Select(item => item.Swing.Percent).ToArray();
+        if (entity.Leaves is { Count: > 0 } && before is not null && after is not null
+            && beforePercent is not null && afterPercent is not null)
+        {
+            for (var i = 0; i < entity.Leaves.Count; i++)
+            {
+                entity.Leaves[i].Swing.Degrees = before[i];
+                entity.Leaves[i].Swing.Percent = beforePercent[i];
+            }
+
+            _bus.Execute(new MutateEntityFieldsCommand(
+                entity.Id,
+                "Swing door",
+                e =>
+                {
+                    if (e.Leaves is null)
+                        return;
+                    for (var i = 0; i < e.Leaves.Count && i < after.Length; i++)
+                    {
+                        e.Leaves[i].Swing.Degrees = after[i];
+                        e.Leaves[i].Swing.Percent = afterPercent[i];
+                    }
+                },
+                e =>
+                {
+                    if (e.Leaves is null)
+                        return;
+                    for (var i = 0; i < e.Leaves.Count && i < before.Length; i++)
+                    {
+                        e.Leaves[i].Swing.Degrees = before[i];
+                        e.Leaves[i].Swing.Percent = beforePercent[i];
+                    }
+                }));
+        }
+
+        return null;
     }
 
     private string? AddSphere(FunctionCall call)
@@ -692,25 +883,29 @@ public sealed class CadCommandDispatcher
         {
             if (!RequireNumbers(call, 1, out var n, out var err))
                 return err;
-            _bus.Execute(new AddEntityCommand(new CadEntity
+            var upright = new CadEntity
             {
                 Name = NextName("Sphere"),
                 Kind = "sphere",
                 Center = CadVec.Xyz(0, (float)n[0], 0),
                 Radius = (float)n[0],
-            }));
+            };
+            _bus.Execute(new AddEntityCommand(upright));
+            _session.SelectEntities([upright.Id]);
             return null;
         }
 
         if (!RequireNumbers(call, 4, out var m, out var err4))
             return err4;
-        _bus.Execute(new AddEntityCommand(new CadEntity
+        var placed = new CadEntity
         {
             Name = NextName("Sphere"),
             Kind = "sphere",
             Center = CadVec.Xyz((float)m[0], (float)m[1], (float)m[2]),
             Radius = (float)m[3],
-        }));
+        };
+        _bus.Execute(new AddEntityCommand(placed));
+        _session.SelectEntities([placed.Id]);
         return null;
     }
 

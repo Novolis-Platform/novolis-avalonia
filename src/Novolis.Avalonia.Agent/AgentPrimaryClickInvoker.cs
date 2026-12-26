@@ -16,6 +16,8 @@ internal static class AgentPrimaryClickInvoker
             return;
         if (TryRaiseMenuClick(target))
             return;
+        if (TrySelectTreeItem(target))
+            return;
         target.Focus();
     }
 
@@ -47,7 +49,35 @@ internal static class AgentPrimaryClickInvoker
     {
         if (target is not MenuItem menu)
             return false;
+        if (menu.ItemCount > 0)
+        {
+            CloseSiblingMenus(menu);
+            menu.IsSubMenuOpen = true;
+            return true;
+        }
+
         menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         return true;
+    }
+
+    static bool TrySelectTreeItem(Control target)
+    {
+        if (target is not TreeViewItem item)
+            return false;
+        item.IsSelected = true;
+        item.Focus();
+        item.BringIntoView();
+        return true;
+    }
+
+    static void CloseSiblingMenus(MenuItem menu)
+    {
+        if (menu.Parent is not ItemsControl parent)
+            return;
+        foreach (var sibling in parent.Items.OfType<MenuItem>())
+        {
+            if (!ReferenceEquals(sibling, menu))
+                sibling.IsSubMenuOpen = false;
+        }
     }
 }

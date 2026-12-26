@@ -57,8 +57,8 @@ public sealed class CadModelRenderer
     public void Fit()
     {
         var (center, radius) = EntityBounds.Compute(_session.Document);
-        _orbit.Target = center + new Vector3(0, System.Math.Max(0.5f, radius * 0.15f), 0);
-        _orbit.Distance = System.Math.Clamp(System.Math.Max(6f, radius * 2.8f), _orbit.MinDistance, _orbit.MaxDistance);
+        _orbit.Target = center + new Vector3(0, System.Math.Max(0.2f, radius * 0.08f), 0);
+        _orbit.Distance = System.Math.Clamp(System.Math.Max(2.4f, radius * 3.6f), _orbit.MinDistance, _orbit.MaxDistance);
     }
 
     public void ApplyDocumentCamera()
@@ -182,7 +182,7 @@ public sealed class CadModelRenderer
         if (kind is "boolean" or "weld" or "optimize" or "bridge" or "arrayinstance" or "instance"
             or "symmetry" or "clone" or "connect" or "split" or "meshfromsolid" or "group"
             or "material" or "light" or "camera" or "extrude" or "revolve" or "hole"
-            or "fillet" or "chamfer" or "sketchrelation")
+            or "fillet" or "chamfer" or "sweep" or "loft" or "shell" or "sketchrelation")
             return true;
 
         return _settings.Settings.IsolateLevel
@@ -371,14 +371,21 @@ public sealed class CadModelRenderer
         }
     }
 
-    private static void DrawModelCylinder(CadEntity entity, Color baseColor) =>
-        World.DrawCylinder(
-            CadVec.To(entity.Center!) - new Vector3(0, entity.Height * 0.5f, 0),
-            entity.Radius,
-            entity.Radius,
-            entity.Height,
-            24,
-            baseColor);
+    private static void DrawModelCylinder(CadEntity entity, Color baseColor)
+    {
+        var mesh = CadSolidTessellator.TryTessellate(entity);
+        if (mesh is null)
+            return;
+        for (var i = 0; i < mesh.Indices.Count; i += 3)
+        {
+            var a = mesh.Vertices[mesh.Indices[i]];
+            var b = mesh.Vertices[mesh.Indices[i + 1]];
+            var c = mesh.Vertices[mesh.Indices[i + 2]];
+            World.DrawLine(a, b, baseColor);
+            World.DrawLine(b, c, baseColor);
+            World.DrawLine(c, a, baseColor);
+        }
+    }
 
     private static void DrawModelStoredMesh(CadEntity entity, Color baseColor)
     {
@@ -396,8 +403,18 @@ public sealed class CadModelRenderer
 
     private Color ResolveColor(CadEntity entity, bool selected)
     {
-        if (selected)
-            return Selected;
+        var color = ResolveBaseColor(entity);
+        if (!selected)
+            return color;
+        return Color.FromArgb(
+            255,
+            (color.R + Selected.R) / 2,
+            (color.G + Selected.G) / 2,
+            (color.B + Selected.B) / 2);
+    }
+
+    private Color ResolveBaseColor(CadEntity entity)
+    {
         if (!string.IsNullOrWhiteSpace(entity.Material) || entity.ShapeId is not null || entity.Color is { Length: >= 3 })
         {
             var albedo = CadMaterialShade.Normalize(CadMaterialLibrary.For(_session.Document).Resolve(entity).Albedo);

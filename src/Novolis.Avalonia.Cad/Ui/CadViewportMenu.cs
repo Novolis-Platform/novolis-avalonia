@@ -9,7 +9,7 @@ internal static class CadViewportMenu
     public static ContextMenu Build(CadDocumentSession session, CadSessionService? service, Guid? hitId)
     {
         if (hitId is { } id)
-            session.SetSelection(id, additive: session.SelectedIds.Contains(id));
+            session.SetSelection(id, additive: session.IsSelected(id));
 
         var menu = new ContextMenu();
         menu.Items.Add(Item("Isolate", () => service?.Execute(new CadCommandDto

@@ -8,6 +8,17 @@ internal static class CadSessionDrawSubjectScenario
 {
     internal static async Task RunAsync(CadDocumentSession doc, CadSessionService cad, string root)
     {
+        if (doc.Document.Entities.Count == 0)
+        {
+            doc.Document.Entities.Add(new Novolis.Cad.Primitives.CadEntity
+            {
+                Name = "Seed",
+                Kind = "line",
+                A = [0f, 0f, 0f],
+                B = [1f, 0f, 0f],
+            });
+        }
+
         var entityId = doc.Document.Entities[0].Id;
         var hierarchy = new CadHierarchyRegistry { RootId = "DOC" };
         hierarchy.RegisterAssembly(new CadHierarchyAssembly(AssemblyId.Of("DOC"), "Document"));

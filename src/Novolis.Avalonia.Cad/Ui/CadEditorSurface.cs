@@ -36,6 +36,7 @@ public sealed class CadEditorSurface : Panel
         SelectionModeBar = new CadSelectionModeBar();
         ToolStrip = new CadToolStrip();
         SceneTree = new CadSceneTree(session);
+        FeatureTimeline = new CadFeatureTimeline(session);
         PropertyPanel = new CadPropertyPanel(session);
 
         DraftViewport = new CadDraftViewport(session, settings, dispatcher, bus, tools);
@@ -57,6 +58,15 @@ public sealed class CadEditorSurface : Panel
         };
         ToolStrip.ToolRequested += id => ToolRequested?.Invoke(id);
         SceneTree.RenameRequested += () => PropertyPanel.FocusName();
+        FeatureTimeline.FeatureSelected += id =>
+        {
+            PropertyPanel.Refresh();
+            var entity = session.Document.Entities.FirstOrDefault(candidate => candidate.Id == id);
+            if (entity is null)
+                return;
+            DraftViewport.Frame(entity);
+            Draft3DViewport.Frame(entity);
+        };
         SceneTree.EntitiesSelected += ids =>
         {
             PropertyPanel.Refresh();
@@ -105,6 +115,8 @@ public sealed class CadEditorSurface : Panel
     public CadToolStrip ToolStrip { get; }
 
     public CadSceneTree SceneTree { get; }
+
+    public CadFeatureTimeline FeatureTimeline { get; }
 
     public CadPropertyPanel PropertyPanel { get; }
 

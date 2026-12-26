@@ -10,7 +10,7 @@ internal static class CadMannequinActions
 {
     public static CadCommandResultDto Add(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
-        var pose = ParsePose(Prop(command, "pose") ?? command.Mode);
+        var pose = ParsePose(Prop(command, "pose") ?? command.Mode ?? command.Prompt);
         var height = PropFloat(command, "height", CadMannequin.DefaultHeightMeters);
         var ground = command.Center is { Length: >= 3 } ? CadVec.To(command.Center) : Vector3.Zero;
         var yaw = PropFloat(command, "yaw", 0f);
@@ -18,7 +18,7 @@ internal static class CadMannequinActions
         if (Prop(command, "express") is { } text)
             CadMannequinAuthoring.ApplyText(figure, text);
         bus.Execute(new AddEntityCommand(figure));
-        document.SelectedId = figure.Id;
+        document.SetSelection(figure.Id);
         return Ok(CadSessionActionIds.AddMannequin, $"Mannequin {figure.Name}", [figure.Id.ToString()]);
     }
 
@@ -27,7 +27,7 @@ internal static class CadMannequinActions
         var figure = Resolve(document, command);
         if (figure is null)
             return Fail(CadSessionActionIds.PoseMannequin, "Select a mannequin.", "noSelection");
-        var pose = ParsePose(Prop(command, "pose") ?? command.Mode ?? "stand");
+        var pose = ParsePose(Prop(command, "pose") ?? command.Mode ?? command.Prompt ?? "stand");
         CadMannequinAuthoring.ApplyPose(figure, pose);
         if (Prop(command, "express") is { } text)
             CadMannequinAuthoring.ApplyText(figure, text);

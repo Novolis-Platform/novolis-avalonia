@@ -5,7 +5,7 @@ public static class CadDraftDisplayModeParser
 {
     public static bool TryParse(string? value, out CadDraftDisplayMode mode)
     {
-        mode = CadDraftDisplayMode.ShadedEdges;
+        mode = CadDraftDisplayMode.Shaded;
         if (string.IsNullOrWhiteSpace(value))
             return false;
 

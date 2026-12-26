@@ -15,7 +15,9 @@ internal static class AgentGlPngCapture
         var frames = new List<(Control Control, byte[] Png)>();
         foreach (var visual in root.GetSelfAndVisualDescendants())
         {
-            if (visual is not Control control)
+            if (visual is not Control control || !IsShown(control))
+                continue;
+            if (control.Bounds.Width < 2 || control.Bounds.Height < 2)
                 continue;
             if (!TryReadFramePng(control, out var png) || png is null)
                 continue;
@@ -97,14 +99,53 @@ internal static class AgentGlPngCapture
         return pixelSize;
     }
 
+    static bool IsShown(Visual visual)
+    {
+        for (Visual? current = visual; current is not null; current = current.GetVisualParent())
+        {
+            if (!current.IsVisible || current.Opacity <= 0)
+                return false;
+        }
+
+        return true;
+    }
+
     static bool TryReadFramePng(Control control, out byte[]? png)
     {
         png = null;
         var method = control.GetType().GetMethod("TryGetLastFramePng", BindingFlags.Instance | BindingFlags.Public);
-        if (method is null || method.ReturnType != typeof(byte[]))
+        if (method is not null && method.ReturnType == typeof(byte[]))
+        {
+            png = method.Invoke(control, null) as byte[];
+            if (png is { Length: > 0 })
+                return true;
+        }
+
+        if (!control.GetType().Name.Contains("Viewport", StringComparison.Ordinal))
             return false;
-        png = method.Invoke(control, null) as byte[];
+        png = RenderControlPng(control);
         return png is { Length: > 0 };
+    }
+
+    static byte[]? RenderControlPng(Control control)
+    {
+        try
+        {
+            control.UpdateLayout();
+            var w = Math.Max(1, (int)Math.Ceiling(control.Bounds.Width));
+            var h = Math.Max(1, (int)Math.Ceiling(control.Bounds.Height));
+            if (w < 2 || h < 2)
+                return null;
+            using var bitmap = new RenderTargetBitmap(new PixelSize(w, h), new Vector(96, 96));
+            bitmap.Render(control);
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, PngBitmapEncoderOptions.Default);
+            return stream.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     static (int W, int H) ScaledBounds(Control control, int? maxWidth)

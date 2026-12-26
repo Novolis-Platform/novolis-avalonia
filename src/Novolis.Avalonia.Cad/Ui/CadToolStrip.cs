@@ -81,6 +81,9 @@ public sealed class CadToolStrip : StackPanel
                 ("hole", "Hole"),
                 ("fillet", "Fillet"),
                 ("chamfer", "Chamfer"),
+                ("sweep", "Sweep"),
+                ("loft", "Loft"),
+                ("shell", "Shell"),
             ],
         };
 }

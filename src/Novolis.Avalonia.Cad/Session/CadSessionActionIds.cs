@@ -60,6 +60,9 @@ public static class CadSessionActionIds
     public const string Hole = "hole";
     public const string Fillet = "fillet";
     public const string Chamfer = "chamfer";
+    public const string Sweep = "sweep";
+    public const string Loft = "loft";
+    public const string Shell = "shell";
     public const string SetFeatureSize = "setfeaturesize";
     public const string SolveSketch = "solvesketch";
     public const string AddMannequin = "addmannequin";
@@ -70,6 +73,7 @@ public static class CadSessionActionIds
     public const string CommitWorkingSet = "commitworkingset";
     public const string SetWorkingSpace = "setworkingspace";
     public const string LeaveWorkingSet = "leaveworkingset";
+    public const string IncludeSupport = "includesupport";
     public const string FrameSelection = "frameselection";
     public const string Rename = "rename";
     public const string Hide = "hide";
@@ -79,6 +83,7 @@ public static class CadSessionActionIds
     public const string SetSpace = "setspace";
     public const string SetLevel = "setlevel";
     public const string SetPose = "setpose";
+    public const string SetCylinderNormal = "setcylindernormal";
     public const string SetStandardView = "setstandardview";
     public const string SetDisplayMode = "setdisplaymode";
     public const string Measure = "measure";
@@ -87,6 +92,9 @@ public static class CadSessionActionIds
     public const string ExportStep = "exportstep";
     public const string ExportDxf = "exportdxf";
     public const string ImportDxf = "importdxf";
+    public const string ImportStl = "importstl";
+    public const string ImportObj = "importobj";
+    public const string ImportStep = "importstep";
     public const string ExportShadedPng = "exportshadedpng";
     public const string ExportContactSheet = "exportcontactsheet";
     public const string ExportSvg = "exportsvg";
@@ -95,4 +103,9 @@ public static class CadSessionActionIds
     public const string RenderStill = "renderstill";
     public const string ListMaterials = "listmaterials";
     public const string SetMaterialFinish = "setmaterialfinish";
+    public const string Slope = "slope";
+    public const string Column = "column";
+    public const string SetSliceTop = "setslicetop";
+    public const string RenderCurrentView = "rendercurrentview";
+    public const string SetOrbit = "setorbit";
 }

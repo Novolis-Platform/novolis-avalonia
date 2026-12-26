@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.VisualTree;
 using Novolis.Avalonia.Agent.Protocol;
 using Novolis.Avalonia.Agent.Protocol.Dto;
 
@@ -55,6 +56,7 @@ internal static class AgentQuery
         if (target is null)
             return new UiItemsResponseDto(request.RequestId, false, $"Control not found: {request.ControlId}", request.ControlId, null, null, Array.Empty<UiItemDto>());
 
+        target = UnwrapItemsHost(target);
         return target switch
         {
             ListBox list => ItemsFromSelecting(list, request, "listbox"),
@@ -94,5 +96,13 @@ internal static class AgentQuery
 
         return new UiItemsResponseDto(
             request.RequestId, true, null, request.ControlId, "tabcontrol", tabs.SelectedIndex, items);
+    }
+
+    static Control UnwrapItemsHost(Control target)
+    {
+        if (target is ListBox or ComboBox or TabControl)
+            return target;
+        return target.GetVisualDescendants().OfType<Control>().FirstOrDefault(child => child is ListBox or ComboBox or TabControl)
+            ?? target;
     }
 }

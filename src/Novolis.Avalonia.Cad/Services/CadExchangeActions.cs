@@ -126,6 +126,61 @@ public static class CadExchangeActions
             $"Imported {imported.WallCount} walls, {imported.SpaceCount} spaces, {imported.OpeningCount} openings.");
     }
 
+    public static CadCommandResultDto ImportStl(CadDocumentSession document, CadCommandDto command) =>
+        ImportMeshFile(CadSessionActionIds.ImportStl, document, command, path =>
+        {
+            var mesh = CadStlReader.Read(path);
+            return [new CadNamedMesh(Path.GetFileNameWithoutExtension(path), mesh.Vertices, mesh.Indices)];
+        });
+
+    public static CadCommandResultDto ImportObj(CadDocumentSession document, CadCommandDto command) =>
+        ImportMeshFile(CadSessionActionIds.ImportObj, document, command, CadObjReader.Read);
+
+    public static CadCommandResultDto ImportStep(CadDocumentSession document, CadCommandDto command) =>
+        ImportMeshFile(CadSessionActionIds.ImportStep, document, command, CadStepReader.Read);
+
+    private static CadCommandResultDto ImportMeshFile(
+        string actionId,
+        CadDocumentSession document,
+        CadCommandDto command,
+        Func<string, IReadOnlyList<CadNamedMesh>> read)
+    {
+        if (string.IsNullOrWhiteSpace(command.Path) || !File.Exists(command.Path))
+            return Fail(actionId, "Mesh path required / missing.", "badPath");
+
+        var meshes = read(command.Path);
+        if (meshes.Count == 0)
+            return Fail(actionId, "File has no mesh.", "empty");
+
+        var layerId = CadVec.EnsureDefaultLayer(document.Document);
+        var added = 0;
+        foreach (var mesh in meshes)
+        {
+            document.Document.Entities.Add(new CadEntity
+            {
+                Name = UniqueName(document.Document, mesh.Name),
+                Kind = "mesh",
+                MeshVertices = mesh.Vertices.Select(CadVec.From).ToList(),
+                MeshIndices = mesh.Indices.ToList(),
+                LayerId = layerId,
+            });
+            added++;
+        }
+
+        document.MarkDirty();
+        return Ok(actionId, added == 1 ? "Imported 1 mesh." : $"Imported {added} meshes.");
+    }
+
+    private static string UniqueName(CadDocument document, string name)
+    {
+        var stem = string.IsNullOrWhiteSpace(name) ? "mesh" : name;
+        var candidate = stem;
+        var n = 2;
+        while (document.Entities.Any(entity => string.Equals(entity.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+            candidate = stem + "-" + n++;
+        return candidate;
+    }
+
     public static CadCommandResultDto Measure(CadDocumentSession document)
     {
         var ids = document.SelectedIds.Count > 0

@@ -284,6 +284,9 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.Hole => CadFeatureActions.Hole(_bus, _document, command),
             CadSessionActionIds.Fillet => CadFeatureActions.Fillet(_bus, _document, command),
             CadSessionActionIds.Chamfer => CadFeatureActions.Chamfer(_bus, _document, command),
+            CadSessionActionIds.Sweep => CadFeatureActions.Sweep(_bus, _document, command),
+            CadSessionActionIds.Loft => CadFeatureActions.Loft(_bus, _document, command),
+            CadSessionActionIds.Shell => CadFeatureActions.Shell(_bus, _document, command),
             CadSessionActionIds.SetFeatureSize => CadFeatureActions.SetFeatureSize(_bus, _document, command),
             CadSessionActionIds.SolveSketch => CadFeatureActions.SolveSketch(_document, command),
             CadSessionActionIds.AddMannequin => CadMannequinActions.Add(_bus, _document, command),
@@ -294,12 +297,13 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.AddCircle => AttachSketch(CadDraftingActions.AddCircle(_bus, command)),
             CadSessionActionIds.AddRect => AttachSketch(CadDraftingActions.AddRect(_bus, command)),
             CadSessionActionIds.AddSpline => AttachSketch(CadDraftingActions.AddSpline(_bus, command)),
-            CadSessionActionIds.AddBox => CadDraftingActions.AddBox(_bus, command),
+            CadSessionActionIds.AddBox => CadDraftingActions.AddBox(_bus, _document, command),
             CadSessionActionIds.IsolateSubgraph => IsolateSubgraph(command),
             CadSessionActionIds.IsolateSpace => IsolateSpace(command),
             CadSessionActionIds.CommitWorkingSet => CommitWorkingSet(),
             CadSessionActionIds.SetWorkingSpace => SetWorkingSpace(command),
             CadSessionActionIds.LeaveWorkingSet => LeaveWorkingSet(),
+            CadSessionActionIds.IncludeSupport => IncludeSupport(),
             CadSessionActionIds.FrameSelection => FrameSelection(),
             CadSessionActionIds.Rename => CadObjectActions.Rename(_bus, _document, command),
             CadSessionActionIds.Hide => CadObjectActions.SetVisible(_bus, _document, command, visible: false),
@@ -309,6 +313,7 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.SetSpace => CadObjectActions.SetSpace(_bus, _document, command),
             CadSessionActionIds.SetLevel => CadObjectActions.SetLevel(_bus, _document, command),
             CadSessionActionIds.SetPose => CadObjectActions.SetPose(_bus, _document, command),
+            CadSessionActionIds.SetCylinderNormal => CadObjectActions.SetCylinderNormal(_bus, _document, command),
             CadSessionActionIds.SetStandardView => SetStandardView(command),
             CadSessionActionIds.SetDisplayMode => SetDisplayMode(command),
             CadSessionActionIds.Measure => CadExchangeActions.Measure(_document),
@@ -317,12 +322,20 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.ExportStep => CadExchangeActions.ExportStep(_document, command),
             CadSessionActionIds.ExportDxf => CadExchangeActions.ExportDxf(_document, command),
             CadSessionActionIds.ImportDxf => ImportDxf(command),
+            CadSessionActionIds.ImportStl => ImportMesh(CadSessionActionIds.ImportStl, command),
+            CadSessionActionIds.ImportObj => ImportMesh(CadSessionActionIds.ImportObj, command),
+            CadSessionActionIds.ImportStep => ImportMesh(CadSessionActionIds.ImportStep, command),
             CadSessionActionIds.ExportShadedPng => CadExchangeActions.ExportShadedPng(_document, command),
             CadSessionActionIds.ExportContactSheet => CadExchangeActions.ExportContactSheet(_document, command),
             CadSessionActionIds.ExportSvg => CadExchangeActions.ExportSvg(_document, command),
             CadSessionActionIds.ExportCycles => CadExchangeActions.ExportCycles(_document, command),
             CadSessionActionIds.RenderStill => RenderStill(command),
             CadSessionActionIds.SetIsolateLevel => SetIsolateLevel(command),
+            CadSessionActionIds.Slope => SlopeSelection(),
+            CadSessionActionIds.Column => ColumnSelection(),
+            CadSessionActionIds.SetSliceTop => SetSliceTop(command),
+            CadSessionActionIds.RenderCurrentView => RenderCurrentView(command),
+            CadSessionActionIds.SetOrbit => SetOrbit(command),
             _ => Fail(id, $"Unknown action '{id}'.", "unknownAction"),
         };
     }
@@ -452,6 +465,103 @@ public sealed class CadSessionService : ICadSession
         return Ok(CadSessionActionIds.LeaveWorkingSet, "Left the working set without committing.");
     }
 
+    private CadCommandResultDto IncludeSupport()
+    {
+        if (!_document.InWorkingSet)
+            return Fail(CadSessionActionIds.IncludeSupport, "No working set is open.", "noWorkingSet");
+        try
+        {
+            var added = _document.IncludeSupports();
+            FitHandler?.Invoke();
+            Editor?.Fit();
+            return Ok(CadSessionActionIds.IncludeSupport, $"Added {added} supporting solid{(added == 1 ? "" : "s")}. {WorkingSetMessage()}");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail(CadSessionActionIds.IncludeSupport, ex.Message, "noSupport");
+        }
+    }
+
+    private CadCommandResultDto SlopeSelection()
+    {
+        var ids = _document.SelectedIds.Count > 0
+            ? _document.SelectedIds.ToArray()
+            : _document.SelectedId is { } id ? [id] : [];
+        if (ids.Length == 0)
+            return Fail(CadSessionActionIds.Slope, "Select one or more solids to slope.", "noSelection");
+        try
+        {
+            var host = CadSolidReshape.Slope(_document.Document, ids);
+            _document.SetSelection(host);
+            _document.MarkDirty();
+            Editor?.Fit();
+            return Ok(CadSessionActionIds.Slope, "Sloped the selected solids.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail(CadSessionActionIds.Slope, ex.Message, "badSelection");
+        }
+    }
+
+    private CadCommandResultDto ColumnSelection()
+    {
+        if (_document.SelectedId is not { } id)
+            return Fail(CadSessionActionIds.Column, "Select a solid to turn into a column.", "noSelection");
+        try
+        {
+            CadSolidReshape.Column(_document.Document, id);
+            _document.MarkDirty();
+            Editor?.Fit();
+            return Ok(CadSessionActionIds.Column, "Turned the selected solid into a column.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail(CadSessionActionIds.Column, ex.Message, "badSelection");
+        }
+    }
+
+    private CadCommandResultDto SetSliceTop(CadCommandDto command)
+    {
+        if (command.Snap == false || string.Equals(command.Mode, "off", StringComparison.OrdinalIgnoreCase))
+        {
+            _document.SliceTopY = null;
+            Editor?.Draft3DViewport.InvalidateVisual();
+            return Ok(CadSessionActionIds.SetSliceTop, "Slice top off.");
+        }
+
+        var elevation = command.Elevation
+                        ?? SliceElevationForView(_document.Document)
+                        ?? (_settings.Settings.DrawElevation + 2.4f);
+        _document.SliceTopY = elevation;
+        Editor?.Draft3DViewport.InvalidateVisual();
+        return Ok(CadSessionActionIds.SetSliceTop, $"Sliced top at {elevation:0.###} m.");
+    }
+
+    private static float? SliceElevationForView(CadDocument document)
+    {
+        return CadDocumentHierarchy.SliceElevation(document)
+               ?? CadDocumentHierarchy.SliceThroughModel(document);
+    }
+
+    private CadCommandResultDto RenderCurrentView(CadCommandDto command)
+    {
+        var viewport = Editor?.Draft3DViewport;
+        if (viewport is null)
+            return Fail(CadSessionActionIds.RenderCurrentView, "No Draft 3D viewport.", "noViewport");
+
+        var path = command.Path;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            var root = Path.GetDirectoryName(_document.DocumentPath) ?? _settings.WorkspacePath;
+            path = CadViewportExporter.AllocatePath(root, "current-view");
+        }
+
+        var ok = InvokeOnUi(() => CadViewportExporter.TryExportPlanPng(viewport, path!));
+        return ok
+            ? Ok(CadSessionActionIds.RenderCurrentView, path!, [path!])
+            : Fail(CadSessionActionIds.RenderCurrentView, "Could not capture the current view.", "capture");
+    }
+
     private CadCommandResultDto SetStandardView(CadCommandDto command)
     {
         var name = command.Kind ?? command.Mode ?? command.Prompt;
@@ -461,6 +571,24 @@ public sealed class CadSessionService : ICadSession
             return Fail(CadSessionActionIds.SetStandardView, "No Draft 3D viewport is attached.", "noEditor");
         Editor.SetStandardView(view);
         return Ok(CadSessionActionIds.SetStandardView, $"View {view}.");
+    }
+
+    private CadCommandResultDto SetOrbit(CadCommandDto command)
+    {
+        if (Editor is null)
+            return Fail(CadSessionActionIds.SetOrbit, "No Draft 3D viewport is attached.", "noEditor");
+        if (!TryOrbitValue(command, "yaw", out var yaw) || !TryOrbitValue(command, "pitch", out var pitch))
+            return Fail(CadSessionActionIds.SetOrbit, "Provide yaw and pitch in radians.", "badArgs");
+        Editor.Draft3DViewport.SetOrbit(yaw, pitch);
+        return Ok(CadSessionActionIds.SetOrbit, $"Orbit yaw {yaw:0.###} pitch {pitch:0.###}.");
+    }
+
+    private static bool TryOrbitValue(CadCommandDto command, string key, out float value)
+    {
+        value = 0f;
+        return command.Properties is not null
+               && command.Properties.TryGetValue(key, out var raw)
+               && float.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value);
     }
 
     private CadCommandResultDto SetDisplayMode(CadCommandDto command)
@@ -516,6 +644,23 @@ public sealed class CadSessionService : ICadSession
         return result;
     }
 
+    private CadCommandResultDto ImportMesh(string actionId, CadCommandDto command)
+    {
+        var result = actionId switch
+        {
+            CadSessionActionIds.ImportStl => CadExchangeActions.ImportStl(_document, command),
+            CadSessionActionIds.ImportObj => CadExchangeActions.ImportObj(_document, command),
+            _ => CadExchangeActions.ImportStep(_document, command),
+        };
+        if (result.Ok)
+        {
+            FitHandler?.Invoke();
+            Editor?.Fit();
+        }
+
+        return result;
+    }
+
     private CadCommandResultDto FrameSelection()
     {
         if (Editor is not null)
@@ -539,6 +684,29 @@ public sealed class CadSessionService : ICadSession
         var additive = command.Properties is not null
                        && command.Properties.TryGetValue("additive", out var a)
                        && string.Equals(a, "true", StringComparison.OrdinalIgnoreCase);
+        if (command.MemberIds is { Length: > 0 })
+        {
+            _document.SelectEntities(command.MemberIds);
+            return Ok(CadSessionActionIds.Select, $"Selected {command.MemberIds.Length}.");
+        }
+
+        if (command.EntityId is null)
+        {
+            var name = (command.Prompt ?? command.Kind ?? "").Trim();
+            if (name.Length > 0)
+            {
+                var matches = _document.Document.Entities
+                    .Where(entity => string.Equals(entity.Name, name, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (matches.Count == 0)
+                    return Fail(CadSessionActionIds.Select, $"No object named '{name}'.", "badName");
+                if (matches.Count > 1)
+                    return Fail(CadSessionActionIds.Select, $"Object name '{name}' is ambiguous.", "ambiguousName");
+                _document.SetSelection(matches[0].Id, additive);
+                return Ok(CadSessionActionIds.Select, $"Selected {matches[0].Name}.");
+            }
+        }
+
         _document.SetSelection(command.EntityId, additive);
         return Ok(CadSessionActionIds.Select, command.EntityId is null ? "Cleared selection." : $"Selected {command.EntityId}.");
     }
@@ -738,7 +906,7 @@ public sealed class CadSessionService : ICadSession
 
     private CadCommandResultDto ActLight(CadCommandDto command)
     {
-        var id = CadModelingActions.AddLight(_bus, command.EntityId ?? _document.SelectedId);
+        var id = CadModelingActions.AddLight(_bus, command.EntityId);
         return Ok(CadSessionActionIds.AddLight, $"Light {id}.");
     }
 
@@ -984,18 +1152,27 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.Hole, "Hole", true),
         A(CadSessionActionIds.Fillet, "Fillet", true),
         A(CadSessionActionIds.Chamfer, "Chamfer", true),
+        A(CadSessionActionIds.Sweep, "Sweep", true),
+        A(CadSessionActionIds.Loft, "Loft", true),
+        A(CadSessionActionIds.Shell, "Shell", true),
         A(CadSessionActionIds.SetFeatureSize, "Set feature size", _document.SelectedId is not null, "Nothing selected"),
         A(CadSessionActionIds.SolveSketch, "Solve sketch", true),
         A(CadSessionActionIds.AddMannequin, "Add mannequin", true),
         A(CadSessionActionIds.PoseMannequin, "Pose mannequin", true),
         A(CadSessionActionIds.RigMannequin, "Rig mannequin", true),
-        A(CadSessionActionIds.IsolateSubgraph, "Isolate subgraph", _document.SelectedId is not null && !_document.InWorkingSet, "Select a subgraph"),
+        A(CadSessionActionIds.IsolateSubgraph, "Isolate subgraph", _document.SelectedId is not null, "Select a subgraph"),
         A(CadSessionActionIds.IsolateSpace, "Isolate space",
-            !_document.InWorkingSet && !string.IsNullOrWhiteSpace(_document.SelectedSpaceName),
-            _document.InWorkingSet ? "Already in a working set" : "Select a space or a member of a named space"),
+            !string.IsNullOrWhiteSpace(_document.SelectedSpaceName),
+            "Select a space or a member of a named space"),
+        A(CadSessionActionIds.Slope, "Slope selection", _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Select solids"),
+        A(CadSessionActionIds.Column, "Column selection", _document.SelectedId is not null, "Select a solid"),
+        A(CadSessionActionIds.SetSliceTop, "Slice top", true),
+        A(CadSessionActionIds.RenderCurrentView, "Render current view", true),
+        A(CadSessionActionIds.SetOrbit, "Set Draft 3D orbit yaw and pitch", true),
         A(CadSessionActionIds.CommitWorkingSet, "Commit working set", _document.InWorkingSet, "No working set"),
         A(CadSessionActionIds.SetWorkingSpace, "Set working space (local|document)", _document.InWorkingSet, "No working set"),
         A(CadSessionActionIds.LeaveWorkingSet, "Leave working set", _document.InWorkingSet, "No working set"),
+        A(CadSessionActionIds.IncludeSupport, "Include support", _document.InWorkingSet, "No working set"),
         A(CadSessionActionIds.FrameSelection, "Frame selection",
             _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.Rename, "Rename selection",
@@ -1014,6 +1191,8 @@ public sealed class CadSessionService : ICadSession
             _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.SetPose, "Set placement of selection",
             _document.SelectedId is not null, "Nothing selected"),
+        A(CadSessionActionIds.SetCylinderNormal, "Set cylinder axis",
+            _document.SelectedEntity?.Kind == "cylinder", "Select a cylinder"),
         A(CadSessionActionIds.SetStandardView, "Set standard view (iso|top|bottom|front|back|left|right)", true),
         A(CadSessionActionIds.SetDisplayMode, "Set Draft 3D display (wire|hidden|shaded|shadededges)", true),
         A(CadSessionActionIds.Measure, "Measure selection size or center distance",
@@ -1023,6 +1202,9 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.ExportStep, "Export STEP", true),
         A(CadSessionActionIds.ExportDxf, "Export DXF", true),
         A(CadSessionActionIds.ImportDxf, "Import DXF", true),
+        A(CadSessionActionIds.ImportStl, "Import STL", true),
+        A(CadSessionActionIds.ImportObj, "Import OBJ", true),
+        A(CadSessionActionIds.ImportStep, "Import STEP", true),
         A(CadSessionActionIds.ExportShadedPng, "Export shaded PNG", true),
         A(CadSessionActionIds.ExportContactSheet, "Export contact sheet PNG", true),
         A(CadSessionActionIds.ExportSvg, "Export shaded SVG", true),

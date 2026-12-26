@@ -14,10 +14,34 @@ public sealed class CadDocumentSession
 
     public bool IsDirty { get; private set; }
 
-    public Guid? SelectedId { get; set; }
+    private Guid? _selectedId;
+
+    public Guid? SelectedId
+    {
+        get => _selectedId;
+        set
+        {
+            _selectedId = value;
+            if (value is null)
+            {
+                ClearSelectionIds();
+                return;
+            }
+
+            if (_selectedLookup.Contains(value.Value))
+                return;
+
+            ClearSelectionIds();
+            AddSelectionId(value.Value);
+        }
+    }
 
     /// <summary>Ordered multi-selection (Connect, Bridge). First entry mirrors <see cref="SelectedId"/> when set.</summary>
     public List<Guid> SelectedIds { get; } = [];
+
+    private readonly HashSet<Guid> _selectedLookup = [];
+
+    public bool IsSelected(Guid id) => _selectedLookup.Contains(id);
 
     /// <summary>Optional semantic assembly/part hierarchy for the active document.</summary>
     public CadHierarchyRegistry? Hierarchy { get; private set; }
@@ -32,15 +56,25 @@ public sealed class CadDocumentSession
 
     public event Action? Changed;
 
-    private CadDocument? _parentDocument;
-    private string? _parentPath;
-    private bool _parentDirty;
+    private readonly Stack<WorkingSetFrame> _workingSets = new();
 
-    public bool InWorkingSet => _parentDocument is not null;
+    public bool InWorkingSet => _workingSets.Count > 0;
 
-    public CadDocument? ParentDocument => _parentDocument;
+    public int WorkingSetDepth => _workingSets.Count;
 
-    public string? ParentPath => _parentPath;
+    public CadDocument? ParentDocument => _workingSets.Count == 0 ? null : _workingSets.Peek().Document;
+
+    public string? ParentPath => _workingSets.Count == 0 ? null : _workingSets.Peek().Path;
+
+    public float? SliceTopY
+    {
+        get => _settings.Settings.SliceTopY;
+        set
+        {
+            _settings.Settings.SliceTopY = value;
+            Notify();
+        }
+    }
 
     public CadDocumentSession(CadEditorSettings settings)
     {
@@ -91,7 +125,7 @@ public sealed class CadDocumentSession
         ApplyStackedPlanElevation();
         DocumentPath = _settings.DocumentPath;
         SelectedId = null;
-        SelectedIds.Clear();
+        ClearSelectionIds();
         IsDirty = true;
         Notify();
     }
@@ -106,7 +140,7 @@ public sealed class CadDocumentSession
         DocumentPath = path;
         _settings.Settings.LastDocumentPath = path;
         SelectedId = null;
-        SelectedIds.Clear();
+        ClearSelectionIds();
         IsDirty = false;
         Notify();
     }
@@ -128,7 +162,7 @@ public sealed class CadDocumentSession
         CadMaterialLibrary.For(Document);
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
-        SelectedIds.Clear();
+        ClearSelectionIds();
         BindDocumentHierarchy();
         ApplyStackedPlanElevation();
         IsDirty = markDirty;
@@ -139,18 +173,12 @@ public sealed class CadDocumentSession
     {
         if (SelectedIds.Count == 0 && SelectedId is null)
             throw new InvalidOperationException("Select an assembly, part, or space member first.");
-        if (InWorkingSet)
-            throw new InvalidOperationException("Commit the current working set before isolating another subgraph.");
-
         var seeds = SelectedIds.Count > 0 ? SelectedIds.ToArray() : [SelectedId!.Value];
         EnterWorkingSet(seeds, local, spaceName: null, related: true);
     }
 
     public void IsolateSpace(string? spaceName = null, bool local = true)
     {
-        if (InWorkingSet)
-            throw new InvalidOperationException("Commit the current working set before isolating a space.");
-
         var name = string.IsNullOrWhiteSpace(spaceName) ? SpaceNameOfSelection() : spaceName.Trim();
         if (string.IsNullOrWhiteSpace(name))
             throw new InvalidOperationException("Select a space or a member of a named space first.");
@@ -161,35 +189,38 @@ public sealed class CadDocumentSession
         if (spaces.Count > 1)
             throw new InvalidOperationException($"Space name '{name}' is ambiguous.");
 
-        var ids = CadClassificationQuery.SelectIds(Document, new CadClassificationFilter { IncludeSpaceNames = [name] });
-        ids.Add(spaces[0].Id);
+        var ids = CadClassification.ContentsOfSpace(Document, spaces[0]);
         EnterWorkingSet(ids, local, name, related: false);
     }
 
     /// <summary>Leave the working set without writing it back to the parent document.</summary>
     public void DiscardWorkingSet()
     {
-        if (_parentDocument is null)
+        if (_workingSets.Count == 0)
             throw new InvalidOperationException("No isolated working set is open.");
 
-        Document = _parentDocument;
-        DocumentPath = _parentPath ?? DocumentPath;
-        ClearWorkingSet();
+        var frame = _workingSets.Pop();
+        Document = frame.Document;
+        DocumentPath = frame.Path;
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
-        SelectedIds.Clear();
+        ClearSelectionIds();
         BindDocumentHierarchy();
-        ApplyStackedPlanElevation();
-        IsDirty = _parentDirty;
+        if (InWorkingSet)
+            ApplyWorkingSetElevation();
+        else
+            ApplyStackedPlanElevation();
+        IsDirty = frame.Dirty;
         Notify();
     }
 
     public void CommitWorkingSet(bool restoreParent = true)
     {
-        if (_parentDocument is null)
+        if (_workingSets.Count == 0)
             throw new InvalidOperationException("No isolated working set is open.");
 
-        CadWorkFrame.Commit(_parentDocument, Document);
+        var frame = _workingSets.Peek();
+        CadWorkFrame.Commit(frame.Document, Document);
         if (!restoreParent)
         {
             IsDirty = true;
@@ -197,14 +228,17 @@ public sealed class CadDocumentSession
             return;
         }
 
-        Document = _parentDocument;
-        DocumentPath = _parentPath ?? DocumentPath;
-        ClearWorkingSet();
+        _workingSets.Pop();
+        Document = frame.Document;
+        DocumentPath = frame.Path;
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
-        SelectedIds.Clear();
+        ClearSelectionIds();
         BindDocumentHierarchy();
-        ApplyStackedPlanElevation();
+        if (InWorkingSet)
+            ApplyWorkingSetElevation();
+        else
+            ApplyStackedPlanElevation();
         IsDirty = true;
         Notify();
     }
@@ -219,6 +253,23 @@ public sealed class CadDocumentSession
         Notify();
     }
 
+    /// <summary>Add the parent solids the open working set stands on, without leaving the parent document.</summary>
+    public int IncludeSupports()
+    {
+        if (_workingSets.Count == 0)
+            throw new InvalidOperationException("No isolated working set is open.");
+
+        var added = CadWorkFrame.IncludeSupports(_workingSets.Peek().Document, Document);
+        if (added == 0)
+            throw new InvalidOperationException("No supporting solids to add.");
+
+        BindDocumentHierarchy();
+        ApplyWorkingSetElevation();
+        IsDirty = true;
+        Notify();
+        return added;
+    }
+
     public void Save() => SaveTo(DocumentPath);
 
     public void SaveTo(string path)
@@ -229,13 +280,13 @@ public sealed class CadDocumentSession
 
         if (InWorkingSet)
         {
-            var parentPath = Path.GetFullPath(_parentPath ?? DocumentPath);
+            var root = RootFrame();
+            var parentPath = Path.GetFullPath(root.Path);
             var requested = Path.GetFullPath(path);
             if (string.Equals(parentPath, requested, StringComparison.OrdinalIgnoreCase))
             {
-                CommitWorkingSet(restoreParent: false);
-                SaveDocument(_parentDocument!, parentPath);
-                DocumentPath = parentPath;
+                FlushWorkingSetsToRoot();
+                SaveDocument(root.Document, parentPath);
                 _settings.Settings.LastDocumentPath = parentPath;
                 IsDirty = false;
                 Notify();
@@ -266,13 +317,10 @@ public sealed class CadDocumentSession
     public void SetSelection(Guid? id, bool additive = false)
     {
         if (!additive)
-            SelectedIds.Clear();
-        SelectedId = id;
+            ClearSelectionIds();
         if (id is { } g)
-        {
-            if (!SelectedIds.Contains(g))
-                SelectedIds.Add(g);
-        }
+            AddSelectionId(g);
+        SelectedId = id;
 
         Notify();
     }
@@ -336,27 +384,34 @@ public sealed class CadDocumentSession
     public void SelectEntities(IEnumerable<Guid> ids)
     {
         ArgumentNullException.ThrowIfNull(ids);
-        SelectedIds.Clear();
+        ClearSelectionIds();
         foreach (var id in ids)
-        {
-            if (SelectedIds.Contains(id))
-                continue;
-            SelectedIds.Add(id);
-        }
+            AddSelectionId(id);
 
         SelectedId = SelectedIds.Count > 0 ? SelectedIds[0] : null;
+        Notify();
+    }
+
+    private void ClearSelectionIds()
+    {
+        SelectedIds.Clear();
+        _selectedLookup.Clear();
+    }
+
+    private void AddSelectionId(Guid id)
+    {
+        if (_selectedLookup.Add(id))
+            SelectedIds.Add(id);
     }
 
     private void EnterWorkingSet(IEnumerable<Guid> seeds, bool local, string? spaceName, bool related)
     {
         var isolated = CadWorkFrame.Isolate(Document, seeds, spaceName ?? SelectedEntity?.Name, local, origin: null, spaceName, related);
-        _parentDirty = IsDirty;
-        _parentDocument = Document;
-        _parentPath = DocumentPath;
+        _workingSets.Push(new WorkingSetFrame(Document, DocumentPath, IsDirty));
         Document = isolated;
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
-        SelectedIds.Clear();
+        ClearSelectionIds();
         BindDocumentHierarchy();
         ApplyWorkingSetElevation();
         IsDirty = true;
@@ -365,25 +420,30 @@ public sealed class CadDocumentSession
 
     private void LeaveWorkingSet(bool saveIfDirty)
     {
-        if (_parentDocument is null)
-            return;
-        if (saveIfDirty && IsDirty)
+        while (_workingSets.Count > 0)
         {
-            CadWorkFrame.Commit(_parentDocument, Document);
-            SaveDocument(_parentDocument, _parentPath ?? DocumentPath);
+            if (saveIfDirty && IsDirty)
+                CommitWorkingSet();
+            else
+                DiscardWorkingSet();
         }
-
-        Document = _parentDocument;
-        DocumentPath = _parentPath ?? DocumentPath;
-        ClearWorkingSet();
-        ApplyStackedPlanElevation();
     }
 
-    private void ClearWorkingSet()
+    private WorkingSetFrame RootFrame()
     {
-        _parentDocument = null;
-        _parentPath = null;
+        var frames = _workingSets.ToArray();
+        return frames[^1];
     }
+
+    private void FlushWorkingSetsToRoot()
+    {
+        var frames = _workingSets.ToArray();
+        CadWorkFrame.Commit(frames[0].Document, Document);
+        for (var i = 0; i < frames.Length - 1; i++)
+            CadWorkFrame.Commit(frames[i + 1].Document, frames[i].Document);
+    }
+
+    private sealed record WorkingSetFrame(CadDocument Document, string Path, bool Dirty);
 
     public string? SelectedSpaceName => SpaceNameOfSelection();
 
@@ -413,7 +473,7 @@ public sealed class CadDocumentSession
         var now = DateTime.UtcNow.ToString("O");
         var doc = new CadDocument
         {
-            Name = "Starter sketch",
+            Name = "Untitled",
             CreatedAt = now,
             ModifiedAt = now,
             Layers =
@@ -427,27 +487,6 @@ public sealed class CadDocumentSession
                 },
             ],
         };
-
-        doc.Entities.Add(new CadEntity
-        {
-            Name = "Baseline",
-            Kind = "line",
-            LayerId = layerId,
-            A = CadVec.Xz(0, -2),
-            B = CadVec.Xz(0, 2),
-            Color = [0.7f, 0.75f, 0.9f],
-            Style = new CadStyle { Linetype = "Continuous", LineWeightMm = 0.25f },
-        });
-        doc.Entities.Add(new CadEntity
-        {
-            Name = "Origin circle",
-            Kind = "circle",
-            LayerId = layerId,
-            Center = CadVec.Xz(0, 0),
-            Radius = 1f,
-            Normal = [0f, 1f, 0f],
-            Color = [0.55f, 0.8f, 0.7f],
-        });
         return doc;
     }
 }

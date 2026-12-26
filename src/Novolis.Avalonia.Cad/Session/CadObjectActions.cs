@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Cad.Primitives;
@@ -159,6 +160,32 @@ internal static class CadObjectActions
 
         bus.Execute(new MoveEntitiesCommand(ids, dx, dy, dz));
         return Ok(CadSessionActionIds.SetPose, $"Moved to {x:0.###}, {y:0.###}, {z:0.###}.");
+    }
+
+    public static CadCommandResultDto SetCylinderNormal(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
+    {
+        var ids = Selection(document, command);
+        if (ids.Count != 1)
+            return Fail(CadSessionActionIds.SetCylinderNormal, "Select one cylinder.", "noSelection");
+        var entity = document.Document.Entities.FirstOrDefault(candidate => candidate.Id == ids[0]);
+        if (entity is null || entity.Kind != "cylinder")
+            return Fail(CadSessionActionIds.SetCylinderNormal, "Select a cylinder.", "badEntity");
+        if (!TryFloat(command, "x", 0f, out var x)
+            || !TryFloat(command, "y", 1f, out var y)
+            || !TryFloat(command, "z", 0f, out var z))
+            return Fail(CadSessionActionIds.SetCylinderNormal, "Type axis X, Y, and Z.", "badAxis");
+        var axis = new Vector3(x, y, z);
+        if (axis.LengthSquared() < 1e-10f)
+            return Fail(CadSessionActionIds.SetCylinderNormal, "Axis must be non-zero.", "badAxis");
+        axis = Vector3.Normalize(axis);
+        var before = entity.Normal is { Length: >= 3 } prev ? (float[])prev.Clone() : null;
+        var next = CadVec.From(axis);
+        bus.Execute(new MutateEntityFieldsCommand(
+            entity.Id,
+            "Set cylinder axis",
+            e => e.Normal = next,
+            e => e.Normal = before is null ? null : (float[])before.Clone()));
+        return Ok(CadSessionActionIds.SetCylinderNormal, $"Axis {axis.X:0.###}, {axis.Y:0.###}, {axis.Z:0.###}.");
     }
 
     public static List<Guid> Selection(CadDocumentSession document, CadCommandDto command)

@@ -290,6 +290,26 @@ public sealed class CadPropertyPanel : UserControl
             PlaceholderText = material is null ? "Mixed materials" : "Material",
             IsEditable = true,
         };
+        picker.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<string>((name, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return new TextBlock { Text = name };
+            return new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    new CadMaterialSphere
+                    {
+                        Width = 22,
+                        Height = 22,
+                        Material = CadMaterialSphere.Resolve(_document.Document, name),
+                    },
+                    new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 },
+                },
+            };
+        });
         picker.SelectionChanged += (_, _) =>
         {
             if (_editing || _binding || picker.SelectedItem is not string name || string.IsNullOrWhiteSpace(name))
@@ -308,14 +328,11 @@ public sealed class CadPropertyPanel : UserControl
         var resolved = selected
             .Select(entity => CadMaterialLibrary.For(_document.Document).Resolve(entity))
             .ToArray();
-        var swatch = new Border
+        var swatch = new CadMaterialSphere
         {
-            Width = 18,
-            Height = 18,
-            CornerRadius = new CornerRadius(3),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(160, 168, 180)),
-            BorderThickness = new Thickness(1),
-            Background = SwatchBrush(resolved),
+            Width = 28,
+            Height = 28,
+            Material = resolved.Length > 0 ? resolved[0] : new CadResolvedMaterial(),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 6, 0),
         };
@@ -419,6 +436,35 @@ public sealed class CadPropertyPanel : UserControl
         {
             Size("Diameter", "diameter", entity.Radius * 2f);
             Size(kind is "hole" ? "Depth" : "Height", "height", entity.Height);
+            if (kind is "cylinder")
+            {
+                var axis = CadCylinderAxis.Of(entity);
+                var ax = Field(axis.X.ToString("0.###", CultureInfo.InvariantCulture));
+                var ay = Field(axis.Y.ToString("0.###", CultureInfo.InvariantCulture));
+                var az = Field(axis.Z.ToString("0.###", CultureInfo.InvariantCulture));
+                void ApplyAxis()
+                {
+                    Execute(CadSessionActionIds.SetCylinderNormal, properties: new Dictionary<string, string>
+                    {
+                        ["x"] = ax.Text ?? "",
+                        ["y"] = ay.Text ?? "",
+                        ["z"] = az.Text ?? "",
+                    });
+                }
+
+                BindApply(ax, _ => ApplyAxis());
+                BindApply(ay, _ => ApplyAxis());
+                BindApply(az, _ => ApplyAxis());
+                _body.Children.Add(Label("Axis"));
+                _body.Children.Add(TripleRow(("X", ax), ("Y", ay), ("Z", az)));
+            }
+        }
+        else if (kind is "cone")
+        {
+            Size("Diameter", "diameter", entity.Radius * 2f);
+            Size("Height", "height", entity.Height);
+            if (entity.RadiusTop > 0f)
+                _body.Children.Add(Hint($"Top diameter {entity.RadiusTop * 2f:0.###} m"));
         }
         else if (kind is "sphere" or "fillet")
             Size("Radius", "radius", entity.Radius);
@@ -426,6 +472,10 @@ public sealed class CadPropertyPanel : UserControl
             Size("Depth", "height", entity.Height);
         else if (kind is "chamfer")
             Size("Distance", "thickness", entity.Thickness);
+        else if (kind is "shell")
+            Size("Thickness", "thickness", entity.Thickness);
+        else if (kind is "revolve")
+            Size("Angle", "height", entity.Height);
         else if (kind is "dimension" && entity.Value > 0f)
             Size("Value", "value", entity.Value);
         else if (kind is "sketch")

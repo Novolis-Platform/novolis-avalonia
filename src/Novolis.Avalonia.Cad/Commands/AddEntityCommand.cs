@@ -16,7 +16,7 @@ public sealed class AddEntityCommand : ICadCommand
         _entity.WithLayer(session.Document);
         if (session.Document.Entities.All(e => e.Id != _entity.Id))
             session.Document.Entities.Add(_entity);
-        session.SelectedId = _entity.Id;
+        session.SetSelection(_entity.Id);
     }
 
     public void Undo(CadDocumentSession session)

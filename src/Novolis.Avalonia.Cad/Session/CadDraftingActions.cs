@@ -350,7 +350,7 @@ internal static class CadDraftingActions
         return Ok(CadSessionActionIds.AddSpline, $"Spline {entity.Id}", [entity.Id.ToString()]);
     }
 
-    public static CadCommandResultDto AddBox(CadCommandBus bus, CadCommandDto command)
+    public static CadCommandResultDto AddBox(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
         var center = command.Center ?? [0f, 0.5f, 0f];
         var he = command.Spacing ?? [0.5f, 0.5f, 0.5f];
@@ -364,6 +364,7 @@ internal static class CadDraftingActions
             HalfExtents = he,
         };
         bus.Execute(new AddEntityCommand(entity));
+        document.SelectEntities([entity.Id]);
         return Ok(CadSessionActionIds.AddBox, $"Box {entity.Id}", [entity.Id.ToString()]);
     }
 

@@ -259,7 +259,7 @@ public sealed class CadDraftViewport : Control
 
         if (modifiers.HasFlag(KeyModifiers.Control))
         {
-            if (_session.SelectedIds.Contains(id.Value))
+            if (_session.IsSelected(id.Value))
             {
                 var remaining = _session.SelectedIds.Where(selected => selected != id.Value).ToList();
                 _session.SelectEntities(remaining);
@@ -510,7 +510,7 @@ public sealed class CadDraftViewport : Control
     }
 
     private bool IsSelected(CadEntity entity) =>
-        entity.Id == _session.SelectedId || _session.SelectedIds.Contains(entity.Id);
+        _session.IsSelected(entity.Id);
 
     private void DrawPlanLineEntity(DrawingContext context, IPen pen, CadEntity entity) =>
         context.DrawLine(pen, WorldToScreen(CadVec.To(entity.A!)), WorldToScreen(CadVec.To(entity.B!)));

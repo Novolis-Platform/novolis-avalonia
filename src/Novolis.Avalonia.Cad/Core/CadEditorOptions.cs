@@ -31,5 +31,8 @@ public sealed class CadEditorOptions
     public string AxisLock { get; set; } = "none";
 
     /// <summary>Draft 3D display: <c>wire</c>, <c>hidden</c>, <c>shaded</c>, or <c>shadededges</c>.</summary>
-    public string DisplayMode { get; set; } = "shadededges";
+    public string DisplayMode { get; set; } = "shaded";
+
+    /// <summary>Hide geometry whose lowest point is at or above this world Y. Null shows the full model.</summary>
+    public float? SliceTopY { get; set; }
 }

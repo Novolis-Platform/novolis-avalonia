@@ -52,7 +52,7 @@ public static class CadSceneGraph
         {
             "group" => CadSceneNodeCategory.Group,
             "boolean" or "symmetry" or "arrayinstance" or "instance" or "clone" or "connect" or "split"
-                or "extrude" or "revolve" or "sweep" or "fillet" or "chamfer" or "hole"
+                or "extrude" or "revolve" or "sweep" or "loft" or "shell" or "fillet" or "chamfer" or "hole"
                 or "sketchrelation" => CadSceneNodeCategory.Generator,
             "meshfromsolid" => CadSceneNodeCategory.MeshFromSolid,
             "weld" or "optimize" or "bridge" or "inset" or "faceextrude" or "subdivide" or "smooth"

@@ -124,8 +124,8 @@ public sealed class CadSessionServiceExtendedTests
             });
             await Assert.That(addedBox.Ok).IsTrue();
 
-            await Assert.That(doc.Document.Entities.Count(e => e.Kind == "line")).IsGreaterThanOrEqualTo(2);
-            await Assert.That(doc.Document.Entities.Count(e => e.Kind == "circle")).IsGreaterThanOrEqualTo(2);
+            await Assert.That(doc.Document.Entities.Count(e => e.Kind == "line")).IsGreaterThanOrEqualTo(1);
+            await Assert.That(doc.Document.Entities.Count(e => e.Kind == "circle")).IsGreaterThanOrEqualTo(1);
             await Assert.That(doc.Document.Entities.Any(e => e.Kind == "box")).IsTrue();
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { /* ignore */ } }
@@ -309,6 +309,8 @@ public sealed class CadSessionServiceExtendedTests
         var (doc, _, cad) = Create(out var root);
         try
         {
+            doc.Document.Entities.Add(new Novolis.Cad.Primitives.CadEntity { Name = "A", Kind = "line", A = [0f, 0f, 0f], B = [1f, 0f, 0f] });
+            doc.Document.Entities.Add(new Novolis.Cad.Primitives.CadEntity { Name = "B", Kind = "line", A = [0f, 0f, 1f], B = [1f, 0f, 1f] });
             var ids = doc.Document.Entities.Take(2).Select(e => e.Id).ToArray();
             cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Select, EntityId = ids[0] });
             cad.Execute(new CadCommandDto

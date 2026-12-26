@@ -82,6 +82,77 @@ public sealed class CadCommandDispatcherExtendedTests
     }
 
     [Test]
+    public async Task TryDispatch_ForwardsRenameAndPoseArguments()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-disp3-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var settings = new CadEditorSettings(root);
+        var doc = new CadDocumentSession(settings);
+        doc.NewDocument();
+        var bus = new CadCommandBus(doc);
+        var dispatcher = new CadCommandDispatcher(doc, bus, settings);
+        _ = new CadSessionService(doc, settings, bus, dispatcher);
+
+        await Assert.That(dispatcher.TryDispatch("Box(0.4,0.2,0.6); Rename(\"Cabin walking plate\"); Material(\"Hull-steel\");")).IsNull();
+        var box = doc.Document.Entities.Last(e => e.Kind == "box");
+        await Assert.That(box.Name).IsEqualTo("Cabin walking plate");
+
+        await Assert.That(dispatcher.TryDispatch("SetPose(1.25, 0.4, -0.8);")).IsNull();
+        await Assert.That(box.Center![0]).IsEqualTo(1.25f);
+        await Assert.That(box.Center![1]).IsEqualTo(0.4f);
+        await Assert.That(box.Center![2]).IsEqualTo(-0.8f);
+
+        var unknown = dispatcher.TryDispatch("NotARealCommand(\"x\")");
+        await Assert.That(unknown).IsEqualTo("Unknown command 'NotARealCommand'.");
+    }
+
+    [Test]
+    public async Task TryDispatch_CylinderSelectsThenRenameAndSelectByName()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-disp4-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var settings = new CadEditorSettings(root);
+        var doc = new CadDocumentSession(settings);
+        doc.NewDocument();
+        var bus = new CadCommandBus(doc);
+        var dispatcher = new CadCommandDispatcher(doc, bus, settings);
+        _ = new CadSessionService(doc, settings, bus, dispatcher);
+
+        await Assert.That(dispatcher.TryDispatch("Box(0,0.2,0,0.4,0.2,0.4); Rename(\"Floor pressure plate\");")).IsNull();
+        await Assert.That(dispatcher.TryDispatch("Cylinder(0,0.4,0,0.05,0.2,1,0,0); Rename(\"Hardpoint pin -1,-1\"); Material(\"Stainless\");")).IsNull();
+        var pin = doc.Document.Entities.Last(e => e.Kind == "cylinder");
+        await Assert.That(pin.Name).IsEqualTo("Hardpoint pin -1,-1");
+        await Assert.That(pin.Normal).IsEquivalentTo(new[] { 1f, 0f, 0f });
+        await Assert.That(doc.SelectedIds).Contains(pin.Id);
+
+        await Assert.That(dispatcher.TryDispatch("Select(\"Floor pressure plate\");")).IsNull();
+        await Assert.That(doc.SelectedEntity!.Name).IsEqualTo("Floor pressure plate");
+    }
+
+    [Test]
+    public async Task TryDispatch_PoseMannequinAndUnparentedLight()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-disp5-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var settings = new CadEditorSettings(root);
+        var doc = new CadDocumentSession(settings);
+        doc.NewDocument();
+        var bus = new CadCommandBus(doc);
+        var dispatcher = new CadCommandDispatcher(doc, bus, settings);
+        _ = new CadSessionService(doc, settings, bus, dispatcher);
+
+        await Assert.That(dispatcher.TryDispatch("Box(0,0.2,0,0.4,0.2,0.4); Rename(\"Seat starboard cushion\");")).IsNull();
+        await Assert.That(dispatcher.TryDispatch("AddLight(); Rename(\"Cabin dome light\");")).IsNull();
+        var light = doc.Document.Entities.Last(e => e.Kind == "light");
+        await Assert.That(light.ParentId).IsNull();
+
+        await Assert.That(dispatcher.TryDispatch("AddMannequin(); Rename(\"Pilot starboard\"); PoseMannequin(\"sit\");")).IsNull();
+        var pilot = doc.Document.Entities.Last(e => e.Kind == "mannequin");
+        await Assert.That(pilot.Name).IsEqualTo("Pilot starboard");
+        await Assert.That(pilot.Mode).IsEqualTo("sit");
+    }
+
+    [Test]
     public async Task TryDispatch_MoveSelectedEntity()
     {
         var (doc, dispatcher) = Create();
@@ -92,6 +163,38 @@ public sealed class CadCommandDispatcherExtendedTests
 
         await Assert.That(dispatcher.TryDispatch("Move(1,0,0)")).IsNull();
         await Assert.That(box.Center![0]).IsEqualTo(before + 1f);
+    }
+
+    [Test]
+    public async Task TryDispatch_NormalOrientsSelectedCylinder()
+    {
+        var (doc, dispatcher) = Create();
+        await Assert.That(dispatcher.TryDispatch("Cylinder(0,0.4,0,0.05,0.2)")).IsNull();
+        await Assert.That(dispatcher.TryDispatch("Normal(1,0,0)")).IsNull();
+        var cylinder = doc.Document.Entities.Last(e => e.Kind == "cylinder");
+        await Assert.That(cylinder.Normal).IsEquivalentTo(new[] { 1f, 0f, 0f });
+    }
+
+    [Test]
+    public async Task TryDispatch_HatchSwingsOpen()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-disp6-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var settings = new CadEditorSettings(root);
+        var doc = new CadDocumentSession(settings);
+        doc.NewDocument();
+        var bus = new CadCommandBus(doc);
+        var dispatcher = new CadCommandDispatcher(doc, bus, settings);
+        _ = new CadSessionService(doc, settings, bus, dispatcher);
+        await Assert.That(dispatcher.TryDispatch("Hatch(-0.6,0.015,-1.83,0.6,0.015,-1.83,1.985); Rename(\"Aft hatch\");")).IsNull();
+        var hatch = doc.Document.Entities.Last(e => e.Kind == "opening");
+        await Assert.That(hatch.Name).IsEqualTo("Aft hatch");
+        await Assert.That(hatch.Leaves!.Count).IsEqualTo(2);
+        await Assert.That(hatch.Properties!["clearWidth"].GetDouble()).IsEqualTo(1.2).Within(0.0001);
+        await Assert.That(hatch.Properties["clearHeight"].GetDouble()).IsEqualTo(1.985).Within(0.0001);
+        await Assert.That(dispatcher.TryDispatch("Swing(100);")).IsNull();
+        await Assert.That(hatch.Leaves[0].Swing.Degrees).IsGreaterThan(0f);
+        await Assert.That(hatch.Leaves[1].Swing.Degrees).IsGreaterThan(0f);
     }
 
     [Test]

@@ -71,6 +71,32 @@ public sealed class CadCommercialActionsTests
     }
 
     [Test]
+    public async Task ImportStep_AddsMetreMeshToTheOpenDocument()
+    {
+        var (doc, cad, root) = Create();
+        try
+        {
+            doc.Document.Entities.Add(new CadEntity
+            {
+                Kind = "box",
+                Name = "Block",
+                Center = [0f, 0.5f, 0f],
+                HalfExtents = [0.2f, 0.1f, 0.05f],
+            });
+            var step = Path.Combine(root, "block.step");
+            var exported = cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.ExportStep, Path = step });
+            await Assert.That(exported.Ok).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(step)).Contains("SI_UNIT($,.METRE.)");
+
+            var imported = cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.ImportStep, Path = step });
+            await Assert.That(imported.Ok).IsTrue();
+            await Assert.That(doc.Document.Entities.Count).IsEqualTo(2);
+            await Assert.That(doc.Document.Entities.Any(entity => entity.Kind == "mesh")).IsTrue();
+        }
+        finally { TryDelete(root); }
+    }
+
+    [Test]
     public async Task JsonAddBox_UsesCenterAndHalfExtents()
     {
         var (doc, cad, root) = Create();

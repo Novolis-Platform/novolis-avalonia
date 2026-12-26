@@ -13,15 +13,35 @@ internal static class AgentTreeWalker
     public static UiTreeNodeDto[] Collect(Window window, bool interactiveOnly)
     {
         var nodes = new List<UiTreeNodeDto>();
-        Walk(window, window, "Window", interactiveOnly, nodes);
+        var seen = new HashSet<Control>();
+        foreach (var root in Roots(window))
+            Walk(window, root, root == window ? "Window" : $"Dialog/{root.Title}", interactiveOnly, nodes, seen);
         return nodes.ToArray();
     }
 
     public static Control? FindById(Window window, string id)
     {
         Control? found = null;
-        WalkFind(window, window, "Window", id, ref found);
+        var seen = new HashSet<Control>();
+        foreach (var root in Roots(window))
+        {
+            WalkFind(window, root, root == window ? "Window" : $"Dialog/{root.Title}", id, ref found, seen);
+            if (found is not null)
+                return found;
+        }
+
         return found;
+    }
+
+    static IEnumerable<Window> Roots(Window window)
+    {
+        yield return window;
+        foreach (var owned in window.OwnedWindows)
+        {
+            yield return owned;
+            foreach (var nested in owned.OwnedWindows)
+                yield return nested;
+        }
     }
 
     public static Control? HitTest(Window window, double x, double y)
@@ -99,9 +119,15 @@ internal static class AgentTreeWalker
         return $"{kind}:{count} {string.Join(" | ", parts)}{more}";
     }
 
-    private static void Walk(Window window, Control control, string path, bool interactiveOnly, List<UiTreeNodeDto> nodes)
+    private static void Walk(
+        Window window,
+        Control control,
+        string path,
+        bool interactiveOnly,
+        List<UiTreeNodeDto> nodes,
+        HashSet<Control> seen)
     {
-        if (AgentProperties.GetIgnore(control))
+        if (!seen.Add(control) || AgentProperties.GetIgnore(control))
             return;
 
         var include = !interactiveOnly || IsInteractive(control) || AgentProperties.GetId(control) is not null;
@@ -127,19 +153,19 @@ internal static class AgentTreeWalker
                 AgentListItemNodesAppender.Append(window, control, id, path, nodes);
         }
 
-        var siblingCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var child in control.GetVisualChildren().OfType<Control>())
-        {
-            var typeName = child.GetType().Name;
-            siblingCounts.TryGetValue(typeName, out var index);
-            siblingCounts[typeName] = index + 1;
-            Walk(window, child, $"{path}/{typeName}[{index}]", interactiveOnly, nodes);
-        }
+        foreach (var (child, childPath) in Children(control, path))
+            Walk(window, child, childPath, interactiveOnly, nodes, seen);
     }
 
-    private static void WalkFind(Window window, Control control, string path, string id, ref Control? found)
+    private static void WalkFind(
+        Window window,
+        Control control,
+        string path,
+        string id,
+        ref Control? found,
+        HashSet<Control> seen)
     {
-        if (found is not null || AgentProperties.GetIgnore(control))
+        if (found is not null || !seen.Add(control) || AgentProperties.GetIgnore(control))
             return;
 
         if (string.Equals(ResolveId(control, path), id, StringComparison.Ordinal))
@@ -148,20 +174,38 @@ internal static class AgentTreeWalker
             return;
         }
 
+        foreach (var (child, childPath) in Children(control, path))
+        {
+            WalkFind(window, child, childPath, id, ref found, seen);
+            if (found is not null)
+                return;
+        }
+    }
+
+    static IEnumerable<(Control Child, string Path)> Children(Control control, string path)
+    {
         var siblingCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var child in control.GetVisualChildren().OfType<Control>())
         {
             var typeName = child.GetType().Name;
             siblingCounts.TryGetValue(typeName, out var index);
             siblingCounts[typeName] = index + 1;
-            WalkFind(window, child, $"{path}/{typeName}[{index}]", id, ref found);
-            if (found is not null)
-                return;
+            yield return (child, $"{path}/{typeName}[{index}]");
+        }
+
+        if (control is not MenuItem menu)
+            yield break;
+
+        var itemIndex = 0;
+        foreach (var item in menu.Items.OfType<Control>())
+        {
+            yield return (item, $"{path}/Items[{itemIndex}]");
+            itemIndex++;
         }
     }
 
     private static bool IsInteractive(Control control) =>
-        control is Button or TextBox or ListBox or CheckBox or ToggleButton or MenuBase or ComboBox
+        control is Button or TextBox or ListBox or CheckBox or ToggleButton or MenuBase or MenuItem or ComboBox
             or TabControl or Slider or NumericUpDown or TabItem;
 
     private static string ResolveId(Control control, string path)
@@ -182,7 +226,8 @@ internal static class AgentTreeWalker
 
     internal static UiBoundsDto GetWindowBounds(Window window, Control control)
     {
-        var topLeft = control.TranslatePoint(new Point(0, 0), window) ?? new Point(0, 0);
+        var host = TopLevel.GetTopLevel(control) as Visual ?? window;
+        var topLeft = control.TranslatePoint(new Point(0, 0), host) ?? new Point(0, 0);
         return new UiBoundsDto(topLeft.X, topLeft.Y, control.Bounds.Width, control.Bounds.Height);
     }
 

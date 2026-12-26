@@ -27,7 +27,7 @@ public sealed class CadPrimitivesAndSessionTests
         });
         await Assert.That(loaded).IsNotNull();
         await Assert.That(loaded!.Format).IsEqualTo("novolis.cad");
-        await Assert.That(loaded.Entities.Count).IsGreaterThan(0);
+        await Assert.That(loaded.Layers.Count).IsGreaterThan(0);
     }
 
     [Test]
@@ -49,7 +49,7 @@ public sealed class CadPrimitivesAndSessionTests
             await Assert.That(result.Ok).IsTrue();
             var snap = cad.Snapshot();
             await Assert.That(snap.ActiveTool).IsEqualTo("line");
-            await Assert.That(snap.EntityCount).IsGreaterThan(0);
+            await Assert.That(snap.EntityCount).IsEqualTo(0);
             await Assert.That(cad.Actions().Actions.Any(a => a.Id == CadSessionActionIds.Save)).IsTrue();
         }
         finally

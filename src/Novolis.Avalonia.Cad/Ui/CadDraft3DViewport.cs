@@ -1,8 +1,10 @@
+using System.IO;
 using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Services;
@@ -17,7 +19,7 @@ namespace Novolis.Avalonia.Cad.Ui;
 /// Pure Avalonia 3D drafting viewport (no Raylib): perspective wireframe, box grid,
 /// snap-to-grid, grip point edit, and axis-locked moves. Drawing plane is <c>Y = DrawElevation</c>.
 /// </summary>
-public sealed class CadDraft3DViewport : Control
+public sealed class CadDraft3DViewport : Panel
 {
     private readonly CadDocumentSession _session;
     private readonly CadEditorSettings _settings;
@@ -39,6 +41,7 @@ public sealed class CadDraft3DViewport : Control
     };
 
     private CadDocument? _fittedDocument;
+    private Size _arrangedSize;
     private bool _pendingFit = true;
     private bool _orbiting;
     private bool _panning;
@@ -52,6 +55,15 @@ public sealed class CadDraft3DViewport : Control
     private CadEntity? _gripEntity;
     private Guid? _hoverId;
     private readonly CadDraft3DShadePainter _shade = new();
+    private readonly Image _shadeView = new()
+    {
+        IsHitTestVisible = false,
+        Stretch = Stretch.Fill,
+        HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Stretch,
+        VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Stretch,
+    };
+    private readonly CadDraft3DPaintLayer _backLayer;
+    private readonly CadDraft3DPaintLayer _frontLayer;
 
     public CadSessionService? SessionService { get; set; }
 
@@ -87,15 +99,88 @@ public sealed class CadDraft3DViewport : Control
         _tools = tools;
         Focusable = true;
         ClipToBounds = true;
+        Background = Brushes.Transparent;
+        _backLayer = new CadDraft3DPaintLayer(PaintBack);
+        _frontLayer = new CadDraft3DPaintLayer(PaintFront);
+        Children.Add(_backLayer);
+        Children.Add(_shadeView);
+        Children.Add(_frontLayer);
 
         _session.Changed += () =>
         {
             _shade.Invalidate();
-            InvalidateVisual();
+            RefreshView();
         };
-        _tools.Changed += () => InvalidateVisual();
-        _dispatcher.ToolChanged += () => InvalidateVisual();
-        _dispatcher.ElevationChanged += () => InvalidateVisual();
+        _tools.Changed += () => RefreshView();
+        _dispatcher.ToolChanged += () => RefreshView();
+        _dispatcher.ElevationChanged += () => RefreshView();
+    }
+
+    private void RefreshView()
+    {
+        UpdateShade();
+        _backLayer.InvalidateVisual();
+        _frontLayer.InvalidateVisual();
+        InvalidateVisual();
+    }
+
+    private void UpdateShade()
+    {
+        var size = Bounds.Size;
+        if (size.Width < 2 || size.Height < 2)
+            return;
+
+        EnsureFitted();
+        var display = CurrentDisplayMode();
+        if (display == CadDraftDisplayMode.Wire)
+        {
+            if (_shadeView.IsVisible)
+                _shadeView.IsVisible = false;
+            return;
+        }
+
+        var eye = _orbit.BuildEyePosition();
+        var vp = BuildViewProjection(eye, _orbit.Target, size);
+        var elev = _settings.Settings.DrawElevation;
+        var bitmap = _shade.Draw(
+            vp,
+            size,
+            eye,
+            _session.Document,
+            entity => IsShownAtLevel(entity, elev),
+            entity => _session.IsSelected(entity.Id),
+            entity => entity.Id == _hoverId,
+            fillCanvas: display == CadDraftDisplayMode.Hidden,
+            drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
+            lightEdges: display == CadDraftDisplayMode.Hidden,
+            clipY: _session.SliceTopY);
+        if (!ReferenceEquals(_shadeView.Source, bitmap))
+            _shadeView.Source = bitmap;
+        else
+            _shadeView.InvalidateVisual();
+        if (!_shadeView.IsVisible)
+            _shadeView.IsVisible = true;
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        foreach (var child in Children)
+            child.Measure(availableSize);
+        return availableSize;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var rect = new Rect(finalSize);
+        foreach (var child in Children)
+            child.Arrange(rect);
+        if (finalSize != _arrangedSize)
+        {
+            _arrangedSize = finalSize;
+            UpdateShade();
+        }
+
+        return finalSize;
     }
 
     public OrbitCameraRig Orbit => _orbit;
@@ -172,7 +257,7 @@ public sealed class CadDraft3DViewport : Control
         _orbit.Distance = System.Math.Clamp(MathF.Max(6f, radius * 2.6f), _orbit.MinDistance, _orbit.MaxDistance);
         if (!invalidate)
             return;
-        InvalidateVisual();
+        RefreshView();
         ViewChanged?.Invoke();
     }
 
@@ -192,7 +277,7 @@ public sealed class CadDraft3DViewport : Control
     public void OrbitDrag(float dx, float dy)
     {
         _orbit.AddLookDelta(dx * 0.008f, -dy * 0.008f);
-        InvalidateVisual();
+        RefreshView();
         ViewChanged?.Invoke();
     }
 
@@ -205,14 +290,22 @@ public sealed class CadDraft3DViewport : Control
         var scale = _orbit.Distance * 0.0025f;
         _orbit.Target -= right * dx * scale + up * dy * scale;
         _orbit.SnapTarget(_orbit.Target);
-        InvalidateVisual();
+        RefreshView();
         ViewChanged?.Invoke();
     }
 
     public void Zoom(float wheelDelta)
     {
         _orbit.AdjustDistance(-wheelDelta * MathF.Max(0.4f, _orbit.Distance * 0.08f));
-        InvalidateVisual();
+        RefreshView();
+        ViewChanged?.Invoke();
+    }
+
+    public void SetOrbit(float yaw, float pitch)
+    {
+        _orbit.Yaw = yaw;
+        _orbit.Pitch = pitch;
+        RefreshView();
         ViewChanged?.Invoke();
     }
 
@@ -250,7 +343,7 @@ public sealed class CadDraft3DViewport : Control
                 break;
         }
 
-        InvalidateVisual();
+        RefreshView();
         ViewChanged?.Invoke();
     }
 
@@ -317,7 +410,7 @@ public sealed class CadDraft3DViewport : Control
         if (TryBeginGrip(p, vp))
         {
             e.Pointer.Capture(this);
-            InvalidateVisual();
+            RefreshView();
             e.Handled = true;
             return;
         }
@@ -332,13 +425,13 @@ public sealed class CadDraft3DViewport : Control
         else if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
             _session.SetSelection(null);
 
-        InvalidateVisual();
+        RefreshView();
         e.Handled = true;
     }
 
     private void BeginMoveSelection(PointerPressedEventArgs e, Point p, CadEntity entity)
     {
-        if (!_session.SelectedIds.Contains(entity.Id))
+        if (!_session.IsSelected(entity.Id))
             _session.SetSelection(entity.Id);
         _moving = true;
         _moveEntityId = entity.Id;
@@ -358,7 +451,7 @@ public sealed class CadDraft3DViewport : Control
         }
 
         _tools.OnClick(SnapPlanar(hit), pixelsPerMeter: EstimatePixelsPerMeterAt(hit));
-        InvalidateVisual();
+        RefreshView();
         e.Handled = true;
     }
 
@@ -385,7 +478,7 @@ public sealed class CadDraft3DViewport : Control
         if (_activeGrip is not null && _gripEntity is not null && _moveBefore is not null)
         {
             ApplyGripDrag(p);
-            InvalidateVisual();
+            RefreshView();
             e.Handled = true;
             return;
         }
@@ -401,7 +494,7 @@ public sealed class CadDraft3DViewport : Control
                 _session.Notify();
             }
 
-            InvalidateVisual();
+            RefreshView();
             e.Handled = true;
             return;
         }
@@ -409,7 +502,7 @@ public sealed class CadDraft3DViewport : Control
         if (_dispatcher.ActiveTool != CadToolKind.Select && TryHitElevation(p, out var hover))
         {
             _tools.OnHover(SnapPlanar(hover));
-            InvalidateVisual();
+            RefreshView();
             return;
         }
 
@@ -418,7 +511,7 @@ public sealed class CadDraft3DViewport : Control
             var eye = _orbit.BuildEyePosition();
             var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
             _hoverId = HitTestScreen(p, vp)?.Id;
-            InvalidateVisual();
+            RefreshView();
         }
     }
 
@@ -426,7 +519,7 @@ public sealed class CadDraft3DViewport : Control
     {
         if (modifiers.HasFlag(KeyModifiers.Control))
         {
-            if (_session.SelectedIds.Contains(id))
+            if (_session.IsSelected(id))
             {
                 var remaining = _session.SelectedIds.Where(selected => selected != id).ToList();
                 _session.SelectEntities(remaining);
@@ -475,12 +568,35 @@ public sealed class CadDraft3DViewport : Control
         e.Handled = true;
     }
 
-    public override void Render(DrawingContext context)
+    /// <summary>Last Draft 3D frame as PNG, for agent window screenshots.</summary>
+    public byte[]? TryGetLastFramePng()
+    {
+        try
+        {
+            UpdateLayout();
+            var w = System.Math.Max(1, (int)System.Math.Ceiling(Bounds.Width));
+            var h = System.Math.Max(1, (int)System.Math.Ceiling(Bounds.Height));
+            if (w < 2 || h < 2)
+                return null;
+
+            UpdateShade();
+            using var bitmap = new RenderTargetBitmap(new PixelSize(w, h), new global::Avalonia.Vector(96, 96));
+            bitmap.Render(this);
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, PngBitmapEncoderOptions.Default);
+            return stream.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void PaintBack(DrawingContext context)
     {
         var size = Bounds.Size;
         if (size.Width < 2 || size.Height < 2)
             return;
-        EnsureFitted();
 
         context.FillRectangle(CanvasBrush, new Rect(size));
 
@@ -492,11 +608,22 @@ public sealed class CadDraft3DViewport : Control
         var gridExtent = CadDraft3DBoxGridExtent.Compute(_orbit.Distance, _settings.Settings.GridStep);
         CadDraft3DBoxGridPainter.Draw(
             context, vp, size, elev, gridExtent, _settings.Settings.GridStep,
-            GridFloorPen, GridMajorPen, GridVertPen);
+            GridFloorPen, GridMajorPen, GridVertPen,
+            volume: CurrentDisplayMode() == CadDraftDisplayMode.Wire);
         DrawLevelPlane(context, vp, size, elev);
+    }
 
+    private void PaintFront(DrawingContext context)
+    {
+        var size = Bounds.Size;
+        if (size.Width < 2 || size.Height < 2)
+            return;
+
+        var eye = _orbit.BuildEyePosition();
+        var target = _orbit.Target;
+        var vp = BuildViewProjection(eye, target, size);
+        var elev = _settings.Settings.DrawElevation;
         DrawVisibleEntities(context, vp, size, eye, elev);
-
         DrawGrips(context, vp, size);
         DrawHud(context, size);
     }
@@ -505,33 +632,18 @@ public sealed class CadDraft3DViewport : Control
     private void DrawVisibleEntities(DrawingContext context, Matrix4x4 vp, Size size, Vector3 eye, float elev)
     {
         var display = CurrentDisplayMode();
-        if (display != CadDraftDisplayMode.Wire)
-        {
-            _shade.Draw(
-                context,
-                vp,
-                size,
-                eye,
-                _session.Document,
-                entity => IsShownAtLevel(entity, elev),
-                entity => _session.SelectedId == entity.Id || _session.SelectedIds.Contains(entity.Id),
-                entity => entity.Id == _hoverId,
-                fillCanvas: display == CadDraftDisplayMode.Hidden,
-                drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
-                lightEdges: display == CadDraftDisplayMode.Hidden);
-        }
-
-        var wires = display != CadDraftDisplayMode.Shaded;
+        var wires = display == CadDraftDisplayMode.Wire;
         foreach (var entity in _session.Document.Entities)
         {
             if (!entity.Visible || !IsShownAtLevel(entity, elev))
                 continue;
+            var selected = _session.IsSelected(entity.Id);
             if (display == CadDraftDisplayMode.Hidden && (IsSolid(entity) || CadEntityTessellatorHasMesh(entity)))
                 continue;
             if (!wires && (IsSolid(entity) || CadEntityTessellatorHasMesh(entity)))
                 continue;
-
-            var selected = _session.SelectedId == entity.Id || _session.SelectedIds.Contains(entity.Id);
+            if (!wires && !selected && !IsDraftCurve(entity))
+                continue;
             var hover = entity.Id == _hoverId && !selected;
             var pen = selected ? SelectedPen : hover ? HoverPen : IsSolid(entity) ? SolidPen : SketchPen;
             DrawEntity(context, vp, size, entity, pen);
@@ -657,14 +769,16 @@ public sealed class CadDraft3DViewport : Control
         var c = CadVec.To(entity.Center!);
         var r = entity.Radius;
         var h = entity.Height > 0 ? entity.Height : r * 2;
-        var bottom = c - new Vector3(0, h * 0.5f, 0);
-        var top = c + new Vector3(0, h * 0.5f, 0);
-        DrawCircleXZ(context, vp, size, bottom, r, pen);
-        DrawCircleXZ(context, vp, size, top, r, pen);
+        var axis = CadCylinderAxis.Of(entity);
+        CadCylinderAxis.Basis(axis, out var u, out var v);
+        var bottom = c - axis * (h * 0.5f);
+        var top = c + axis * (h * 0.5f);
+        DrawCircleOnPlane(context, vp, size, bottom, u, v, r, pen);
+        DrawCircleOnPlane(context, vp, size, top, u, v, r, pen);
         for (var i = 0; i < 4; i++)
         {
             var ang = i / 4f * MathF.PI * 2f;
-            var o = new Vector3(MathF.Cos(ang) * r, 0, MathF.Sin(ang) * r);
+            var o = (MathF.Cos(ang) * u + MathF.Sin(ang) * v) * r;
             DrawWorldLine(context, vp, size, bottom + o, top + o, pen);
         }
     }
@@ -675,6 +789,20 @@ public sealed class CadDraft3DViewport : Control
         var pts = CadVec.EnumerateWorldPoints(entity).ToList();
         for (var i = 1; i < pts.Count; i++)
             DrawWorldLine(context, vp, size, pts[i - 1], pts[i], pen);
+    }
+
+    private static void DrawCircleOnPlane(
+        DrawingContext context, Matrix4x4 vp, Size size, Vector3 c, Vector3 u, Vector3 v, float r, IPen pen)
+    {
+        Vector3? prev = null;
+        for (var i = 0; i <= 24; i++)
+        {
+            var ang = i / 24f * MathF.PI * 2f;
+            var pt = c + (MathF.Cos(ang) * u + MathF.Sin(ang) * v) * r;
+            if (prev is { } p)
+                DrawWorldLine(context, vp, size, p, pt, pen);
+            prev = pt;
+        }
     }
 
     private static void DrawCircleXZ(DrawingContext context, Matrix4x4 vp, Size size, Vector3 c, float r, IPen pen)
@@ -1052,26 +1180,56 @@ public sealed class CadDraft3DViewport : Control
     public CadDraftDisplayMode CurrentDisplayMode() =>
         CadDraftDisplayModeParser.TryParse(_settings.Settings.DisplayMode, out var mode)
             ? mode
-            : CadDraftDisplayMode.ShadedEdges;
+            : CadDraftDisplayMode.Shaded;
 
     public void SetDisplayMode(CadDraftDisplayMode mode)
     {
         _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
-        InvalidateVisual();
+        RefreshView();
     }
 
     private static bool CadEntityTessellatorHasMesh(CadEntity entity) =>
         entity.MeshVertices is { Count: > 0 }
+        || entity.Kind.Equals("mesh", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("cone", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("wedge", StringComparison.OrdinalIgnoreCase)
         || entity.Kind.Equals("extrude", StringComparison.OrdinalIgnoreCase)
         || entity.Kind.Equals("revolve", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("sweep", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("loft", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("shell", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("hole", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("fillet", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("chamfer", StringComparison.OrdinalIgnoreCase)
         || entity.Kind.Equals("boolean", StringComparison.OrdinalIgnoreCase)
-        || entity.Kind.Equals("wall", StringComparison.OrdinalIgnoreCase);
+        || entity.Kind.Equals("wall", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("opening", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDraftCurve(CadEntity entity)
+    {
+        var kind = entity.Kind.ToLowerInvariant();
+        return kind is "line" or "circle" or "rect" or "polyline" or "spline" or "arc"
+            or "sketch" or "dimension";
+    }
 
     private static bool IsSolid(CadEntity e) =>
         e.Kind.Equals("box", StringComparison.OrdinalIgnoreCase)
         || e.Kind.Equals("sphere", StringComparison.OrdinalIgnoreCase)
         || e.Kind.Equals("cylinder", StringComparison.OrdinalIgnoreCase)
-        || e.Kind.Equals("wall", StringComparison.OrdinalIgnoreCase);
+        || e.Kind.Equals("cone", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("wedge", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("mesh", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("wall", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("extrude", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("revolve", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("sweep", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("loft", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("shell", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("hole", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("fillet", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("chamfer", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("boolean", StringComparison.OrdinalIgnoreCase)
+        || e.Kind.Equals("opening", StringComparison.OrdinalIgnoreCase);
 
     private enum GripKind
     {
@@ -1086,5 +1244,19 @@ public sealed class CadDraft3DViewport : Control
         BoxMaxX,
         BoxMinZ,
         BoxMaxZ,
+    }
+
+    private sealed class CadDraft3DPaintLayer : Control
+    {
+        private readonly Action<DrawingContext> _paint;
+
+        public CadDraft3DPaintLayer(Action<DrawingContext> paint)
+        {
+            _paint = paint;
+            IsHitTestVisible = false;
+            ClipToBounds = true;
+        }
+
+        public override void Render(DrawingContext context) => _paint(context);
     }
 }

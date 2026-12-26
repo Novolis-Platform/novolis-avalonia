@@ -119,6 +119,41 @@ internal static class CadFeatureActions
         return Ok(CadSessionActionIds.Chamfer, $"Chamfer {chamfer.Id}", [chamfer.Id.ToString()]);
     }
 
+    public static CadCommandResultDto Sweep(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
+    {
+        var profile = ResolveProfile(document, command);
+        var path = ResolvePath(document, command, profile?.Id);
+        if (profile is null || path is null)
+            return Fail(CadSessionActionIds.Sweep, "Select a closed profile and a path.", "badArgs");
+        var feature = CadFeatureAuthoring.AddSweep(document.Document, profile.Id, path.Id);
+        bus.Execute(new AddEntityCommand(feature));
+        document.SelectedId = feature.Id;
+        return Ok(CadSessionActionIds.Sweep, $"Sweep {feature.Id}", [feature.Id.ToString()]);
+    }
+
+    public static CadCommandResultDto Loft(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
+    {
+        var profiles = ResolveProfiles(document, command);
+        if (profiles.Count < 2)
+            return Fail(CadSessionActionIds.Loft, "Select at least two closed profiles.", "badArgs");
+        var feature = CadFeatureAuthoring.AddLoft(document.Document, profiles);
+        bus.Execute(new AddEntityCommand(feature));
+        document.SelectedId = feature.Id;
+        return Ok(CadSessionActionIds.Loft, $"Loft {feature.Id}", [feature.Id.ToString()]);
+    }
+
+    public static CadCommandResultDto Shell(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
+    {
+        var target = command.TargetId ?? document.SelectedId;
+        if (target is null)
+            return Fail(CadSessionActionIds.Shell, "Select a solid to shell.", "noSelection");
+        var thickness = PropFloat(command, "thickness", PropFloat(command, "distance", 0.01f));
+        var shell = CadFeatureAuthoring.AddShell(document.Document, target.Value, thickness);
+        bus.Execute(new AddEntityCommand(shell));
+        document.SelectedId = shell.Id;
+        return Ok(CadSessionActionIds.Shell, $"Shell {shell.Id}", [shell.Id.ToString()]);
+    }
+
     public static CadCommandResultDto SetFeatureSize(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
         var id = command.EntityId ?? document.SelectedId;
@@ -184,6 +219,69 @@ internal static class CadFeatureActions
             return;
         if (CadFeatureKinds.Normalize(entity.Kind) is "line" or "circle" or "rect" or "arc" or "polyline" or "spline")
             CadFeatureAuthoring.Attach(document.Document, sketch, entity);
+    }
+
+    private static CadEntity? ResolveProfile(CadDocumentSession document, CadCommandDto command)
+    {
+        if (command.SourceId is { } source)
+            return document.Document.Entities.FirstOrDefault(e => e.Id == source && IsProfile(e));
+        foreach (var id in SelectionIds(document, command))
+        {
+            var entity = document.Document.Entities.FirstOrDefault(e => e.Id == id);
+            if (entity is not null && IsProfile(entity))
+                return entity;
+        }
+
+        return ResolveSketch(document, command);
+    }
+
+    private static CadEntity? ResolvePath(CadDocumentSession document, CadCommandDto command, Guid? except)
+    {
+        if (command.TargetId is { } target)
+            return document.Document.Entities.FirstOrDefault(e => e.Id == target && IsPath(e));
+        foreach (var id in SelectionIds(document, command))
+        {
+            if (except is { } skip && id == skip)
+                continue;
+            var entity = document.Document.Entities.FirstOrDefault(e => e.Id == id);
+            if (entity is not null && IsPath(entity))
+                return entity;
+        }
+
+        return null;
+    }
+
+    private static List<Guid> ResolveProfiles(CadDocumentSession document, CadCommandDto command)
+    {
+        var ids = command.MemberIds is { Length: > 0 }
+            ? command.MemberIds.ToList()
+            : SelectionIds(document, command);
+        return ids
+            .Select(id => document.Document.Entities.FirstOrDefault(e => e.Id == id))
+            .Where(entity => entity is not null && IsProfile(entity))
+            .Select(entity => entity!.Id)
+            .ToList();
+    }
+
+    private static List<Guid> SelectionIds(CadDocumentSession document, CadCommandDto command)
+    {
+        if (command.MemberIds is { Length: > 0 })
+            return [.. command.MemberIds];
+        if (document.SelectedIds.Count > 0)
+            return [.. document.SelectedIds];
+        return document.SelectedId is { } id ? [id] : [];
+    }
+
+    private static bool IsProfile(CadEntity entity)
+    {
+        var kind = CadFeatureKinds.Normalize(entity.Kind);
+        return kind is "sketch" or "circle" or "rect" or "polyline";
+    }
+
+    private static bool IsPath(CadEntity entity)
+    {
+        var kind = CadFeatureKinds.Normalize(entity.Kind);
+        return kind is "line" or "polyline" or "spline" or "arc";
     }
 
     private static CadEntity? ResolveSketch(CadDocumentSession document, CadCommandDto command)
