@@ -34,6 +34,7 @@ public sealed class CadDocumentSession
 
     private CadDocument? _parentDocument;
     private string? _parentPath;
+    private bool _parentDirty;
 
     public bool InWorkingSet => _parentDocument is not null;
 
@@ -84,6 +85,7 @@ public sealed class CadDocumentSession
         LeaveWorkingSet(saveIfDirty: true);
         Document = CreateStarter();
         BindDocumentHierarchy();
+        ApplyStackedPlanElevation();
         DocumentPath = _settings.DocumentPath;
         SelectedId = null;
         SelectedIds.Clear();
@@ -158,6 +160,24 @@ public sealed class CadDocumentSession
         var ids = CadClassificationQuery.SelectIds(Document, new CadClassificationFilter { IncludeSpaceNames = [name] });
         ids.Add(spaces[0].Id);
         EnterWorkingSet(ids, local, name, related: false);
+    }
+
+    /// <summary>Leave the working set without writing it back to the parent document.</summary>
+    public void DiscardWorkingSet()
+    {
+        if (_parentDocument is null)
+            throw new InvalidOperationException("No isolated working set is open.");
+
+        Document = _parentDocument;
+        DocumentPath = _parentPath ?? DocumentPath;
+        ClearWorkingSet();
+        CadVec.EnsureDefaultLayer(Document);
+        SelectedId = null;
+        SelectedIds.Clear();
+        BindDocumentHierarchy();
+        ApplyStackedPlanElevation();
+        IsDirty = _parentDirty;
+        Notify();
     }
 
     public void CommitWorkingSet(bool restoreParent = true)
@@ -285,10 +305,14 @@ public sealed class CadDocumentSession
 
     private void ApplyStackedPlanElevation()
     {
-        if (!CadVec.LooksLikeStackedDocument(Document))
-            return;
-        if (CadDocumentHierarchy.LevelFloorElevation(Document) is { } floor)
+        if (CadVec.LooksLikeStackedDocument(Document)
+            && CadDocumentHierarchy.LevelFloorElevation(Document) is { } floor)
+        {
             _settings.Settings.DrawElevation = floor;
+            return;
+        }
+
+        _settings.Settings.DrawElevation = 0f;
     }
 
     private void ApplyWorkingSetElevation()
@@ -320,6 +344,7 @@ public sealed class CadDocumentSession
     private void EnterWorkingSet(IEnumerable<Guid> seeds, bool local, string? spaceName, bool related)
     {
         var isolated = CadWorkFrame.Isolate(Document, seeds, spaceName ?? SelectedEntity?.Name, local, origin: null, spaceName, related);
+        _parentDirty = IsDirty;
         _parentDocument = Document;
         _parentPath = DocumentPath;
         Document = isolated;
@@ -353,6 +378,8 @@ public sealed class CadDocumentSession
         _parentDocument = null;
         _parentPath = null;
     }
+
+    public string? SelectedSpaceName => SpaceNameOfSelection();
 
     private string? SpaceNameOfSelection()
     {

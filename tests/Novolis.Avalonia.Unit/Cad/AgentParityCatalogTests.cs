@@ -55,6 +55,17 @@ public sealed class AgentParityCatalogTests
         CadSessionActionIds.IsolateSpace,
         CadSessionActionIds.CommitWorkingSet,
         CadSessionActionIds.SetWorkingSpace,
+        CadSessionActionIds.LeaveWorkingSet,
+        CadSessionActionIds.FrameSelection,
+        CadSessionActionIds.Rename,
+        CadSessionActionIds.Hide,
+        CadSessionActionIds.Show,
+        CadSessionActionIds.SetLayer,
+        CadSessionActionIds.SetTags,
+        CadSessionActionIds.SetSpace,
+        CadSessionActionIds.SetLevel,
+        CadSessionActionIds.SetPose,
+        CadSessionActionIds.SetStandardView,
     ];
 
     [Test]

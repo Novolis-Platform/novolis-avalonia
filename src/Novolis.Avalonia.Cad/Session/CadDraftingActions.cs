@@ -42,23 +42,20 @@ internal static class CadDraftingActions
 
     public static CadCommandResultDto SetMaterial(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
-        var id = command.EntityId ?? document.SelectedId;
-        if (id is null)
+        var ids = CadObjectActions.Selection(document, command);
+        if (ids.Count == 0)
             return Fail(CadSessionActionIds.SetMaterial, "Select an entity.", "noSelection");
-        var entity = document.Document.Entities.FirstOrDefault(e => e.Id == id.Value);
-        if (entity is null)
-            return Fail(CadSessionActionIds.SetMaterial, "Entity not found.", "badEntity");
 
         var material = command.Kind
                        ?? Prop(command, "material")
                        ?? Prop(command, "name")
                        ?? "";
-        var before = entity.Material;
-        bus.Execute(new MutateEntityFieldsCommand(
-            entity.Id,
-            "Set material",
-            e => e.Material = string.IsNullOrWhiteSpace(material) ? null : material,
-            e => e.Material = before));
+        var next = string.IsNullOrWhiteSpace(material) ? null : material;
+        bus.Execute(new MutateEntitiesCommand(ids, "Set material", entity =>
+        {
+            var before = entity.Material;
+            return (e => e.Material = next, e => e.Material = before);
+        }));
         return Ok(CadSessionActionIds.SetMaterial, $"Material → {material}");
     }
 
@@ -112,7 +109,7 @@ internal static class CadDraftingActions
                 Points = pts,
                 Height = PropFloat(command, "height", 2.4f),
                 Thickness = PropFloat(command, "thickness", 0.15f),
-                Level = (int)PropFloat(command, "level", PropFloat(command, "deck", 0f)),
+                Level = (int)PropFloat(command, "level", 0f),
             };
         }
         else if (command.Center is { Length: >= 3 } && TryPropVec3(command, "b", out var b))
@@ -125,7 +122,7 @@ internal static class CadDraftingActions
                 B = b,
                 Height = PropFloat(command, "height", 2.4f),
                 Thickness = PropFloat(command, "thickness", 0.15f),
-                Level = (int)PropFloat(command, "level", PropFloat(command, "deck", 0f)),
+                Level = (int)PropFloat(command, "level", 0f),
             };
         }
         else if (TryPropVec3(command, "a", out var a) && TryPropVec3(command, "b", out var b2))
@@ -138,7 +135,7 @@ internal static class CadDraftingActions
                 B = b2,
                 Height = PropFloat(command, "height", 2.4f),
                 Thickness = PropFloat(command, "thickness", 0.15f),
-                Level = (int)PropFloat(command, "level", PropFloat(command, "deck", 0f)),
+                Level = (int)PropFloat(command, "level", 0f),
             };
         }
         else
@@ -173,14 +170,6 @@ internal static class CadDraftingActions
                 Center = [cx, height * 0.5f, cz],
                 HalfExtents = [(maxX - minX) * 0.5f, height * 0.5f, (maxZ - minZ) * 0.5f],
             };
-            if (CadVec.LooksLikeStackedDocument(bus.Session.Document))
-            {
-                box.Properties = new Dictionary<string, JsonElement>
-                {
-                    ["exterior"] = JsonSerializer.SerializeToElement(true),
-                };
-            }
-
             bus.Execute(new AddEntityCommand(box));
             return Ok(CadSessionActionIds.ExtrudeProfile, $"Box {box.Id}", [box.Id.ToString()]);
         }
@@ -302,15 +291,6 @@ internal static class CadDraftingActions
             Center = center,
             HalfExtents = he,
         };
-        // Ship docs: boxes drawn in the app are exterior massing unless marked otherwise.
-        if (CadVec.LooksLikeStackedDocument(bus.Session.Document))
-        {
-            entity.Properties = new Dictionary<string, JsonElement>
-            {
-                ["exterior"] = JsonSerializer.SerializeToElement(true),
-            };
-        }
-
         bus.Execute(new AddEntityCommand(entity));
         return Ok(CadSessionActionIds.AddBox, $"Box {entity.Id}", [entity.Id.ToString()]);
     }

@@ -14,7 +14,7 @@ internal static class CadDraft3DBoxWirePainter
         CadEntity entity,
         IPen pen)
     {
-        if (!CadShipGeometry.TryGetBox(entity, out var center, out var halfExtents))
+        if (!CadBoxGeometry.TryGetBox(entity, out var center, out var halfExtents))
             return;
         var corners = BoxCorners(center, halfExtents);
         DrawEdges(context, vp, size, corners, pen);

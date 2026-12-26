@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using Novolis.Avalonia.Cad.Core;
+using Novolis.Avalonia.Cad.Ui;
 using Novolis.Cad.Evaluation;
 using Novolis.Cad.SceneBridge.Tessellation;
 using Novolis.Cad.Primitives;
@@ -71,7 +72,7 @@ public sealed class CadModelRenderer
         _orbit.Pitch = cam.Pitch;
     }
 
-    /// <summary>Near-orthographic plan look for ship / floorplate review in Model view.</summary>
+    /// <summary>Near-orthographic plan look for Model view.</summary>
     public void ApplyTopDown()
     {
         var (center, radius) = EntityBounds.Compute(_session.Document);
@@ -173,7 +174,7 @@ public sealed class CadModelRenderer
 
     private bool ShouldSkip(CadEntity entity)
     {
-        if (!IsEntityVisible(entity.Id))
+        if (!entity.Visible || !IsEntityVisible(entity.Id))
             return true;
 
         var kind = entity.Kind.ToLowerInvariant();
@@ -189,7 +190,7 @@ public sealed class CadModelRenderer
     }
 
     private bool IsEntityVisible(Guid entityId) =>
-        _session.Hierarchy is null || _session.Visibility.IsEntityEffectivelyVisible(entityId);
+        CadViewVisibility.IsShown(_session, entityId);
 
     private void DrawEvaluated(CadEvaluationCache cache)
     {
@@ -297,7 +298,7 @@ public sealed class CadModelRenderer
             case "spline" when entity.ControlPoints is { Count: >= 2 } && entity.Knots is not null:
                 DrawModelSpline(entity, baseColor);
                 break;
-            case "box" when CadShipGeometry.TryGetBox(entity, out var boxCenter, out var he):
+            case "box" when CadBoxGeometry.TryGetBox(entity, out var boxCenter, out var he):
                 World.DrawCube(boxCenter, System.Math.Abs(he.X) * 2f, System.Math.Abs(he.Y) * 2f, System.Math.Abs(he.Z) * 2f, baseColor);
                 break;
             case "wall":
@@ -418,7 +419,7 @@ public sealed class CadModelRenderer
         };
     }
 
-    private static float ShipDeckLift(CadEntity entity)
+    private static float LevelLift(CadEntity entity)
     {
         var kind = entity.Kind.ToLowerInvariant();
         if (kind is "wall" or "space" or "opening")
@@ -450,7 +451,7 @@ public sealed class CadModelRenderer
 
     private static void DrawWall(CadEntity wall, Color color)
     {
-        var lift = ShipDeckLift(wall);
+        var lift = LevelLift(wall);
         var h = System.Math.Max(0.5f, wall.Height);
         var thickness = System.Math.Max(0.08f, wall.Thickness <= 0 ? 0.15f : wall.Thickness);
 
@@ -493,7 +494,7 @@ public sealed class CadModelRenderer
     /// <summary>Floor plate only — walls are separate entities (do not re-extrude space rings).</summary>
     private static void DrawSpaceFloor(CadEntity space, Color color)
     {
-        var lift = ShipDeckLift(space);
+        var lift = LevelLift(space);
         var ring = space.Points!.Select(p => CadVec.To(p) + new Vector3(0, lift, 0)).ToArray();
         var min = ring[0];
         var max = ring[0];
@@ -522,7 +523,7 @@ public sealed class CadModelRenderer
 
     private static void DrawOpening(CadEntity opening, Color color)
     {
-        var lift = ShipDeckLift(opening);
+        var lift = LevelLift(opening);
         IReadOnlyList<float[]>? ring = opening.Footprint ?? opening.Points;
         if (ring is { Count: >= 2 })
         {

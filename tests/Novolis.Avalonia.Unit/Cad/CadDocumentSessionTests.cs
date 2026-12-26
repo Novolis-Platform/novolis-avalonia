@@ -171,6 +171,39 @@ public sealed class CadDocumentSessionTests
     }
 
     [Test]
+    public async Task NewDocument_ResetsPlanElevationAfterStackedDocument()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-elev-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var settings = new CadEditorSettings(root);
+            var session = new CadDocumentSession(settings);
+            session.NewDocument();
+            for (var i = 0; i < 8; i++)
+            {
+                session.Document.Entities.Add(new CadEntity
+                {
+                    Kind = i % 2 == 0 ? "wall" : "space",
+                    Name = i % 2 == 0 ? $"wall-{i}" : $"space-{i}",
+                    Points = i % 2 == 0
+                        ? [[0f, 4.4f, 0f], [2f, 4.4f, 0f]]
+                        : [[-1f, 4.4f, -1f], [1f, 7f, 1f]],
+                });
+            }
+
+            settings.Settings.DrawElevation = 4.4f;
+            session.NewDocument();
+            await Assert.That(session.Document.Name).IsEqualTo("Starter sketch");
+            await Assert.That(settings.Settings.DrawElevation).IsEqualTo(0f);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Test]
     public async Task IsolateSpace_KeepsNamedSpaceMembers()
     {
         var root = Path.Combine(Path.GetTempPath(), "novolis-cad-space-" + Guid.NewGuid().ToString("N"));
@@ -185,7 +218,7 @@ public sealed class CadDocumentSessionTests
             {
                 Id = spaceId,
                 Kind = "space",
-                Name = "BRIDGE",
+                Name = "ROOM",
                 Points = [[-2f, 4.4f, 22f], [2f, 7.2f, 28f]],
                 Hooks = [new CadHook { Id = Guid.NewGuid(), Tag = "origin", Position = [0f, 6f, 25f] }],
             });
@@ -193,11 +226,11 @@ public sealed class CadDocumentSessionTests
             member.SpaceIds = [spaceId];
             session.SetSelection(spaceId);
             session.IsolateSpace(local: true);
-            await Assert.That(session.Document.Entities.Any(entity => entity.Name == "BRIDGE")).IsTrue();
+            await Assert.That(session.Document.Entities.Any(entity => entity.Name == "ROOM")).IsTrue();
             await Assert.That(session.Document.Entities.Any(entity => entity.Id == member.Id)).IsTrue();
             await Assert.That(session.Document.Entities.Count).IsLessThan(session.ParentDocument!.Entities.Count);
-            await Assert.That(CadWorkFrame.SpaceOf(session.Document)).IsEqualTo("BRIDGE");
-            await Assert.That(session.Document.Entities.First(entity => entity.Name == "BRIDGE").Points![0][1]).IsEqualTo(0f);
+            await Assert.That(CadWorkFrame.SpaceOf(session.Document)).IsEqualTo("ROOM");
+            await Assert.That(session.Document.Entities.First(entity => entity.Name == "ROOM").Points![0][1]).IsEqualTo(0f);
             await Assert.That(settings.Settings.DrawElevation).IsEqualTo(0f);
         }
         finally

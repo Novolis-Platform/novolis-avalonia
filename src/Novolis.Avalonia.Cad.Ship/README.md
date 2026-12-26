@@ -30,5 +30,5 @@ CadShipChrome.Attach(cadSession); // registers importship + exterior hooks
 | `CadShipExterior` | Sealed freighter silhouette for Model view |
 | `CadShipImport` | Copy generated `.cadjson` into `ship-workspace` |
 
-Draft Studio and Calypso CAD call `Attach` at startup. Author freighters in **Ship Designer**; keep this package for exterior/import chrome.
+Ship hosts call `Attach` when they need exterior chrome. Author freighters in **Ship Designer**; keep this package for exterior/import chrome.
 

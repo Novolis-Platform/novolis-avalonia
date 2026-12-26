@@ -83,7 +83,7 @@ public sealed class CadPrimitivesAndSessionTests
             await Assert.That(session.Document.Entities.Count).IsGreaterThan(100);
             await Assert.That(session.Document.Entities.Any(e => e.Kind == "wall")).IsTrue();
             await Assert.That(session.Document.Entities.Any(e => e.Kind == "space")).IsTrue();
-            await Assert.That(session.Document.Entities.Count(e => e.Kind == "box" && CadShipGeometry.TryGetBox(e, out _, out _)))
+            await Assert.That(session.Document.Entities.Count(e => e.Kind == "box" && CadBoxGeometry.TryGetBox(e, out _, out _)))
                 .IsGreaterThan(0);
             var (_, radius) = EntityBounds.Compute(session.Document);
             await Assert.That(radius).IsGreaterThan(10f);

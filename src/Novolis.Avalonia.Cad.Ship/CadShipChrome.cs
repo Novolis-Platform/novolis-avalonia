@@ -25,7 +25,7 @@ public static class CadShipChrome
             ShouldUse = CadShipExterior.ShouldUseExterior,
             Draw = CadShipExterior.Draw,
             HudLines = doc =>
-                ("transport exterior", "Isolate ON = deck CAD · Isolate OFF = sealed freighter · MMB orbit"),
+                ("transport exterior", "Isolate ON = level CAD · Isolate OFF = sealed freighter · MMB orbit"),
         };
         session.ExteriorHooks = hooks;
 

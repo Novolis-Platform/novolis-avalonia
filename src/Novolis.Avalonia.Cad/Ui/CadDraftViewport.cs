@@ -6,6 +6,7 @@ using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Cad.Primitives;
 using Novolis.Avalonia.Cad.Services;
+using Novolis.Avalonia.Cad.Session;
 using System.Numerics;
 using Novolis.Cad.Evaluation;
 
@@ -29,6 +30,7 @@ public sealed class CadDraftViewport : Control
     private bool _panning;
     private Point _lastPointer;
     private Point? _hoverScreen;
+    private Guid? _hoverId;
 
     private GripKind? _activeGrip;
     private EntityGeometrySnapshot? _gripBefore;
@@ -60,9 +62,11 @@ public sealed class CadDraftViewport : Control
 
     /// <summary>
     /// Optional filter for left-clicks in world XZ. Return true to consume the click
-    /// (skip CAD select / draw tools). Used by ship PLAN authoring.
+    /// (skip CAD select / draw tools). Used by host PLAN authoring.
     /// </summary>
     public Func<Vector3, bool>? WorldClickFilter { get; set; }
+
+    public CadSessionService? SessionService { get; set; }
 
     public void Fit() => Fit(invalidate: true);
 
@@ -98,7 +102,7 @@ public sealed class CadDraftViewport : Control
         }
 
         var center = (min + max) * 0.5f;
-        var radius = System.Math.Max(0.4f, (max - min).Length() * 0.5f);
+        var radius = System.Math.Max(1.2f, (max - min).Length() * 0.65f);
         FramePlan(center, radius, invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
@@ -126,7 +130,7 @@ public sealed class CadDraftViewport : Control
         }
 
         var center = (min + max) * 0.5f;
-        var radius = System.Math.Max(0.4f, (max - min).Length() * 0.5f);
+        var radius = System.Math.Max(1.2f, (max - min).Length() * 0.65f);
         FramePlan(center, radius, invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
@@ -205,6 +209,15 @@ public sealed class CadDraftViewport : Control
             return;
         }
 
+        if (props.IsRightButtonPressed)
+        {
+            var world = Snap(ScreenToWorld(p));
+            var hit = HitTest(world);
+            CadViewportMenu.Open(this, CadViewportMenu.Build(_session, SessionService, hit?.Id));
+            e.Handled = true;
+            return;
+        }
+
         if (props.IsLeftButtonPressed)
         {
             var world = Snap(ScreenToWorld(p));
@@ -224,8 +237,7 @@ public sealed class CadDraftViewport : Control
                 }
 
                 var hit = HitTest(world);
-                _session.SelectedId = hit?.Id;
-                _session.Notify();
+                ApplyPick(hit?.Id, e.KeyModifiers);
             }
             else
             {
@@ -234,6 +246,31 @@ public sealed class CadDraftViewport : Control
 
             e.Handled = true;
         }
+    }
+
+    private void ApplyPick(Guid? id, KeyModifiers modifiers)
+    {
+        if (id is null)
+        {
+            if (!modifiers.HasFlag(KeyModifiers.Control) && !modifiers.HasFlag(KeyModifiers.Shift))
+                _session.SetSelection(null);
+            return;
+        }
+
+        if (modifiers.HasFlag(KeyModifiers.Control))
+        {
+            if (_session.SelectedIds.Contains(id.Value))
+            {
+                var remaining = _session.SelectedIds.Where(selected => selected != id.Value).ToList();
+                _session.SelectEntities(remaining);
+                _session.Notify();
+            }
+            else
+                _session.SetSelection(id, additive: true);
+            return;
+        }
+
+        _session.SetSelection(id, additive: modifiers.HasFlag(KeyModifiers.Shift));
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -264,6 +301,9 @@ public sealed class CadDraftViewport : Control
 
         var world = Snap(ScreenToWorld(p));
         _tools.OnHover(world);
+        var hover = _dispatcher.ActiveTool == CadToolKind.Select ? HitTest(world)?.Id : null;
+        if (hover != _hoverId)
+            _hoverId = hover;
         InvalidateVisual();
     }
 
@@ -317,7 +357,7 @@ public sealed class CadDraftViewport : Control
             if (_settings.Settings.IsolateLevel && !IsOnLevel(entity))
                 continue;
 
-            DrawEntity(context, entity, IsSelected(entity), dimmed: false);
+            DrawEntity(context, entity, IsSelected(entity), dimmed: false, hover: entity.Id == _hoverId && !IsSelected(entity));
         }
 
         _tools.DrawPreview(context, WorldToScreen, _scale);
@@ -400,11 +440,13 @@ public sealed class CadDraftViewport : Control
             ScreenToWorld,
             WorldToScreen);
 
-    private void DrawEntity(DrawingContext context, CadEntity entity, bool selected, bool dimmed)
+    private void DrawEntity(DrawingContext context, CadEntity entity, bool selected, bool dimmed, bool hover = false)
     {
-        var alpha = dimmed ? 0.28f : selected ? 1f : 0.9f;
-        var color = ToBrush(entity.Color ?? entity.Style?.Color, alpha);
-        var pen = new Pen(color, selected ? 2.5 : 1.5);
+        var alpha = dimmed ? 0.28f : selected || hover ? 1f : 0.9f;
+        var color = hover
+            ? new SolidColorBrush(Color.FromRgb(120, 190, 255))
+            : ToBrush(entity.Color ?? entity.Style?.Color, alpha);
+        var pen = new Pen(color, selected ? 2.5 : hover ? 2.1 : 1.5);
         switch (entity.Kind.ToLowerInvariant())
         {
             case "line" when entity.A is not null && entity.B is not null:
@@ -419,7 +461,7 @@ public sealed class CadDraftViewport : Control
             case "spline" when entity.ControlPoints is { Count: >= 2 } && entity.Knots is not null:
                 DrawPlanSplineEntity(context, pen, entity);
                 break;
-            case "box" when CadShipGeometry.TryGetBox(entity, out var boxCenter, out var he):
+            case "box" when CadBoxGeometry.TryGetBox(entity, out var boxCenter, out var he):
                 DrawPlanBoxEntity(context, selected, dimmed, boxCenter, he);
                 break;
             case "wall" when entity.A is not null && entity.B is not null:
@@ -754,7 +796,7 @@ public sealed class CadDraftViewport : Control
         CadVec.MatchesLevel(entity, _settings.Settings.DrawElevation, _settings.Settings.LevelTolerance);
 
     private bool IsEntityVisible(CadEntity entity) =>
-        _session.Hierarchy is null || _session.Visibility.IsEntityEffectivelyVisible(entity.Id);
+        CadViewVisibility.IsShown(_session, entity);
 
     private CadEntity? HitTest(Vector3 world)
     {
@@ -795,7 +837,7 @@ public sealed class CadDraftViewport : Control
                 .Select(s => Vector3.Distance(new Vector3(p.X, 0, p.Z), new Vector3(s.X, 0, s.Z)))
                 .DefaultIfEmpty(float.MaxValue)
                 .Min(),
-            "box" or "wedge" when CadShipGeometry.TryGetBox(entity, out var boxCenter, out var he) =>
+            "box" or "wedge" when CadBoxGeometry.TryGetBox(entity, out var boxCenter, out var he) =>
                 DistToBoxFootprint(p, boxCenter, CadVec.From(he)),
             "wall" when entity.A is not null && entity.B is not null =>
                 DistPointSegment(p, CadVec.To(entity.A), CadVec.To(entity.B)),

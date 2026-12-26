@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Services;
+using Novolis.Avalonia.Cad.Session;
 using Novolis.Cad.Primitives;
 using Novolis.Simulation.View;
 using Novolis.Cad.Evaluation;
@@ -49,6 +50,9 @@ public sealed class CadDraft3DViewport : Control
     private EntityGeometrySnapshot? _moveBefore;
     private GripKind? _activeGrip;
     private CadEntity? _gripEntity;
+    private Guid? _hoverId;
+
+    public CadSessionService? SessionService { get; set; }
 
     private const float PickPixels = 14f;
 
@@ -59,6 +63,7 @@ public sealed class CadDraft3DViewport : Control
     private static readonly IPen SketchPen = new Pen(new SolidColorBrush(Color.FromRgb(190, 210, 230)), 1.4);
     private static readonly IPen SolidPen = new Pen(new SolidColorBrush(Color.FromRgb(140, 170, 190)), 1.5);
     private static readonly IPen SelectedPen = new Pen(new SolidColorBrush(Color.FromRgb(255, 200, 90)), 2.2);
+    private static readonly IPen HoverPen = new Pen(new SolidColorBrush(Color.FromRgb(120, 190, 255)), 2.0);
     private static readonly IPen LevelPen = new Pen(
         new SolidColorBrush(Color.FromArgb(160, 255, 180, 70)),
         1.5,
@@ -206,6 +211,52 @@ public sealed class CadDraft3DViewport : Control
         ViewChanged?.Invoke();
     }
 
+    public void SetStandardView(CadStandardView view)
+    {
+        switch (view)
+        {
+            case CadStandardView.Top:
+                _orbit.Yaw = 0f;
+                _orbit.Pitch = 1.45f;
+                break;
+            case CadStandardView.Bottom:
+                _orbit.Yaw = 0f;
+                _orbit.Pitch = -1.45f;
+                break;
+            case CadStandardView.Front:
+                _orbit.Yaw = 0f;
+                _orbit.Pitch = 0f;
+                break;
+            case CadStandardView.Back:
+                _orbit.Yaw = MathF.PI;
+                _orbit.Pitch = 0f;
+                break;
+            case CadStandardView.Right:
+                _orbit.Yaw = MathF.PI * 0.5f;
+                _orbit.Pitch = 0f;
+                break;
+            case CadStandardView.Left:
+                _orbit.Yaw = -MathF.PI * 0.5f;
+                _orbit.Pitch = 0f;
+                break;
+            default:
+                _orbit.Yaw = 0.85f;
+                _orbit.Pitch = 0.48f;
+                break;
+        }
+
+        InvalidateVisual();
+        ViewChanged?.Invoke();
+    }
+
+    public static bool TryParseStandardView(string? text, out CadStandardView view)
+    {
+        view = CadStandardView.Iso;
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+        return Enum.TryParse(text.Trim(), ignoreCase: true, out view);
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -214,6 +265,16 @@ public sealed class CadDraft3DViewport : Control
         var props = e.GetCurrentPoint(this).Properties;
         if (TryBeginOrbitOrPanOnPress(e, p, props))
             return;
+
+        if (props.IsRightButtonPressed)
+        {
+            var eye = _orbit.BuildEyePosition();
+            var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+            var hit = HitTestScreen(p, vp);
+            CadViewportMenu.Open(this, CadViewportMenu.Build(_session, SessionService, hit?.Id));
+            e.Handled = true;
+            return;
+        }
 
         if (!props.IsLeftButtonPressed)
             return;
@@ -231,7 +292,7 @@ public sealed class CadDraft3DViewport : Control
     {
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        if (!props.IsMiddleButtonPressed && !props.IsRightButtonPressed && !(props.IsLeftButtonPressed && alt))
+        if (!props.IsMiddleButtonPressed && !(props.IsLeftButtonPressed && alt))
             return false;
 
         if (shift && props.IsMiddleButtonPressed)
@@ -258,12 +319,13 @@ public sealed class CadDraft3DViewport : Control
 
         var entity = HitTestScreen(p, vp);
         if (entity is not null)
-            BeginMoveSelection(e, p, entity);
-        else
         {
-            _session.SelectedId = null;
-            _session.Notify();
+            ApplyPick(entity.Id, e.KeyModifiers);
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                BeginMoveSelection(e, p, entity);
         }
+        else if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            _session.SetSelection(null);
 
         InvalidateVisual();
         e.Handled = true;
@@ -271,8 +333,8 @@ public sealed class CadDraft3DViewport : Control
 
     private void BeginMoveSelection(PointerPressedEventArgs e, Point p, CadEntity entity)
     {
-        _session.SelectedId = entity.Id;
-        _session.Notify();
+        if (!_session.SelectedIds.Contains(entity.Id))
+            _session.SetSelection(entity.Id);
         _moving = true;
         _moveEntityId = entity.Id;
         _movePointerStart = p;
@@ -343,7 +405,34 @@ public sealed class CadDraft3DViewport : Control
         {
             _tools.OnHover(SnapPlanar(hover));
             InvalidateVisual();
+            return;
         }
+
+        if (_dispatcher.ActiveTool == CadToolKind.Select)
+        {
+            var eye = _orbit.BuildEyePosition();
+            var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+            _hoverId = HitTestScreen(p, vp)?.Id;
+            InvalidateVisual();
+        }
+    }
+
+    private void ApplyPick(Guid id, KeyModifiers modifiers)
+    {
+        if (modifiers.HasFlag(KeyModifiers.Control))
+        {
+            if (_session.SelectedIds.Contains(id))
+            {
+                var remaining = _session.SelectedIds.Where(selected => selected != id).ToList();
+                _session.SelectEntities(remaining);
+                _session.Notify();
+            }
+            else
+                _session.SetSelection(id, additive: true);
+            return;
+        }
+
+        _session.SetSelection(id, additive: modifiers.HasFlag(KeyModifiers.Shift));
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -409,8 +498,9 @@ public sealed class CadDraft3DViewport : Control
                 && !CadVec.MatchesLevel(entity, elev, _settings.Settings.LevelTolerance))
                 continue;
 
-            var selected = _session.SelectedId == entity.Id;
-            var pen = selected ? SelectedPen : IsSolid(entity) ? SolidPen : SketchPen;
+            var selected = _session.SelectedId == entity.Id || _session.SelectedIds.Contains(entity.Id);
+            var hover = entity.Id == _hoverId && !selected;
+            var pen = selected ? SelectedPen : hover ? HoverPen : IsSolid(entity) ? SolidPen : SketchPen;
             DrawEntity(context, vp, size, entity, pen);
         }
 
@@ -457,7 +547,7 @@ public sealed class CadDraft3DViewport : Control
             case "circle" when entity.Center is not null:
                 DrawCircleEntity(context, vp, size, entity, pen);
                 break;
-            case "box" when CadShipGeometry.TryGetBox(entity, out _, out _):
+            case "box" when CadBoxGeometry.TryGetBox(entity, out _, out _):
                 CadDraft3DBoxWirePainter.Draw(context, vp, size, entity, pen);
                 break;
             case "sphere" when entity.Center is not null:
@@ -847,7 +937,7 @@ public sealed class CadDraft3DViewport : Control
         var bestDist = PickPixels;
         foreach (var entity in _session.Document.Entities)
         {
-            if (!IsEntityVisible(entity))
+            if (!entity.Visible || !IsEntityVisible(entity))
                 continue;
             if (_settings.Settings.IsolateLevel
                 && !CadVec.MatchesLevel(entity, _settings.Settings.DrawElevation, _settings.Settings.LevelTolerance))
@@ -919,7 +1009,7 @@ public sealed class CadDraft3DViewport : Control
         EstimatePixelsPerMeterAt(new Vector3(0, _settings.Settings.DrawElevation, 0));
 
     private bool IsEntityVisible(CadEntity entity) =>
-        _session.Hierarchy is null || _session.Visibility.IsEntityEffectivelyVisible(entity.Id);
+        CadViewVisibility.IsShown(_session, entity);
 
     private static bool IsSolid(CadEntity e) =>
         e.Kind.Equals("box", StringComparison.OrdinalIgnoreCase)

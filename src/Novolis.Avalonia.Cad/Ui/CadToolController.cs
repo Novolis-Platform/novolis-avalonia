@@ -5,7 +5,9 @@ using Novolis.Avalonia.Cad.Session;
 using Novolis.Cad.Primitives;
 using Novolis.Avalonia.Cad.Services;
 using Novolis.Math.Geometry;
+using System.Globalization;
 using System.Numerics;
+using System.Text;
 
 namespace Novolis.Avalonia.Cad.Ui;
 
@@ -14,6 +16,7 @@ public sealed class CadToolController
     private readonly CadCommandDispatcher _dispatcher;
     private readonly CadEditorSettings _settings;
     private readonly List<Vector3> _points = [];
+    private readonly StringBuilder _typed = new();
     private Vector3? _hover;
     private Vector3? _continuousAnchor;
     private bool _closeSplineHint;
@@ -27,6 +30,7 @@ public sealed class CadToolController
             if (_dispatcher.ActiveTool != CadToolKind.Line)
                 _continuousAnchor = null;
             _points.Clear();
+            _typed.Clear();
             _hover = null;
             _closeSplineHint = false;
             if (_dispatcher.ActiveTool == CadToolKind.Line && _settings.Settings.ContinuousLine && _continuousAnchor is { } anchor)
@@ -52,22 +56,47 @@ public sealed class CadToolController
         }
     }
 
-    public string PromptHint => _dispatcher.ActiveTool switch
+    public bool IsDrawingTool => _dispatcher.ActiveTool is
+        CadToolKind.Line or CadToolKind.Circle or CadToolKind.Rect
+        or CadToolKind.Wall or CadToolKind.Dimension or CadToolKind.Spline;
+
+    public bool HasTypedInput => _typed.Length > 0;
+
+    public string TypedInput => _typed.ToString();
+
+    public string PromptHint
     {
-        CadToolKind.Line when ContinuousLine && _points.Count > 0 =>
-            "Line continuous: next point (Esc ends chain)",
-        CadToolKind.Line => _points.Count == 0 ? "Line: first point" : "Line: second point",
-        CadToolKind.Circle => _points.Count == 0 ? "Circle: center" : "Circle: radius point",
-        CadToolKind.Rect => _points.Count == 0 ? "Rect: first corner" : "Rect: opposite corner",
-        CadToolKind.Spline when _closeSplineHint =>
-            "Spline: near start — click to close",
-        CadToolKind.Spline => _points.Count == 0
-            ? "Spline: points (near start closes · Enter finishes)"
-            : $"Spline: {_points.Count} pts — click / near start closes / Enter",
-        CadToolKind.Wall => _points.Count == 0 ? "Wall: first point" : "Wall: next point (Enter finishes)",
-        CadToolKind.Dimension => _points.Count == 0 ? "Dimension: first point" : "Dimension: second point",
-        _ => "Command:",
-    };
+        get
+        {
+            var hint = _dispatcher.ActiveTool switch
+            {
+                CadToolKind.Line when ContinuousLine && _points.Count > 0 =>
+                    "Line continuous: next point or type length (Esc ends chain)",
+                CadToolKind.Line => _points.Count == 0
+                    ? "Line: first point or type x,z"
+                    : "Line: second point or type length / x,z",
+                CadToolKind.Circle => _points.Count == 0
+                    ? "Circle: center or type x,z"
+                    : "Circle: radius point or type radius",
+                CadToolKind.Rect => _points.Count == 0
+                    ? "Rect: first corner or type x,z"
+                    : "Rect: opposite corner or type width x depth",
+                CadToolKind.Spline when _closeSplineHint =>
+                    "Spline: near start — click to close",
+                CadToolKind.Spline => _points.Count == 0
+                    ? "Spline: points or type x,z (near start closes · Enter finishes)"
+                    : $"Spline: {_points.Count} pts — click / type x,z / near start closes / Enter",
+                CadToolKind.Wall => _points.Count == 0
+                    ? "Wall: first point or type x,z"
+                    : "Wall: next point or type length / x,z (Enter finishes)",
+                CadToolKind.Dimension => _points.Count == 0
+                    ? "Dimension: first point or type x,z"
+                    : "Dimension: second point or type length / x,z",
+                _ => "Select: click an object. Esc cancels.",
+            };
+            return HasTypedInput ? $"{hint}  ·  {TypedInput}" : hint;
+        }
+    }
 
     public bool IsCollectingSpline => _dispatcher.ActiveTool == CadToolKind.Spline && _points.Count > 0;
 
@@ -123,12 +152,64 @@ public sealed class CadToolController
 
     public void Cancel()
     {
+        if (HasTypedInput)
+        {
+            _typed.Clear();
+            Changed?.Invoke();
+            return;
+        }
+
         _points.Clear();
         _hover = null;
         _continuousAnchor = null;
         _closeSplineHint = false;
         _dispatcher.EnterTool(CadToolKind.Select);
         Changed?.Invoke();
+    }
+
+    public bool TryAppendTyped(char value)
+    {
+        if (!IsDrawingTool)
+            return false;
+        if (!(char.IsDigit(value) || value is '.' or ',' or '-' or '@' or 'x' or 'X' or '*' or ' '))
+            return false;
+        _typed.Append(value);
+        Changed?.Invoke();
+        return true;
+    }
+
+    public bool TryBackspaceTyped()
+    {
+        if (_typed.Length == 0)
+            return false;
+        _typed.Length--;
+        Changed?.Invoke();
+        return true;
+    }
+
+    public bool TryApplyTyped(string? text = null)
+    {
+        var raw = (text ?? _typed.ToString()).Trim();
+        if (raw.Length == 0 || !IsDrawingTool)
+            return false;
+
+        _typed.Clear();
+        if (!TryResolveTypedPoint(raw, out var point))
+        {
+            Changed?.Invoke();
+            return false;
+        }
+
+        OnClick(point, 40);
+        return true;
+    }
+
+    public static bool LooksLikeTypedInput(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+        var trimmed = text.Trim();
+        return trimmed[0] is '@' or '-' or '.' || char.IsDigit(trimmed[0]);
     }
 
     public bool TryCommitSpline(bool closed = false)
@@ -299,6 +380,111 @@ public sealed class CadToolController
 
         var threshold = System.Math.Max(0.12f, span * 0.04f);
         return dist <= threshold;
+    }
+
+    private bool TryResolveTypedPoint(string raw, out Vector3 point)
+    {
+        point = default;
+        var relative = raw.StartsWith('@');
+        var body = relative ? raw[1..] : raw;
+        var unit = _settings.Settings.DisplayUnit;
+        var elevation = _settings.Settings.DrawElevation;
+
+        if (TryParseSizePair(body, unit, out var width, out var depth))
+        {
+            if (_points.Count == 0)
+                return false;
+            var origin = relative || _dispatcher.ActiveTool == CadToolKind.Rect
+                ? _points[0]
+                : ApplyElevation(_hover ?? _points[0]);
+            var sx = MathF.Sign((_hover?.X ?? origin.X + 1f) - origin.X);
+            var sz = MathF.Sign((_hover?.Z ?? origin.Z + 1f) - origin.Z);
+            if (sx == 0) sx = 1;
+            if (sz == 0) sz = 1;
+            point = new Vector3(origin.X + sx * width, elevation, origin.Z + sz * depth);
+            return true;
+        }
+
+        if (body.Contains(',') || body.Contains(' '))
+        {
+            var parts = body.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length is < 2 or > 3)
+                return false;
+            if (!TryParseDisplay(parts[0], unit, out var x))
+                return false;
+            float y = elevation;
+            float z;
+            if (parts.Length == 2)
+            {
+                if (!TryParseDisplay(parts[1], unit, out z))
+                    return false;
+            }
+            else
+            {
+                if (!TryParseDisplay(parts[1], unit, out y) || !TryParseDisplay(parts[2], unit, out z))
+                    return false;
+            }
+
+            var basis = relative
+                ? (_points.Count > 0 ? _points[^1] : Vector3.Zero)
+                : Vector3.Zero;
+            point = new Vector3(basis.X + x, relative ? basis.Y + (parts.Length == 3 ? y : 0f) : y, basis.Z + z);
+            if (!relative && parts.Length == 2)
+                point.Y = elevation;
+            return true;
+        }
+
+        if (!TryParseDisplay(body, unit, out var length) || length <= 0f)
+            return false;
+
+        if (_dispatcher.ActiveTool == CadToolKind.Circle)
+        {
+            if (_points.Count == 0)
+                return false;
+            var center = _points[0];
+            var hover = ApplyElevation(_hover ?? center + Vector3.UnitX);
+            var dir = DirectionXz(center, hover);
+            point = center + dir * length;
+            return true;
+        }
+
+        if (_points.Count == 0 && !(_dispatcher.ActiveTool == CadToolKind.Line && ContinuousLine && _continuousAnchor is not null))
+            return false;
+
+        var start = _points.Count > 0
+            ? _points[^1]
+            : ApplyElevation(_continuousAnchor!.Value);
+        var toward = ApplyElevation(_hover ?? start + Vector3.UnitX);
+        point = start + DirectionXz(start, toward) * length;
+        return true;
+    }
+
+    private static bool TryParseSizePair(string body, string unit, out float width, out float depth)
+    {
+        width = 0;
+        depth = 0;
+        var sep = body.IndexOfAny(['x', 'X', '*']);
+        if (sep <= 0 || sep >= body.Length - 1)
+            return false;
+        return TryParseDisplay(body[..sep], unit, out width)
+               && TryParseDisplay(body[(sep + 1)..], unit, out depth)
+               && width > 0f
+               && depth > 0f;
+    }
+
+    private static bool TryParseDisplay(string text, string unit, out float meters)
+    {
+        meters = 0;
+        if (!float.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var display))
+            return false;
+        meters = (float)CadUnits.ToMeters(display, unit);
+        return true;
+    }
+
+    private static Vector3 DirectionXz(Vector3 from, Vector3 to)
+    {
+        var delta = new Vector3(to.X - from.X, 0f, to.Z - from.Z);
+        return delta.LengthSquared() < 1e-10f ? Vector3.UnitX : Vector3.Normalize(delta);
     }
 
     private Vector3 ApplyElevation(Vector3 world) =>

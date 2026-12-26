@@ -18,7 +18,7 @@ public static class CadShipExterior
 
     /// <summary>
     /// Use sealed exterior pass when the document looks like a ship and contains drawable solids/meshes.
-    /// Isolate Level in the host still falls back to deck CAD (walls/spaces).
+    /// Isolate Level in the host still falls back to level CAD (walls/spaces).
     /// </summary>
     public static bool ShouldUseExterior(CadDocument document) =>
         CadVec.LooksLikeStackedDocument(document) && document.Entities.Any(IsExteriorDrawable);
@@ -111,7 +111,7 @@ public static class CadShipExterior
         var color = ResolveColor(entity);
         switch (entity.Kind.ToLowerInvariant())
         {
-            case "box" when CadShipGeometry.TryGetBox(entity, out var c, out var he):
+            case "box" when CadBoxGeometry.TryGetBox(entity, out var c, out var he):
                 if (cutaway && CulledByCutPlane(c, cutOrigin, cutNormal))
                     return;
                 World.DrawCube(c, MathF.Abs(he.X) * 2f, MathF.Abs(he.Y) * 2f, MathF.Abs(he.Z) * 2f, color);

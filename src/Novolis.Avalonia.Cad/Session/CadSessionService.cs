@@ -95,6 +95,9 @@ public sealed class CadSessionService : ICadSession
                 _editor.ToolRequested += OnEditorTool;
                 _editor.Tools.SessionExecute = Execute;
                 _editor.PropertyPanel.SessionService = this;
+                _editor.SceneTree.SessionService = this;
+                _editor.DraftViewport.SessionService = this;
+                _editor.Draft3DViewport.SessionService = this;
             }
         }
     }
@@ -290,6 +293,17 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.IsolateSpace => IsolateSpace(command),
             CadSessionActionIds.CommitWorkingSet => CommitWorkingSet(),
             CadSessionActionIds.SetWorkingSpace => SetWorkingSpace(command),
+            CadSessionActionIds.LeaveWorkingSet => LeaveWorkingSet(),
+            CadSessionActionIds.FrameSelection => FrameSelection(),
+            CadSessionActionIds.Rename => CadObjectActions.Rename(_bus, _document, command),
+            CadSessionActionIds.Hide => CadObjectActions.SetVisible(_bus, _document, command, visible: false),
+            CadSessionActionIds.Show => CadObjectActions.SetVisible(_bus, _document, command, visible: true),
+            CadSessionActionIds.SetLayer => CadObjectActions.SetLayer(_bus, _document, command),
+            CadSessionActionIds.SetTags => CadObjectActions.SetTags(_bus, _document, command),
+            CadSessionActionIds.SetSpace => CadObjectActions.SetSpace(_bus, _document, command),
+            CadSessionActionIds.SetLevel => CadObjectActions.SetLevel(_bus, _document, command),
+            CadSessionActionIds.SetPose => CadObjectActions.SetPose(_bus, _document, command),
+            CadSessionActionIds.SetStandardView => SetStandardView(command),
             _ => Fail(id, $"Unknown action '{id}'.", "unknownAction"),
         };
     }
@@ -365,10 +379,11 @@ public sealed class CadSessionService : ICadSession
 
     private CadCommandResultDto DeleteSelection()
     {
-        if (_document.SelectedId is not { } sid)
+        var ids = CadObjectActions.Selection(_document, new CadCommandDto());
+        if (ids.Count == 0)
             return Fail(CadSessionActionIds.DeleteSelection, "Nothing selected.", "noSelection");
-        _bus.Execute(new DeleteEntitiesCommand([sid]));
-        return Ok(CadSessionActionIds.DeleteSelection, "Deleted.");
+        _bus.Execute(new DeleteEntitiesCommand(ids));
+        return Ok(CadSessionActionIds.DeleteSelection, ids.Count == 1 ? "Deleted." : $"Deleted {ids.Count}.");
     }
 
     private CadCommandResultDto IsolateSubgraph(CadCommandDto command)
@@ -403,9 +418,39 @@ public sealed class CadSessionService : ICadSession
     private CadCommandResultDto SetWorkingSpace(CadCommandDto command)
     {
         var mode = (command.Mode ?? command.Kind ?? "local").Trim().ToLowerInvariant();
-        var local = mode is not ("document" or "global" or "ship");
+        var local = mode is not ("document" or "global");
         _document.SetWorkingSpaceMode(local);
         return Ok(CadSessionActionIds.SetWorkingSpace, WorkingSetMessage());
+    }
+
+    private CadCommandResultDto LeaveWorkingSet()
+    {
+        if (!_document.InWorkingSet)
+            return Fail(CadSessionActionIds.LeaveWorkingSet, "No working set is open.", "noWorkingSet");
+        _document.DiscardWorkingSet();
+        FitHandler?.Invoke();
+        Editor?.Fit();
+        return Ok(CadSessionActionIds.LeaveWorkingSet, "Left the working set without committing.");
+    }
+
+    private CadCommandResultDto SetStandardView(CadCommandDto command)
+    {
+        var name = command.Kind ?? command.Mode ?? command.Prompt;
+        if (!CadDraft3DViewport.TryParseStandardView(name, out var view))
+            return Fail(CadSessionActionIds.SetStandardView, "Use iso, top, bottom, front, back, left, or right.", "badArgs");
+        if (Editor is null)
+            return Fail(CadSessionActionIds.SetStandardView, "No Draft 3D viewport is attached.", "noEditor");
+        Editor.SetStandardView(view);
+        return Ok(CadSessionActionIds.SetStandardView, $"View {view}.");
+    }
+
+    private CadCommandResultDto FrameSelection()
+    {
+        if (Editor is not null)
+            Editor.FrameSelection();
+        else
+            FitHandler?.Invoke();
+        return Ok(CadSessionActionIds.FrameSelection, "Framed the selection.");
     }
 
     private string WorkingSetMessage()
@@ -803,7 +848,8 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.Save, "Save", true),
         A(CadSessionActionIds.Undo, "Undo", _bus.CanUndo, _bus.CanUndo ? null : "Nothing to undo"),
         A(CadSessionActionIds.Redo, "Redo", _bus.CanRedo, _bus.CanRedo ? null : "Nothing to redo"),
-        A(CadSessionActionIds.DeleteSelection, "Delete selection", _document.SelectedId is not null, "Nothing selected"),
+        A(CadSessionActionIds.DeleteSelection, "Delete selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.Select, "Select entity", true),
         A(CadSessionActionIds.Fit, "Fit", true),
         A(CadSessionActionIds.SetTool, "Set tool", true),
@@ -859,9 +905,31 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.PoseMannequin, "Pose mannequin", true),
         A(CadSessionActionIds.RigMannequin, "Rig mannequin", true),
         A(CadSessionActionIds.IsolateSubgraph, "Isolate subgraph", _document.SelectedId is not null && !_document.InWorkingSet, "Select a subgraph"),
-        A(CadSessionActionIds.IsolateSpace, "Isolate space", !_document.InWorkingSet, "Already in a working set"),
+        A(CadSessionActionIds.IsolateSpace, "Isolate space",
+            !_document.InWorkingSet && !string.IsNullOrWhiteSpace(_document.SelectedSpaceName),
+            _document.InWorkingSet ? "Already in a working set" : "Select a space or a member of a named space"),
         A(CadSessionActionIds.CommitWorkingSet, "Commit working set", _document.InWorkingSet, "No working set"),
         A(CadSessionActionIds.SetWorkingSpace, "Set working space (local|document)", _document.InWorkingSet, "No working set"),
+        A(CadSessionActionIds.LeaveWorkingSet, "Leave working set", _document.InWorkingSet, "No working set"),
+        A(CadSessionActionIds.FrameSelection, "Frame selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.Rename, "Rename selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.Hide, "Hide selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.Show, "Show selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.SetLayer, "Set layer on selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.SetTags, "Set tags on selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.SetSpace, "Set space on selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.SetLevel, "Set level on selection",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.SetPose, "Set placement of selection",
+            _document.SelectedId is not null, "Nothing selected"),
+        A(CadSessionActionIds.SetStandardView, "Set standard view (iso|top|bottom|front|back|left|right)", true),
         .._extra.Keys.Select(k => A(k, k, true)),
     ];
 

@@ -69,4 +69,15 @@ public static class CadSessionActionIds
     public const string IsolateSpace = "isolatespace";
     public const string CommitWorkingSet = "commitworkingset";
     public const string SetWorkingSpace = "setworkingspace";
+    public const string LeaveWorkingSet = "leaveworkingset";
+    public const string FrameSelection = "frameselection";
+    public const string Rename = "rename";
+    public const string Hide = "hide";
+    public const string Show = "show";
+    public const string SetLayer = "setlayer";
+    public const string SetTags = "settags";
+    public const string SetSpace = "setspace";
+    public const string SetLevel = "setlevel";
+    public const string SetPose = "setpose";
+    public const string SetStandardView = "setstandardview";
 }

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text.Json;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Session;
@@ -630,25 +629,25 @@ public sealed class CadCommandDispatcher
         {
             if (!RequireNumbers(call, 3, out var n, out var err))
                 return err;
-            _bus.Execute(new AddEntityCommand(TagShipExterior(new CadEntity
+            _bus.Execute(new AddEntityCommand(new CadEntity
             {
                 Name = NextName("Box"),
                 Kind = "box",
                 Center = CadVec.Xyz(0, (float)n[1] * 0.5f, 0),
                 HalfExtents = [(float)n[0] * 0.5f, (float)n[1] * 0.5f, (float)n[2] * 0.5f],
-            })));
+            }));
             return null;
         }
 
         if (!RequireNumbers(call, 6, out var m, out var err6))
             return err6;
-        _bus.Execute(new AddEntityCommand(TagShipExterior(new CadEntity
+        _bus.Execute(new AddEntityCommand(new CadEntity
         {
             Name = NextName("Box"),
             Kind = "box",
             Center = CadVec.Xyz((float)m[0], (float)m[1], (float)m[2]),
             HalfExtents = [(float)m[3] * 0.5f, (float)m[4] * 0.5f, (float)m[5] * 0.5f],
-        })));
+        }));
         return null;
     }
 
@@ -658,14 +657,14 @@ public sealed class CadCommandDispatcher
         {
             if (!RequireNumbers(call, 2, out var n, out var err))
                 return err;
-            _bus.Execute(new AddEntityCommand(TagShipExterior(new CadEntity
+            _bus.Execute(new AddEntityCommand(new CadEntity
             {
                 Name = NextName("Cylinder"),
                 Kind = "cylinder",
                 Center = CadVec.Xyz(0, (float)n[1] * 0.5f, 0),
                 Radius = (float)n[0],
                 Height = (float)n[1],
-            })));
+            }));
             return null;
         }
 
@@ -673,14 +672,14 @@ public sealed class CadCommandDispatcher
         {
             if (!RequireNumbers(call, 5, out var n, out var err))
                 return err;
-            _bus.Execute(new AddEntityCommand(TagShipExterior(new CadEntity
+            _bus.Execute(new AddEntityCommand(new CadEntity
             {
                 Name = NextName("Cylinder"),
                 Kind = "cylinder",
                 Center = CadVec.Xyz((float)n[0], (float)n[1], (float)n[2]),
                 Radius = (float)n[3],
                 Height = (float)n[4],
-            })));
+            }));
             return null;
         }
 
@@ -693,25 +692,25 @@ public sealed class CadCommandDispatcher
         {
             if (!RequireNumbers(call, 1, out var n, out var err))
                 return err;
-            _bus.Execute(new AddEntityCommand(TagShipExterior(new CadEntity
+            _bus.Execute(new AddEntityCommand(new CadEntity
             {
                 Name = NextName("Sphere"),
                 Kind = "sphere",
                 Center = CadVec.Xyz(0, (float)n[0], 0),
                 Radius = (float)n[0],
-            })));
+            }));
             return null;
         }
 
         if (!RequireNumbers(call, 4, out var m, out var err4))
             return err4;
-        _bus.Execute(new AddEntityCommand(TagShipExterior(new CadEntity
+        _bus.Execute(new AddEntityCommand(new CadEntity
         {
             Name = NextName("Sphere"),
             Kind = "sphere",
             Center = CadVec.Xyz((float)m[0], (float)m[1], (float)m[2]),
             Radius = (float)m[3],
-        })));
+        }));
         return null;
     }
 
@@ -809,15 +808,6 @@ public sealed class CadCommandDispatcher
 
         error = null;
         return true;
-    }
-
-    private CadEntity TagShipExterior(CadEntity entity)
-    {
-        if (!CadVec.LooksLikeStackedDocument(_session.Document))
-            return entity;
-        entity.Properties ??= new Dictionary<string, JsonElement>();
-        entity.Properties["exterior"] = JsonSerializer.SerializeToElement(true);
-        return entity;
     }
 
     private static string Fmt(double value) =>

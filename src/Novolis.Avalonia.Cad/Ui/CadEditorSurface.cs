@@ -56,6 +56,7 @@ public sealed class CadEditorSurface : Panel
             SelectionModeChanged?.Invoke(mode);
         };
         ToolStrip.ToolRequested += id => ToolRequested?.Invoke(id);
+        SceneTree.RenameRequested += () => PropertyPanel.FocusName();
         SceneTree.EntitiesSelected += ids =>
         {
             PropertyPanel.Refresh();
@@ -153,6 +154,25 @@ public sealed class CadEditorSurface : Panel
                 ModelRenderer.Fit();
                 break;
         }
+    }
+
+    public void SetStandardView(CadStandardView view) => Draft3DViewport.SetStandardView(view);
+
+    public void FrameSelection()
+    {
+        var ids = Session.SelectedIds.Count > 0
+            ? Session.SelectedIds
+            : Session.SelectedId is { } id ? [id] : [];
+        if (ids.Count == 0)
+        {
+            Fit();
+            return;
+        }
+
+        DraftViewport.Frame(ids);
+        Draft3DViewport.Frame(ids);
+        if (Workspace == CadWorkspace.Preview)
+            ModelRenderer.Fit();
     }
 
     private void ApplyWorkspace(CadWorkspace workspace)
