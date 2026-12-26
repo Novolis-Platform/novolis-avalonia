@@ -7,6 +7,7 @@ using Novolis.Avalonia.Cad.Ui;
 using Novolis.Avalonia.Raylib;
 using Novolis.Cad.Drawing;
 using Novolis.Cad.Primitives;
+using Novolis.Cad.Query;
 using Novolis.Modeling;
 
 namespace Novolis.Avalonia.Cad.Session;
@@ -66,6 +67,9 @@ public sealed class CadSessionService : ICadSession
 
     /// <summary>App-level Draft2D/Draft3D/Model/Stage switch (Cad Studio 3D host).</summary>
     public event Action<string>? StudioWorkspaceRequested;
+
+    /// <summary>Host hook for Raylib / Scene / CPU / Vulkan stills that need a live viewport.</summary>
+    public Func<CadCommandDto, CadCommandResultDto>? RenderStillHook { get; set; }
 
     /// <summary>Optional exterior renderer owned by this CAD session.</summary>
     public CadExteriorHooks? ExteriorHooks
@@ -232,10 +236,10 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.Select => Select(command),
             CadSessionActionIds.Fit => Do(id, () =>
             {
-                if (Editor is not null)
-                    Editor.Fit();
+                if (FitHandler is not null)
+                    FitHandler();
                 else
-                    FitHandler?.Invoke();
+                    Editor?.Fit();
                 return "Fit.";
             }),
             CadSessionActionIds.SetTool => SetTool(command),
@@ -269,6 +273,8 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.ExportScene => CadDraftingActions.ExportScene(_document, command),
             CadSessionActionIds.BridgeScene => ActBridgeScene(command),
             CadSessionActionIds.SetMaterial => CadDraftingActions.SetMaterial(_bus, _document, command),
+            CadSessionActionIds.ListMaterials => CadDraftingActions.ListMaterials(_document),
+            CadSessionActionIds.SetMaterialFinish => CadDraftingActions.SetMaterialFinish(_bus, _document, command),
             CadSessionActionIds.SetWallSide => CadDraftingActions.SetWallSide(_bus, _document, command),
             CadSessionActionIds.AddWall => CadDraftingActions.AddWall(_bus, command),
             CadSessionActionIds.ExtrudeProfile => CadFeatureActions.Extrude(_bus, _document, command),
@@ -304,6 +310,19 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.SetLevel => CadObjectActions.SetLevel(_bus, _document, command),
             CadSessionActionIds.SetPose => CadObjectActions.SetPose(_bus, _document, command),
             CadSessionActionIds.SetStandardView => SetStandardView(command),
+            CadSessionActionIds.SetDisplayMode => SetDisplayMode(command),
+            CadSessionActionIds.Measure => CadExchangeActions.Measure(_document),
+            CadSessionActionIds.ExportStl => CadExchangeActions.ExportStl(_document, command),
+            CadSessionActionIds.ExportObj => CadExchangeActions.ExportObj(_document, command),
+            CadSessionActionIds.ExportStep => CadExchangeActions.ExportStep(_document, command),
+            CadSessionActionIds.ExportDxf => CadExchangeActions.ExportDxf(_document, command),
+            CadSessionActionIds.ImportDxf => ImportDxf(command),
+            CadSessionActionIds.ExportShadedPng => CadExchangeActions.ExportShadedPng(_document, command),
+            CadSessionActionIds.ExportContactSheet => CadExchangeActions.ExportContactSheet(_document, command),
+            CadSessionActionIds.ExportSvg => CadExchangeActions.ExportSvg(_document, command),
+            CadSessionActionIds.ExportCycles => CadExchangeActions.ExportCycles(_document, command),
+            CadSessionActionIds.RenderStill => RenderStill(command),
+            CadSessionActionIds.SetIsolateLevel => SetIsolateLevel(command),
             _ => Fail(id, $"Unknown action '{id}'.", "unknownAction"),
         };
     }
@@ -442,6 +461,59 @@ public sealed class CadSessionService : ICadSession
             return Fail(CadSessionActionIds.SetStandardView, "No Draft 3D viewport is attached.", "noEditor");
         Editor.SetStandardView(view);
         return Ok(CadSessionActionIds.SetStandardView, $"View {view}.");
+    }
+
+    private CadCommandResultDto SetDisplayMode(CadCommandDto command)
+    {
+        var name = command.Kind ?? command.Mode ?? command.Prompt;
+        if (!CadDraftDisplayModeParser.TryParse(name, out var mode))
+            return Fail(CadSessionActionIds.SetDisplayMode, "Use wire, hidden, shaded, or shadededges.", "badArgs");
+        _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
+        Editor?.SetDisplayMode(mode);
+        return Ok(CadSessionActionIds.SetDisplayMode, $"Display {CadDraftDisplayModeParser.ToStorage(mode)}.");
+    }
+
+    private CadCommandResultDto RenderStill(CadCommandDto command)
+    {
+        var engine = (command.Kind ?? command.Tool ?? "software").Trim().ToLowerInvariant();
+        if (engine is "raylib" or "model" or "scene" or "opengl" or "cpu" or "vulkan" or "scene-raylib")
+        {
+            if (RenderStillHook is not null)
+                return RenderStillHook(command);
+            if (engine is "raylib" or "model")
+            {
+                command.Kind ??= "model";
+                var result = ExportModel(command);
+                return result.Ok
+                    ? Ok(CadSessionActionIds.RenderStill, result.Message, result.Paths)
+                    : Fail(CadSessionActionIds.RenderStill, result.Message ?? "Raylib still failed.", result.ErrorCode ?? "raylib");
+            }
+
+            return Fail(CadSessionActionIds.RenderStill, "Stage host required for Scene stills.", "noHost");
+        }
+
+        return CadExchangeActions.RenderStill(_document, command);
+    }
+
+    private CadCommandResultDto SetIsolateLevel(CadCommandDto command)
+    {
+        if (command.Snap is not { } isolate)
+            return Fail(CadSessionActionIds.SetIsolateLevel, "snap true or false required.", "badArgs");
+        _settings.Settings.IsolateLevel = isolate;
+        Editor?.Fit();
+        return Ok(CadSessionActionIds.SetIsolateLevel, isolate ? "Isolate level on." : "Isolate level off.");
+    }
+
+    private CadCommandResultDto ImportDxf(CadCommandDto command)
+    {
+        var result = CadExchangeActions.ImportDxf(_document, command);
+        if (result.Ok)
+        {
+            FitHandler?.Invoke();
+            Editor?.Fit();
+        }
+
+        return result;
     }
 
     private CadCommandResultDto FrameSelection()
@@ -740,7 +812,18 @@ public sealed class CadSessionService : ICadSession
             : command.Path!;
         if (PlanViewport is null)
             return Fail(CadSessionActionIds.ExportPlanPng, "No plan viewport.", "noPlan");
-        var ok = InvokeOnUi(() => CadViewportExporter.TryExportPlanPng(PlanViewport, path));
+        var ok = InvokeOnUi(() =>
+        {
+            if (PlanViewport.IsVisible
+                && PlanViewport.Bounds.Width >= 2 && PlanViewport.Bounds.Height >= 2
+                && CadViewportExporter.TryExportPlanPng(PlanViewport, path))
+                return true;
+            CadPreview.WritePng(
+                _document.Document,
+                path,
+                new CadView().Orbit(0f).Elevation(89f));
+            return File.Exists(path);
+        });
         if (!ok)
             return Fail(CadSessionActionIds.ExportPlanPng, "Plan PNG failed.", "exportFailed");
         RememberExport(path);
@@ -756,7 +839,7 @@ public sealed class CadSessionService : ICadSession
         var path = string.IsNullOrWhiteSpace(command.Path)
             ? CadViewportExporter.AllocatePath(root, command.Kind ?? "model")
             : command.Path!;
-        var okPath = InvokeOnUiAsync(() => CadViewportExporter.ExportModelPngAsync(host, path)).GetAwaiter().GetResult();
+        var okPath = WaitForUiTask(InvokeOnUiAsync(() => CadViewportExporter.ExportModelPngAsync(host, path)));
         if (okPath is null)
             return Fail(command.ActionId, "Model PNG failed.", "exportFailed");
         RememberExport(okPath);
@@ -766,7 +849,7 @@ public sealed class CadSessionService : ICadSession
     private CadCommandResultDto ExportTour(CadCommandDto command)
     {
         if (AsyncExportHook is not null)
-            return AsyncExportHook(command).GetAwaiter().GetResult();
+            return WaitForUiTask(AsyncExportHook(command));
         return Fail(CadSessionActionIds.ExportViewTour, "No view tour hook registered.", "noTour");
     }
 
@@ -884,6 +967,8 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.ExportScene, "Export .nov3djson", true),
         A(CadSessionActionIds.BridgeScene, "Bridge to Scene (in-memory)", true),
         A(CadSessionActionIds.SetMaterial, "Set material on selection", _document.SelectedId is not null, "Nothing selected"),
+        A(CadSessionActionIds.ListMaterials, "List material library", true),
+        A(CadSessionActionIds.SetMaterialFinish, "Set material finish on selection", _document.SelectedId is not null, "Nothing selected"),
         A(CadSessionActionIds.SetWallSide, "Set wall side shape", _document.SelectedId is not null, "Nothing selected"),
         A(CadSessionActionIds.AddWall, "Add wall", true),
         A(CadSessionActionIds.ExtrudeProfile, "Extrude profile", true),
@@ -930,6 +1015,20 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.SetPose, "Set placement of selection",
             _document.SelectedId is not null, "Nothing selected"),
         A(CadSessionActionIds.SetStandardView, "Set standard view (iso|top|bottom|front|back|left|right)", true),
+        A(CadSessionActionIds.SetDisplayMode, "Set Draft 3D display (wire|hidden|shaded|shadededges)", true),
+        A(CadSessionActionIds.Measure, "Measure selection size or center distance",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.ExportStl, "Export STL", true),
+        A(CadSessionActionIds.ExportObj, "Export OBJ", true),
+        A(CadSessionActionIds.ExportStep, "Export STEP", true),
+        A(CadSessionActionIds.ExportDxf, "Export DXF", true),
+        A(CadSessionActionIds.ImportDxf, "Import DXF", true),
+        A(CadSessionActionIds.ExportShadedPng, "Export shaded PNG", true),
+        A(CadSessionActionIds.ExportContactSheet, "Export contact sheet PNG", true),
+        A(CadSessionActionIds.ExportSvg, "Export shaded SVG", true),
+        A(CadSessionActionIds.ExportCycles, "Export Cycles stills", true),
+        A(CadSessionActionIds.RenderStill, "Render selection or document (software|silk|cycles|raylib|scene|cpu|vulkan)", true),
+        A(CadSessionActionIds.SetIsolateLevel, "Isolate plan to the current level", true),
         .._extra.Keys.Select(k => A(k, k, true)),
     ];
 
@@ -1028,6 +1127,19 @@ public sealed class CadSessionService : ICadSession
         if (global::Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
             return body();
         return global::Avalonia.Threading.Dispatcher.UIThread.Invoke(body);
+    }
+
+    private static T WaitForUiTask<T>(Task<T> task)
+    {
+        if (task.IsCompleted
+            || global::Avalonia.Application.Current is null
+            || !global::Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            return task.GetAwaiter().GetResult();
+
+        var frame = new global::Avalonia.Threading.DispatcherFrame();
+        task.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
+        global::Avalonia.Threading.Dispatcher.UIThread.PushFrame(frame);
+        return task.GetAwaiter().GetResult();
     }
 
     private static Task<T> InvokeOnUiAsync<T>(Func<Task<T>> body)

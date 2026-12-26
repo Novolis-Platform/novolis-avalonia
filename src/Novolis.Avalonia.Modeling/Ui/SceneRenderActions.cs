@@ -74,6 +74,25 @@ public static class SceneRenderActions
         await _open.SavePngAsync().ConfigureAwait(true);
     }
 
+    /// <summary>Writes a shaded Scene still to <paramref name="path"/> without a file picker.</summary>
+    public static async Task<bool> SaveRenderPngToAsync(
+        Control host,
+        SceneSessionService session,
+        string path,
+        Action<string>? notice = null)
+    {
+        if (_open is null || !_open.IsVisible)
+            ShowRenderWindow(host, session, notice);
+
+        if (_open is null)
+        {
+            notice?.Invoke("Render window unavailable.");
+            return false;
+        }
+
+        return await _open.SavePngToAsync(path).ConfigureAwait(true);
+    }
+
     public static void EnsureStudioLights(SceneSessionService session, Action<string>? notice = null)
     {
         var lights = session.Document.Nodes.OfType<LightNode>().ToList();

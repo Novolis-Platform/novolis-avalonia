@@ -186,6 +186,7 @@ public sealed class CadModelRenderer
             return true;
 
         return _settings.Settings.IsolateLevel
+               && CadVec.LooksLikeStackedDocument(_session.Document)
                && !CadVec.MatchesLevel(entity, _settings.Settings.DrawElevation, _settings.Settings.LevelTolerance);
     }
 
@@ -281,7 +282,7 @@ public sealed class CadModelRenderer
         }
     }
 
-    private static void DrawEntity(CadEntity entity, bool selected)
+    private void DrawEntity(CadEntity entity, bool selected)
     {
         var baseColor = ResolveColor(entity, selected);
         switch (entity.Kind.ToLowerInvariant())
@@ -393,17 +394,18 @@ public sealed class CadModelRenderer
         }
     }
 
-    private static Color ResolveColor(CadEntity entity, bool selected)
+    private Color ResolveColor(CadEntity entity, bool selected)
     {
         if (selected)
             return Selected;
-        if (entity.Color is { Length: >= 3 } rgb)
+        if (!string.IsNullOrWhiteSpace(entity.Material) || entity.ShapeId is not null || entity.Color is { Length: >= 3 })
         {
+            var albedo = CadMaterialShade.Normalize(CadMaterialLibrary.For(_session.Document).Resolve(entity).Albedo);
             return Color.FromArgb(
                 255,
-                (int)(System.Math.Clamp(rgb[0], 0, 1) * 255),
-                (int)(System.Math.Clamp(rgb[1], 0, 1) * 255),
-                (int)(System.Math.Clamp(rgb[2], 0, 1) * 255));
+                (int)(albedo[0] * 255f),
+                (int)(albedo[1] * 255f),
+                (int)(albedo[2] * 255f));
         }
 
         return entity.Kind.ToLowerInvariant() switch

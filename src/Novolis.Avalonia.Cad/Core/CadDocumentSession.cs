@@ -68,6 +68,7 @@ public sealed class CadDocumentSession
         {
             // Prefer new path; leave legacy file in place.
             Document = CreateStarter();
+            CadMaterialLibrary.Bind(Document, null);
             BindDocumentHierarchy();
             DocumentPath = _settings.DocumentPath;
             Save();
@@ -75,6 +76,7 @@ public sealed class CadDocumentSession
         }
 
         Document = CreateStarter();
+        CadMaterialLibrary.Bind(Document, null);
         BindDocumentHierarchy();
         DocumentPath = _settings.DocumentPath;
         Save();
@@ -84,6 +86,7 @@ public sealed class CadDocumentSession
     {
         LeaveWorkingSet(saveIfDirty: true);
         Document = CreateStarter();
+        CadMaterialLibrary.Bind(Document, null);
         BindDocumentHierarchy();
         ApplyStackedPlanElevation();
         DocumentPath = _settings.DocumentPath;
@@ -122,6 +125,7 @@ public sealed class CadDocumentSession
         ArgumentNullException.ThrowIfNull(document);
         LeaveWorkingSet(saveIfDirty: false);
         Document = document;
+        CadMaterialLibrary.For(Document);
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
         SelectedIds.Clear();
@@ -309,10 +313,12 @@ public sealed class CadDocumentSession
             && CadDocumentHierarchy.LevelFloorElevation(Document) is { } floor)
         {
             _settings.Settings.DrawElevation = floor;
+            _settings.Settings.IsolateLevel = true;
             return;
         }
 
         _settings.Settings.DrawElevation = 0f;
+        _settings.Settings.IsolateLevel = false;
     }
 
     private void ApplyWorkingSetElevation()

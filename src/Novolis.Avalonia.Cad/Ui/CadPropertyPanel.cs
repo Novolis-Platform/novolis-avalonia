@@ -18,7 +18,7 @@ public sealed class CadPropertyPanel : UserControl
     private readonly CadDocumentSession _document;
     private CadSessionService? _session;
     private readonly TextBlock _title = new() { FontWeight = FontWeight.SemiBold, FontSize = 14 };
-    private readonly StackPanel _body = new() { Spacing = 6 };
+    private readonly StackPanel _body = new() { Spacing = 4 };
     private readonly ScrollViewer _scroll;
     private CadWorkspace _workspace = CadWorkspace.Cad;
     private TextBox? _nameBox;
@@ -32,8 +32,8 @@ public sealed class CadPropertyPanel : UserControl
         {
             Content = new StackPanel
             {
-                Margin = new Thickness(8),
-                Spacing = 8,
+                Margin = new Thickness(8, 6, 8, 8),
+                Spacing = 6,
                 Children = { _title, _body },
             },
         };
@@ -81,6 +81,10 @@ public sealed class CadPropertyPanel : UserControl
         {
             Rebuild();
         }
+        catch (Exception ex)
+        {
+            _body.Children.Add(Hint(ex.Message));
+        }
         finally
         {
             _binding = false;
@@ -113,8 +117,8 @@ public sealed class CadPropertyPanel : UserControl
             _title.Text = $"{selected.Count} objects";
             _body.Children.Add(Hint("Shared fields. Mixed values stay blank until you type a replacement."));
             AddNameEditor(selected);
-            AddClassificationEditors(selected);
             AddMaterialEditor(selected);
+            AddClassificationEditors(selected);
             AddWorkingSetInfo();
             return;
         }
@@ -125,10 +129,10 @@ public sealed class CadPropertyPanel : UserControl
         _title.Text = entity.Name ?? entity.Kind;
         _body.Children.Add(Hint(entity.Kind + WorkspaceHint(entity, cat)));
         AddNameEditor(selected);
-        AddClassificationEditors(selected);
+        AddSizeEditors(entity);
         AddPoseEditor(entity);
         AddMaterialEditor(selected);
-        AddSizeEditors(entity);
+        AddClassificationEditors(selected);
 
         if (entity.Kind.Equals("wall", StringComparison.OrdinalIgnoreCase))
             AddWallEditors(entity);
@@ -162,7 +166,7 @@ public sealed class CadPropertyPanel : UserControl
     {
         _body.Children.Add(Label("Document"));
         _body.Children.Add(Hint(
-            $"{_document.Document.Name}\n{_document.Document.Entities.Count} objects\n{_document.Document.Layers.Count} layers"));
+            $"{_document.Document.Name}\n{_document.Document.Entities.Count} objects · {_document.Document.Layers.Count} layers"));
     }
 
     private void AddNameEditor(IReadOnlyList<CadEntity> selected)
@@ -196,9 +200,6 @@ public sealed class CadPropertyPanel : UserControl
                 return;
             Execute(CadSessionActionIds.SetLayer, kind: name == "None" ? "none" : name);
         };
-        _body.Children.Add(Label("Layer"));
-        _body.Children.Add(layer);
-
         var spaceName = Shared(selected, SpaceNameOf);
         var space = new ComboBox
         {
@@ -213,22 +214,18 @@ public sealed class CadPropertyPanel : UserControl
                 return;
             Execute(CadSessionActionIds.SetSpace, kind: name == "None" ? "none" : name);
         };
-        _body.Children.Add(Label("Space"));
-        _body.Children.Add(space);
+        _body.Children.Add(PairRow(("Layer", layer), ("Space", space)));
 
         var tags = Shared(selected, entity => entity.Tags is { Count: > 0 } ? string.Join(", ", entity.Tags) : "");
         var tagBox = Field(tags ?? "");
         tagBox.PlaceholderText = tags is null ? "Mixed tags" : "tag, tag";
         BindApply(tagBox, text => Execute(CadSessionActionIds.SetTags, prompt: text));
-        _body.Children.Add(Label("Tags"));
-        _body.Children.Add(tagBox);
 
         var level = Shared(selected, entity => entity.Level.ToString(CultureInfo.InvariantCulture));
         var levelBox = Field(level ?? "");
         levelBox.PlaceholderText = level is null ? "Mixed" : "Level";
         BindApply(levelBox, text => Execute(CadSessionActionIds.SetLevel, kind: text));
-        _body.Children.Add(Label("Level"));
-        _body.Children.Add(levelBox);
+        _body.Children.Add(PairRow(("Tags", tagBox), ("Level", levelBox)));
 
         var visible = selected.All(entity => entity.Visible);
         var hidden = selected.All(entity => !entity.Visible);
@@ -269,9 +266,7 @@ public sealed class CadPropertyPanel : UserControl
         BindApply(x, _ => ApplyPose());
         BindApply(y, _ => ApplyPose());
         BindApply(z, _ => ApplyPose());
-        _body.Children.Add(AxisRow("X", x));
-        _body.Children.Add(AxisRow("Y", y));
-        _body.Children.Add(AxisRow("Z", z));
+        _body.Children.Add(TripleRow(("X", x), ("Y", y), ("Z", z)));
 
         if (_document.InWorkingSet)
         {
@@ -284,11 +279,106 @@ public sealed class CadPropertyPanel : UserControl
     private void AddMaterialEditor(IReadOnlyList<CadEntity> selected)
     {
         var material = Shared(selected, entity => entity.Material ?? "");
-        var box = Field(material ?? "");
-        box.PlaceholderText = material is null ? "Mixed materials" : "Material name";
-        BindApply(box, text => Execute(CadSessionActionIds.SetMaterial, kind: text));
+        var names = CadMaterialLibrary.For(_document.Document).Names().ToList();
+        if (!string.IsNullOrWhiteSpace(material) && !names.Contains(material, StringComparer.OrdinalIgnoreCase))
+            names.Insert(0, material);
+        var picker = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = names,
+            SelectedItem = material,
+            PlaceholderText = material is null ? "Mixed materials" : "Material",
+            IsEditable = true,
+        };
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (_editing || _binding || picker.SelectedItem is not string name || string.IsNullOrWhiteSpace(name))
+                return;
+            Execute(CadSessionActionIds.SetMaterial, kind: name);
+        };
+        picker.LostFocus += (_, _) =>
+        {
+            if (_editing || _binding)
+                return;
+            var typed = picker.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(typed) || string.Equals(typed, material, StringComparison.OrdinalIgnoreCase))
+                return;
+            Execute(CadSessionActionIds.SetMaterial, kind: typed);
+        };
+        var resolved = selected
+            .Select(entity => CadMaterialLibrary.For(_document.Document).Resolve(entity))
+            .ToArray();
+        var swatch = new Border
+        {
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(3),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(160, 168, 180)),
+            BorderThickness = new Thickness(1),
+            Background = SwatchBrush(resolved),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        var materialRow = new DockPanel();
+        DockPanel.SetDock(swatch, Dock.Left);
+        materialRow.Children.Add(swatch);
+        materialRow.Children.Add(picker);
         _body.Children.Add(Label("Material"));
-        _body.Children.Add(box);
+        _body.Children.Add(materialRow);
+
+        var finish = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto"),
+        };
+        AddFinishCell(finish, 0, 0, "Roughness", "roughness", resolved, item => item.Roughness);
+        AddFinishCell(finish, 0, 1, "Metalness", "metalness", resolved, item => item.Metalness);
+        AddFinishCell(finish, 1, 0, "Coat", "coat", resolved, item => item.Coat);
+        AddFinishCell(finish, 1, 1, "Sheen", "sheen", resolved, item => item.Sheen);
+        AddFinishCell(finish, 2, 0, "Emission", "emission", resolved, item => item.Emission);
+        AddFinishCell(finish, 2, 1, "Density", "density", resolved, item => item.Density);
+        _body.Children.Add(finish);
+    }
+
+    private void AddFinishCell(
+        Grid grid,
+        int row,
+        int column,
+        string label,
+        string key,
+        IReadOnlyList<CadResolvedMaterial> resolved,
+        Func<CadResolvedMaterial, float> read)
+    {
+        var shared = resolved.Count == 0
+            ? ""
+            : resolved.All(item => System.Math.Abs(read(item) - read(resolved[0])) < 0.0005f)
+                ? read(resolved[0]).ToString("0.###", CultureInfo.InvariantCulture)
+                : "";
+        var box = Field(shared);
+        box.PlaceholderText = string.IsNullOrEmpty(shared) && resolved.Count > 1 ? "Mixed" : label;
+        BindApply(box, text => Execute(
+            CadSessionActionIds.SetMaterialFinish,
+            properties: new Dictionary<string, string> { [key] = text }));
+        var cell = new StackPanel
+        {
+            Spacing = 2,
+            Margin = new Thickness(column == 0 ? 0 : 6, 0, column == 0 ? 6 : 0, 6),
+            Children = { Label(label), box },
+        };
+        Grid.SetRow(cell, row);
+        Grid.SetColumn(cell, column);
+        grid.Children.Add(cell);
+    }
+
+    private static IBrush SwatchBrush(IReadOnlyList<CadResolvedMaterial> resolved)
+    {
+        if (resolved.Count == 0)
+            return new SolidColorBrush(Color.FromRgb(118, 148, 168));
+        var albedo = CadMaterialShade.Normalize(resolved[0].Albedo);
+        return new SolidColorBrush(Color.FromRgb(
+            (byte)System.Math.Clamp((int)MathF.Round(albedo[0] * 255f), 0, 255),
+            (byte)System.Math.Clamp((int)MathF.Round(albedo[1] * 255f), 0, 255),
+            (byte)System.Math.Clamp((int)MathF.Round(albedo[2] * 255f), 0, 255)));
     }
 
     private void AddSizeEditors(CadEntity entity)
@@ -310,9 +400,20 @@ public sealed class CadPropertyPanel : UserControl
         var kind = entity.Kind.ToLowerInvariant();
         if (kind is "box" or "wedge" && entity.HalfExtents is { Length: >= 3 })
         {
-            Size("Width", "width", entity.HalfExtents[0] * 2f);
-            Size("Height", "boxheight", entity.HalfExtents[1] * 2f);
-            Size("Depth", "boxdepth", entity.HalfExtents[2] * 2f);
+            var width = Field((entity.HalfExtents[0] * 2f).ToString("0.###", CultureInfo.InvariantCulture));
+            var height = Field((entity.HalfExtents[1] * 2f).ToString("0.###", CultureInfo.InvariantCulture));
+            var depth = Field((entity.HalfExtents[2] * 2f).ToString("0.###", CultureInfo.InvariantCulture));
+            BindApply(width, text => Execute(
+                CadSessionActionIds.SetFeatureSize,
+                properties: new Dictionary<string, string> { ["field"] = "width", ["value"] = text }));
+            BindApply(height, text => Execute(
+                CadSessionActionIds.SetFeatureSize,
+                properties: new Dictionary<string, string> { ["field"] = "boxheight", ["value"] = text }));
+            BindApply(depth, text => Execute(
+                CadSessionActionIds.SetFeatureSize,
+                properties: new Dictionary<string, string> { ["field"] = "boxdepth", ["value"] = text }));
+            _body.Children.Add(Label("Size (m)"));
+            _body.Children.Add(TripleRow(("W", width), ("H", height), ("D", depth)));
         }
         else if (kind is "cylinder" or "hole")
         {
@@ -471,7 +572,13 @@ public sealed class CadPropertyPanel : UserControl
             : null;
     }
 
-    private static TextBox Field(string text) => new() { Text = text };
+    private static TextBox Field(string text) => new()
+    {
+        Text = text,
+        MinHeight = 26,
+        FontSize = 12,
+        Padding = new Thickness(6, 2),
+    };
 
     private static TextBlock Label(string text) => new()
     {
@@ -488,27 +595,51 @@ public sealed class CadPropertyPanel : UserControl
         FontSize = 12,
     };
 
-    private static Control AxisRow(string axis, TextBox box)
+    private static Control PairRow((string Label, Control Field) left, (string Label, Control Field) right)
     {
-        var row = new DockPanel();
-        var label = new TextBlock
+        var grid = new Grid
         {
-            Text = axis,
-            Width = 18,
-            VerticalAlignment = VerticalAlignment.Center,
-            Opacity = 0.7,
+            ColumnDefinitions = new ColumnDefinitions("*,*"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
         };
-        DockPanel.SetDock(label, Dock.Left);
-        row.Children.Add(label);
-        row.Children.Add(box);
-        return row;
+        AddLabeledCell(grid, 0, left);
+        AddLabeledCell(grid, 1, right);
+        return grid;
+    }
+
+    private static Control TripleRow(
+        (string Label, Control Field) a,
+        (string Label, Control Field) b,
+        (string Label, Control Field) c)
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*,*"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+        };
+        AddLabeledCell(grid, 0, a);
+        AddLabeledCell(grid, 1, b);
+        AddLabeledCell(grid, 2, c);
+        return grid;
+    }
+
+    private static void AddLabeledCell(Grid grid, int column, (string Label, Control Field) cell)
+    {
+        var stack = new StackPanel
+        {
+            Spacing = 2,
+            Margin = new Thickness(column == 0 ? 0 : 4, 0, 0, 0),
+            Children = { Label(cell.Label), cell.Field },
+        };
+        Grid.SetColumn(stack, column);
+        grid.Children.Add(stack);
     }
 
     private string WorkspaceHint(CadEntity entity, CadSceneNodeCategory cat) =>
         _workspace switch
         {
             CadWorkspace.Modeling when cat is CadSceneNodeCategory.Geometry or CadSceneNodeCategory.Generator =>
-                "\nCAD source — add Mesh From Solid to edit polygons.",
+                "",
             CadWorkspace.Cad when cat is CadSceneNodeCategory.MeshModifier =>
                 "\nMesh modifier — switch to Modeling to edit.",
             CadWorkspace.Preview when entity.Kind.Equals("light", StringComparison.OrdinalIgnoreCase) =>

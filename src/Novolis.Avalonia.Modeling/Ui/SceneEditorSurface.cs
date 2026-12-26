@@ -116,12 +116,22 @@ public sealed class SceneEditorSurface : UserControl
     public ModifierStackPanel ModifierStack { get; }
     public ViewportStatusBar StatusBar { get; }
     public SceneToolStrip ToolStrip { get; }
+    public SceneChromeShell? Chrome { get; private set; }
 
     /// <summary>Builds the shared two-row chrome (call once per surface — reparents tool strips).</summary>
-    public SceneChromeShell CreateChrome(string? dumpsDirectoryTooltip = null) =>
-        new(this, dumpsDirectoryTooltip);
+    public SceneChromeShell CreateChrome(string? dumpsDirectoryTooltip = null)
+    {
+        Chrome = new SceneChromeShell(this, dumpsDirectoryTooltip);
+        return Chrome;
+    }
 
     public void Fit() => Viewport.Fit();
+
+    public void SetShadedPreview(bool shaded)
+    {
+        Viewport.SetShadedPreview(shaded);
+        Chrome?.SetStagePreview(shaded);
+    }
 
     /// <summary>Hosts that dock chrome themselves must call this (AttachedToVisualTree will not fire on an unused surface).</summary>
     public void StartPresenting()

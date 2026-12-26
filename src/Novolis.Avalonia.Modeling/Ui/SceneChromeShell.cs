@@ -22,7 +22,9 @@ public sealed class SceneChromeShell : UserControl
     private readonly Control _generatorsGroup;
     private readonly Control _lookGroup;
     private readonly Control _meshGroup;
+    private readonly Control _row2;
     private SceneEditMode _lastMode = (SceneEditMode)(-1);
+    private bool _stagePreview;
 
     public SceneChromeShell(SceneEditorSurface surface, string? dumpsDirectoryTooltip = null)
     {
@@ -48,7 +50,7 @@ public sealed class SceneChromeShell : UserControl
             Chrome.Group("Render", surface.RenderTools),
             Chrome.Group("Transform", surface.TransformHud));
 
-        var row2 = new ScrollViewer
+        _row2 = new ScrollViewer
         {
             HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
@@ -61,11 +63,18 @@ public sealed class SceneChromeShell : UserControl
             Children =
             {
                 RowBorder(row1),
-                RowBorder(row2),
+                RowBorder(_row2),
             },
         };
 
         _session.DocumentChanged += RefreshContext;
+        RefreshContext();
+    }
+
+    public void SetStagePreview(bool stage)
+    {
+        _stagePreview = stage;
+        _lastMode = (SceneEditMode)(-1);
         RefreshContext();
     }
 
@@ -141,6 +150,12 @@ public sealed class SceneChromeShell : UserControl
         _lastMode = mode;
 
         _contextRow.Children.Clear();
+        if (_stagePreview)
+        {
+            _contextRow.Children.Add(_lookGroup);
+            return;
+        }
+
         if (mode == SceneEditMode.Object)
         {
             _contextRow.Children.Add(_primitivesGroup);

@@ -12,7 +12,9 @@ Shared Avalonia CAD surface for **Draft Studio**, **Novolis CAD Studio 3D**, and
 - **Bridge**: PackageReference `Novolis.Cad.SceneBridge` (`exportscene` / `bridgescene` → `.nov3djson`)
 - **Workspaces**: **CAD** (exact solids/sketches) · **Modeling** (mesh modifiers) · **Preview** (materials/lights/cameras)
 - **Scene**: shared hierarchy (`CadSceneTree`) with generators, Mesh From Solid adapters, and modifier stacks
-- **Editor**: plan viewport, Raylib 3D host, tools, command DSL, workspace chrome
+- **Editor**: plan viewport, Draft 3D shaded/wire/hidden display, Raylib 3D host, tools, command DSL, workspace chrome
+- **Exchange**: DXF import/export, STL, OBJ, STEP, shaded PNG/SVG, contact sheet, Cycles stills, Silk stills, measure
+- **Render**: `renderstill` writes a selection or the document with `software`, `silk`, `cycles`, `raylib`, `scene`, `cpu`, or `vulkan`
 - **Preview**: `CadPreviewControl` + `CadViewportExporter` (plan PNG, model PNG, phys)
 - **LLM session**: localhost HTTP `:18775` + TCP JSONL `:18776` (`CadSessionSurface` / `CadSessionService`)
 

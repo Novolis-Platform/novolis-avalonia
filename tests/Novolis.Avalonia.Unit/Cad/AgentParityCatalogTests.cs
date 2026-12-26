@@ -25,6 +25,8 @@ public sealed class AgentParityCatalogTests
         CadSessionActionIds.ExportScene,
         CadSessionActionIds.BridgeScene,
         CadSessionActionIds.SetMaterial,
+        CadSessionActionIds.ListMaterials,
+        CadSessionActionIds.SetMaterialFinish,
         CadSessionActionIds.SetWallSide,
         CadSessionActionIds.AddWall,
         CadSessionActionIds.ExtrudeProfile,
@@ -66,6 +68,19 @@ public sealed class AgentParityCatalogTests
         CadSessionActionIds.SetLevel,
         CadSessionActionIds.SetPose,
         CadSessionActionIds.SetStandardView,
+        CadSessionActionIds.SetDisplayMode,
+        CadSessionActionIds.Measure,
+        CadSessionActionIds.ExportStl,
+        CadSessionActionIds.ExportObj,
+        CadSessionActionIds.ExportStep,
+        CadSessionActionIds.ExportDxf,
+        CadSessionActionIds.ImportDxf,
+        CadSessionActionIds.ExportShadedPng,
+        CadSessionActionIds.ExportContactSheet,
+        CadSessionActionIds.ExportSvg,
+        CadSessionActionIds.ExportCycles,
+        CadSessionActionIds.RenderStill,
+        CadSessionActionIds.SetIsolateLevel,
     ];
 
     [Test]

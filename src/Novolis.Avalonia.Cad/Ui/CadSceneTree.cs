@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -19,6 +20,7 @@ public sealed class CadSceneTree : UserControl
     private readonly TreeView _tree = new()
     {
         SelectionMode = SelectionMode.Single,
+        Foreground = new SolidColorBrush(Color.FromRgb(220, 226, 234)),
     };
     private readonly TextBox _filter = new()
     {
@@ -32,6 +34,9 @@ public sealed class CadSceneTree : UserControl
     private bool _suppress;
     private bool _refreshing;
     private CadHierarchyNode? _model;
+    private HashSet<Guid> _consumed = [];
+    private readonly ObservableCollection<TreeViewItem> _roots = [];
+    private string? _structureKey;
 
     public CadSceneTree(CadDocumentSession session)
     {
@@ -53,6 +58,11 @@ public sealed class CadSceneTree : UserControl
         layout.Children.Add(top);
         layout.Children.Add(_tree);
         Content = layout;
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+        VerticalAlignment = VerticalAlignment.Stretch;
+        _tree.MinHeight = 160;
+        _tree.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _tree.VerticalAlignment = VerticalAlignment.Stretch;
         _filter.TextChanged += (_, _) => Refresh();
         _spaceFilter.SelectionChanged += OnAxisChanged;
         _layerFilter.SelectionChanged += OnAxisChanged;
@@ -89,31 +99,98 @@ public sealed class CadSceneTree : UserControl
         }
 
         if (_refreshing)
+        {
+            Dispatcher.UIThread.Post(Refresh, DispatcherPriority.Background);
             return;
+        }
 
         _refreshing = true;
         _suppress = true;
         try
         {
+            if (!ReferenceEquals(_tree.ItemsSource, _roots))
+                _tree.ItemsSource = _roots;
+            var key = StructureKey();
+            if (key == _structureKey && _roots.Count > 0)
+            {
+                QueueSelect();
+                return;
+            }
+
             BindAxes();
+            _consumed = CadConsumedOperands.Collect(_session.Document);
             ApplyClassificationFilter();
             var filter = _filter.Text?.Trim() ?? "";
             var allowed = FilteredIds();
             _model = CadDocumentHierarchy.Build(_session.Document);
             var expand = filter.Length > 0 || allowed is not null || _session.Document.Entities.Count <= 80;
-            _tree.ItemsSource = _model.Children
+            var items = _model.Children
                 .Select(child => ToItem(child, filter, allowed, expand, depth: 0))
                 .Where(item => item is not null)
                 .Cast<TreeViewItem>()
                 .ToList();
-            if (_session.SelectedId is { } sid)
-                SelectByEntity(sid);
+            _roots.Clear();
+            foreach (var item in items)
+                _roots.Add(item);
+            _structureKey = key;
+            QueueSelect();
+        }
+        catch (Exception ex)
+        {
+            _roots.Clear();
+            _roots.Add(new TreeViewItem { Header = ex.Message });
+            _structureKey = null;
+            Dispatcher.UIThread.Post(() => _suppress = false, DispatcherPriority.Background);
         }
         finally
         {
-            _suppress = false;
             _refreshing = false;
         }
+    }
+
+    private string StructureKey()
+    {
+        var parts = new List<string>
+        {
+            _filter.Text?.Trim() ?? "",
+            SelectedAxis(_spaceFilter, "All spaces") ?? "",
+            SelectedAxis(_layerFilter, "All layers") ?? "",
+            SelectedAxis(_tagFilter, "All tags") ?? "",
+            _workspace.ToString(),
+            _session.Document.Entities.Count.ToString(),
+        };
+        foreach (var entity in _session.Document.Entities)
+        {
+            parts.Add(entity.Id.ToString("N"));
+            parts.Add(entity.Name ?? "");
+            parts.Add(entity.Kind);
+            parts.Add(entity.Visible ? "1" : "0");
+            parts.Add(entity.ParentId?.ToString("N") ?? "");
+        }
+
+        foreach (var id in CadConsumedOperands.Collect(_session.Document).OrderBy(id => id))
+            parts.Add("c:" + id.ToString("N"));
+        return string.Join("|", parts);
+    }
+
+    private void QueueSelect()
+    {
+        var sid = _session.SelectedId;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _suppress = true;
+            try
+            {
+                if (sid is { } id)
+                    SelectByEntity(id);
+                else
+                    _tree.SelectedItem = null;
+            }
+            finally
+            {
+                Dispatcher.UIThread.Post(() => _suppress = false, DispatcherPriority.Background);
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     private void BindAxes()
@@ -128,8 +205,11 @@ public sealed class CadSceneTree : UserControl
         var selected = combo.SelectedItem as string;
         var items = new List<string> { allLabel };
         items.AddRange(names);
-        combo.ItemsSource = items;
+        if (combo.ItemsSource is not IEnumerable<string> current || !current.SequenceEqual(items, StringComparer.Ordinal))
+            combo.ItemsSource = items;
         combo.SelectedItem = selected is not null && items.Contains(selected) ? selected : allLabel;
+        if (combo.SelectedItem is null)
+            combo.SelectedIndex = 0;
     }
 
     private HashSet<Guid>? FilteredIds()
@@ -184,6 +264,8 @@ public sealed class CadSceneTree : UserControl
     {
         if (_suppress)
             return;
+        if (sender is ComboBox combo && combo.SelectedItem is null)
+            return;
         if (ReferenceEquals(sender, _spaceFilter)
             && SelectedAxis(_spaceFilter, "All spaces") is { } spaceName)
         {
@@ -208,9 +290,13 @@ public sealed class CadSceneTree : UserControl
             .Where(child => child is not null)
             .Cast<TreeViewItem>()
             .ToList();
+        var entity = EntityOf(node);
+        var displayName = DisplayName(node);
         var matchesFilter = filter.Length == 0
             || node.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
-            || node.Id.Contains(filter, StringComparison.OrdinalIgnoreCase);
+            || displayName.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || node.Id.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || (entity is not null && entity.Kind.Contains(filter, StringComparison.OrdinalIgnoreCase));
         var matchesAxis = allowed is null
             || node.EntityIds.Any(allowed.Contains)
             || (node.EntityId is { } id && allowed.Contains(id));
@@ -219,9 +305,9 @@ public sealed class CadSceneTree : UserControl
 
         var count = node.EntityIds.Count;
         var label = count > 1 && node.Kind is not "entity" and not "part"
-            ? $"{node.Name}  ({count})"
-            : node.Name;
-        var header = BuildHeader(node, label);
+            ? $"{displayName}  ({count})"
+            : EntityLabel(node, entity);
+        var header = BuildHeader(node, label, entity);
         var item = new TreeViewItem
         {
             Header = header,
@@ -234,10 +320,11 @@ public sealed class CadSceneTree : UserControl
         return item;
     }
 
-    private Control BuildHeader(CadHierarchyNode node, string label)
+    private Control BuildHeader(CadHierarchyNode node, string label, CadEntity? entity)
     {
         var visible = NodeVisible(node);
         var mixed = NodeMixed(node);
+        var operand = entity is not null && _consumed.Contains(entity.Id);
         var dot = new Button
         {
             Width = 14,
@@ -271,14 +358,32 @@ public sealed class CadSceneTree : UserControl
         {
             Text = label,
             VerticalAlignment = VerticalAlignment.Center,
-            Opacity = visible ? 1 : 0.45,
+            Foreground = new SolidColorBrush(Color.FromRgb(220, 226, 234)),
+            Opacity = !visible ? 0.45 : operand ? 0.62 : 1,
         };
         var row = new DockPanel();
         DockPanel.SetDock(dot, Dock.Left);
         row.Children.Add(dot);
         row.Children.Add(text);
         row.DoubleTapped += (_, _) => BeginRename(node);
+        if (operand)
+            ToolTip.SetTip(row, "Consumed by a later feature. Select it to edit the source solid.");
         return row;
+    }
+
+    private CadEntity? EntityOf(CadHierarchyNode node) =>
+        node.EntityId is { } id
+            ? _session.Document.Entities.FirstOrDefault(entity => entity.Id == id)
+            : null;
+
+    private string EntityLabel(CadHierarchyNode node, CadEntity? entity)
+    {
+        if (entity is null || node.Kind is not "entity" and not "part")
+            return DisplayName(node);
+        var consumed = _consumed.Contains(entity.Id);
+        return consumed
+            ? $"{node.Name}  ·  {entity.Kind}  ·  operand"
+            : $"{node.Name}  ·  {entity.Kind}";
     }
 
     private ContextMenu BuildContextMenu(CadHierarchyNode node)
@@ -291,6 +396,18 @@ public sealed class CadSceneTree : UserControl
             SessionService?.Execute(new CadCommandDto { ActionId = CadSessionActionIds.FrameSelection });
         }));
         menu.Items.Add(Menu(NodeVisible(node) ? "Hide" : "Show", () => ToggleVisible(node)));
+        menu.Items.Add(Menu("Render selection", () =>
+        {
+            SelectNode(node);
+            SessionService?.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.RenderStill,
+                Kind = "software",
+                Realization = "selection",
+                Mode = "iso",
+                Path = Path.Combine(Path.GetTempPath(), "cad-selection-still.png"),
+            });
+        }));
         menu.Items.Add(Menu("Rename", () => BeginRename(node)));
         menu.Items.Add(Menu("Delete", () =>
         {
@@ -336,6 +453,8 @@ public sealed class CadSceneTree : UserControl
     {
         var ids = NodeIds(node);
         if (ids.Count == 0)
+            return;
+        if (_session.SelectedIds.Count == ids.Count && ids.All(id => _session.SelectedIds.Contains(id)))
             return;
         _session.SelectEntities(ids);
         EntitiesSelected?.Invoke(ids);
@@ -393,15 +512,21 @@ public sealed class CadSceneTree : UserControl
 
     private void SelectByEntity(Guid id)
     {
-        foreach (var obj in _tree.Items)
+        foreach (var item in _roots)
         {
-            if (obj is TreeViewItem item && Find(item, id) is { } hit)
+            if (Find(item, id) is { } hit)
             {
+                item.IsExpanded = true;
                 hit.IsSelected = true;
+                _tree.SelectedItem = hit;
+                hit.BringIntoView();
                 return;
             }
         }
     }
+
+    private static string DisplayName(CadHierarchyNode node) =>
+        node.Name.Equals("Unplaced", StringComparison.OrdinalIgnoreCase) ? "Objects" : node.Name;
 
     private static TreeViewItem? Find(TreeViewItem item, Guid id)
     {

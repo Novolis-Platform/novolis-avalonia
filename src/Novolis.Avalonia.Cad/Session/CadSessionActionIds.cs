@@ -80,4 +80,19 @@ public static class CadSessionActionIds
     public const string SetLevel = "setlevel";
     public const string SetPose = "setpose";
     public const string SetStandardView = "setstandardview";
+    public const string SetDisplayMode = "setdisplaymode";
+    public const string Measure = "measure";
+    public const string ExportStl = "exportstl";
+    public const string ExportObj = "exportobj";
+    public const string ExportStep = "exportstep";
+    public const string ExportDxf = "exportdxf";
+    public const string ImportDxf = "importdxf";
+    public const string ExportShadedPng = "exportshadedpng";
+    public const string ExportContactSheet = "exportcontactsheet";
+    public const string ExportSvg = "exportsvg";
+    public const string ExportCycles = "exportcycles";
+    public const string SetIsolateLevel = "setisolatelevel";
+    public const string RenderStill = "renderstill";
+    public const string ListMaterials = "listmaterials";
+    public const string SetMaterialFinish = "setmaterialfinish";
 }

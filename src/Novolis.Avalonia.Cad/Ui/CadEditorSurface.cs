@@ -10,7 +10,7 @@ using Novolis.Cad.Primitives;
 namespace Novolis.Avalonia.Cad.Ui;
 
 /// <summary>
-/// Viewport host: CAD plan (2D), Modeling draft 3D (Avalonia wireframe), Preview (Raylib shaded).
+/// Viewport host: CAD plan (2D), Modeling draft 3D (shaded or wire), Preview (Raylib shaded).
 /// </summary>
 public sealed class CadEditorSurface : Panel
 {
@@ -157,6 +157,12 @@ public sealed class CadEditorSurface : Panel
     }
 
     public void SetStandardView(CadStandardView view) => Draft3DViewport.SetStandardView(view);
+
+    public void SetDisplayMode(CadDraftDisplayMode mode)
+    {
+        _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
+        Draft3DViewport.InvalidateVisual();
+    }
 
     public void FrameSelection()
     {

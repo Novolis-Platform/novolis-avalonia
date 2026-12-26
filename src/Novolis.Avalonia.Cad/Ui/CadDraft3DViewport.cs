@@ -51,6 +51,7 @@ public sealed class CadDraft3DViewport : Control
     private GripKind? _activeGrip;
     private CadEntity? _gripEntity;
     private Guid? _hoverId;
+    private readonly CadDraft3DShadePainter _shade = new();
 
     public CadSessionService? SessionService { get; set; }
 
@@ -87,7 +88,11 @@ public sealed class CadDraft3DViewport : Control
         Focusable = true;
         ClipToBounds = true;
 
-        _session.Changed += () => InvalidateVisual();
+        _session.Changed += () =>
+        {
+            _shade.Invalidate();
+            InvalidateVisual();
+        };
         _tools.Changed += () => InvalidateVisual();
         _dispatcher.ToolChanged += () => InvalidateVisual();
         _dispatcher.ElevationChanged += () => InvalidateVisual();
@@ -490,12 +495,40 @@ public sealed class CadDraft3DViewport : Control
             GridFloorPen, GridMajorPen, GridVertPen);
         DrawLevelPlane(context, vp, size, elev);
 
+        DrawVisibleEntities(context, vp, size, eye, elev);
+
+        DrawGrips(context, vp, size);
+        DrawHud(context, size);
+    }
+
+
+    private void DrawVisibleEntities(DrawingContext context, Matrix4x4 vp, Size size, Vector3 eye, float elev)
+    {
+        var display = CurrentDisplayMode();
+        if (display != CadDraftDisplayMode.Wire)
+        {
+            _shade.Draw(
+                context,
+                vp,
+                size,
+                eye,
+                _session.Document,
+                entity => IsShownAtLevel(entity, elev),
+                entity => _session.SelectedId == entity.Id || _session.SelectedIds.Contains(entity.Id),
+                entity => entity.Id == _hoverId,
+                fillCanvas: display == CadDraftDisplayMode.Hidden,
+                drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
+                lightEdges: display == CadDraftDisplayMode.Hidden);
+        }
+
+        var wires = display != CadDraftDisplayMode.Shaded;
         foreach (var entity in _session.Document.Entities)
         {
-            if (!entity.Visible || !IsEntityVisible(entity))
+            if (!entity.Visible || !IsShownAtLevel(entity, elev))
                 continue;
-            if (_settings.Settings.IsolateLevel
-                && !CadVec.MatchesLevel(entity, elev, _settings.Settings.LevelTolerance))
+            if (display == CadDraftDisplayMode.Hidden && (IsSolid(entity) || CadEntityTessellatorHasMesh(entity)))
+                continue;
+            if (!wires && (IsSolid(entity) || CadEntityTessellatorHasMesh(entity)))
                 continue;
 
             var selected = _session.SelectedId == entity.Id || _session.SelectedIds.Contains(entity.Id);
@@ -503,11 +536,13 @@ public sealed class CadDraft3DViewport : Control
             var pen = selected ? SelectedPen : hover ? HoverPen : IsSolid(entity) ? SolidPen : SketchPen;
             DrawEntity(context, vp, size, entity, pen);
         }
-
-        DrawGrips(context, vp, size);
-        DrawHud(context, size);
     }
 
+    private bool IsShownAtLevel(CadEntity entity, float elev)
+    {
+        _ = elev;
+        return IsEntityVisible(entity);
+    }
 
     private void DrawLevelPlane(DrawingContext context, Matrix4x4 vp, Size size, float elev)
     {
@@ -689,8 +724,14 @@ public sealed class CadDraft3DViewport : Control
             lockAxis = "FREE";
         else
             lockAxis = "LOCK " + lockAxis;
-        var text =
-            $"Draft 3D  ·  {snap}  ·  grid {_settings.Settings.GridStep:0.##} m  ·  {lockAxis}  ·  level {_settings.Settings.DrawElevation:0.##} m  ·  click grips · MMB orbit · drag = move";
+        var mode = CurrentDisplayMode() switch
+        {
+            CadDraftDisplayMode.Wire => "Wire",
+            CadDraftDisplayMode.Hidden => "Hidden",
+            CadDraftDisplayMode.Shaded => "Shaded",
+            _ => "Shaded edges",
+        };
+        var text = $"{mode}  ·  {snap}  ·  grid {_settings.Settings.GridStep:0.##} m  ·  {lockAxis}  ·  MMB orbit";
         var typeface = new Typeface("Segoe UI, Consolas, monospace");
         var formatted = new FormattedText(
             text,
@@ -939,9 +980,6 @@ public sealed class CadDraft3DViewport : Control
         {
             if (!entity.Visible || !IsEntityVisible(entity))
                 continue;
-            if (_settings.Settings.IsolateLevel
-                && !CadVec.MatchesLevel(entity, _settings.Settings.DrawElevation, _settings.Settings.LevelTolerance))
-                continue;
 
             var d = ScreenDistanceToEntity(entity, screen, vp, size);
             if (d < bestDist)
@@ -1010,6 +1048,24 @@ public sealed class CadDraft3DViewport : Control
 
     private bool IsEntityVisible(CadEntity entity) =>
         CadViewVisibility.IsShown(_session, entity);
+
+    public CadDraftDisplayMode CurrentDisplayMode() =>
+        CadDraftDisplayModeParser.TryParse(_settings.Settings.DisplayMode, out var mode)
+            ? mode
+            : CadDraftDisplayMode.ShadedEdges;
+
+    public void SetDisplayMode(CadDraftDisplayMode mode)
+    {
+        _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
+        InvalidateVisual();
+    }
+
+    private static bool CadEntityTessellatorHasMesh(CadEntity entity) =>
+        entity.MeshVertices is { Count: > 0 }
+        || entity.Kind.Equals("extrude", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("revolve", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("boolean", StringComparison.OrdinalIgnoreCase)
+        || entity.Kind.Equals("wall", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsSolid(CadEntity e) =>
         e.Kind.Equals("box", StringComparison.OrdinalIgnoreCase)

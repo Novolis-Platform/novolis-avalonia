@@ -121,12 +121,20 @@ public sealed class SceneRenderWindow : Window
             return;
 
         var path = file.TryGetLocalPath() ?? file.Path.LocalPath;
+        await SavePngToAsync(path).ConfigureAwait(true);
+    }
+
+    /// <summary>Captures the shaded preview to <paramref name="path"/>.</summary>
+    public async Task<bool> SavePngToAsync(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         _preview.RequestPresent();
         await Task.Delay(50).ConfigureAwait(true);
         var ok = await _preview.CapturePngAsync(path).ConfigureAwait(true);
         var msg = ok ? $"Saved render → {path}" : "Render PNG save failed.";
         _status.Text = msg;
         _notice?.Invoke(msg);
+        return ok;
     }
 
     private Control BuildLayout()

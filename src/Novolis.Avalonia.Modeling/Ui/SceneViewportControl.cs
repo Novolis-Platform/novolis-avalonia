@@ -23,6 +23,8 @@ public sealed class SceneViewportControl : Panel
     private readonly SceneWireGlControl? _gl;
     private readonly SceneWireCpuControl? _cpu;
     private readonly SceneWireVulkanControl? _vulkan;
+    private SceneShadedGlControl? _shaded;
+    private bool _shadedPreview;
     private Point? _last;
     private bool _orbiting;
     private bool _panning;
@@ -93,7 +95,34 @@ public sealed class SceneViewportControl : Panel
     public SceneViewportRenderer? RaylibRenderer => _raylibRenderer;
 
     /// <summary>OpenGL or Vulkan init/present error, when available.</summary>
-    public string? LastError => _gl?.LastError ?? _vulkan?.LastError;
+    public string? LastError => _shadedPreview ? _shaded?.LastError : _gl?.LastError ?? _vulkan?.LastError;
+
+    public bool ShadedPreview => _shadedPreview;
+
+    public void SetShadedPreview(bool shaded)
+    {
+        if (_backend != SceneViewportBackendKind.OpenGl)
+            return;
+        _shadedPreview = shaded;
+        if (shaded)
+        {
+            _shaded ??= new SceneShadedGlControl(_session, _camera) { IsHitTestVisible = false };
+            if (!Children.Contains(_shaded))
+                Children.Add(_shaded);
+            _shaded.IsVisible = true;
+            if (_gl is not null)
+                _gl.IsVisible = false;
+        }
+        else
+        {
+            if (_shaded is not null)
+                _shaded.IsVisible = false;
+            if (_gl is not null)
+                _gl.IsVisible = true;
+        }
+
+        RequestPresent();
+    }
 
     /// <summary>Legacy accessor used by Raylib present loop.</summary>
     public SceneViewportRenderer Renderer =>
@@ -124,7 +153,10 @@ public sealed class SceneViewportControl : Panel
     public void RequestPresent()
     {
         _raylibHost?.RequestFrame();
-        _gl?.RequestPresent();
+        if (_shadedPreview)
+            _shaded?.RequestPresent();
+        else
+            _gl?.RequestPresent();
         _cpu?.InvalidateVisual();
         _vulkan?.RequestPresent();
         InvalidateVisual();
@@ -133,6 +165,8 @@ public sealed class SceneViewportControl : Panel
     /// <summary>Captures viewport PNG (OpenGL readback when available; otherwise Avalonia render).</summary>
     public Task<bool> CapturePngAsync(string path)
     {
+        if (_shadedPreview && _shaded is not null)
+            return _shaded.CapturePngAsync(path);
         if (_gl is not null)
             return _gl.CapturePngAsync(path);
         return Task.FromResult(SceneViewportExporter.TryExportControlPng(this, path));

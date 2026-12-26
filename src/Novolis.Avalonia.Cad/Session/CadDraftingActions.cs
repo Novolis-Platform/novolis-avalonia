@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
+using Novolis.Avalonia.Cad.Services;
 using Novolis.Cad.Primitives;
 using Novolis.Cad.SceneBridge;
 using Novolis.Modeling;
@@ -33,9 +34,20 @@ internal static class CadDraftingActions
         CadDocumentSession document,
         CadCommandDto command)
     {
+        IReadOnlyCollection<Guid>? solidIds = null;
+        try
+        {
+            solidIds = CadExchangeActions.ResolveSolidIds(document, command);
+        }
+        catch (InvalidOperationException)
+        {
+            solidIds = null;
+        }
+
         var scene = CadSceneBridge.ToSceneDocument(document.Document, new CadSceneBridgeOptions
         {
             EnsureStudioLights = PropBool(command, "ensureStudioLights", true),
+            SolidIds = solidIds,
         });
         return (Ok(CadSessionActionIds.BridgeScene, $"Bridged {scene.Nodes.OfType<MeshNode>().Count()} meshes."), scene);
     }
@@ -51,13 +63,73 @@ internal static class CadDraftingActions
                        ?? Prop(command, "name")
                        ?? "";
         var next = string.IsNullOrWhiteSpace(material) ? null : material;
+        if (next is not null)
+            CadMaterialLibrary.For(document.Document).Ensure(next);
         bus.Execute(new MutateEntitiesCommand(ids, "Set material", entity =>
         {
             var before = entity.Material;
-            return (e => e.Material = next, e => e.Material = before);
+            var beforeProps = CloneProperties(entity.Properties);
+            return (
+                e =>
+                {
+                    e.Material = next;
+                    CadMaterialLibrary.ClearFinishOverrides(e);
+                },
+                e =>
+                {
+                    e.Material = before;
+                    e.Properties = CloneProperties(beforeProps);
+                });
         }));
         return Ok(CadSessionActionIds.SetMaterial, $"Material → {material}");
     }
+
+    public static CadCommandResultDto ListMaterials(CadDocumentSession document)
+    {
+        var names = CadMaterialLibrary.For(document.Document).Names();
+        return new CadCommandResultDto
+        {
+            Ok = true,
+            ActionId = CadSessionActionIds.ListMaterials,
+            Message = string.Join(", ", names),
+            Paths = names.ToArray(),
+        };
+    }
+
+    public static CadCommandResultDto SetMaterialFinish(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
+    {
+        var ids = CadObjectActions.Selection(document, command);
+        if (ids.Count == 0)
+            return Fail(CadSessionActionIds.SetMaterialFinish, "Select an entity.", "noSelection");
+
+        var updates = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in new[] { "roughness", "metalness", "coat", "sheen", "emission", "grainMm", "reliefMm", "density" })
+        {
+            var raw = Prop(command, key);
+            if (raw is not null
+                && float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                updates[key] = value;
+        }
+
+        if (updates.Count == 0)
+            return Fail(CadSessionActionIds.SetMaterialFinish, "Provide a finish field.", "missingFinish");
+
+        bus.Execute(new MutateEntitiesCommand(ids, "Set material finish", entity =>
+        {
+            var before = CloneProperties(entity.Properties);
+            return (
+                e =>
+                {
+                    foreach (var (key, value) in updates)
+                        CadMaterialLibrary.SetFinishOverride(e, key, value);
+                },
+                e => e.Properties = CloneProperties(before));
+        }));
+        return Ok(CadSessionActionIds.SetMaterialFinish, "Material finish updated.");
+    }
+
+    private static Dictionary<string, JsonElement>? CloneProperties(Dictionary<string, JsonElement>? source) =>
+        source is null ? null : new Dictionary<string, JsonElement>(source, StringComparer.OrdinalIgnoreCase);
 
     public static CadCommandResultDto SetWallSide(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {

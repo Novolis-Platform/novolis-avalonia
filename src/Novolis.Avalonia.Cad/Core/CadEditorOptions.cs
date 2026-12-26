@@ -23,10 +23,13 @@ public sealed class CadEditorOptions
 
     public bool ContinuousLine { get; set; }
 
-    public bool IsolateLevel { get; set; } = true;
+    public bool IsolateLevel { get; set; }
 
     public float LevelTolerance { get; set; } = 0.05f;
 
     /// <summary>Constrain interactive move: <c>none</c>, <c>x</c>, <c>y</c>, or <c>z</c>.</summary>
     public string AxisLock { get; set; } = "none";
+
+    /// <summary>Draft 3D display: <c>wire</c>, <c>hidden</c>, <c>shaded</c>, or <c>shadededges</c>.</summary>
+    public string DisplayMode { get; set; } = "shadededges";
 }

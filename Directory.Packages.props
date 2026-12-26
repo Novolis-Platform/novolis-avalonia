@@ -54,6 +54,9 @@
     <PackageVersion Include="Novolis.Avalonia.Ship.Design" Version="2027.0.*" />
     <PackageVersion Include="Novolis.Cad.SceneBridge" Version="2027.0.*" />
     <PackageVersion Include="Novolis.Cad.Evaluation" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Cad.Query" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Cad.Dxf" Version="2027.0.*" />
+    <PackageVersion Include="ACadSharp" Version="3.8.35" />
     <PackageVersion Include="Novolis.Modeling.Scene" Version="2027.0.*" />
     <PackageVersion Include="Novolis.Modeling.Import.Assimp" Version="2027.0.*" />
     <PackageVersion Include="AssimpNet" Version="4.1.0" />

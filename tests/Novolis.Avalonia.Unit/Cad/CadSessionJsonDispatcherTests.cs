@@ -70,6 +70,24 @@ public sealed class CadSessionJsonDispatcherTests
     }
 
     [Test]
+    public async Task ParseCommand_ReadsBoxCenterSpacingAndProperties()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "actionId": "addbox",
+              "center": [1.2, 0.4, -0.3],
+              "spacing": [1.2, 0.4, 0.8],
+              "properties": { "name": "Base" }
+            }
+            """);
+        var cmd = CadSessionJsonDispatcher.ParseCommand(doc.RootElement);
+        await Assert.That(cmd.ActionId).IsEqualTo("addbox");
+        await Assert.That(cmd.Center).IsEquivalentTo([1.2f, 0.4f, -0.3f]);
+        await Assert.That(cmd.Spacing).IsEquivalentTo([1.2f, 0.4f, 0.8f]);
+        await Assert.That(cmd.Properties!["name"]).IsEqualTo("Base");
+    }
+
+    [Test]
     public async Task Dispatch_UnknownMethod_Throws()
     {
         var cad = CreateService();
