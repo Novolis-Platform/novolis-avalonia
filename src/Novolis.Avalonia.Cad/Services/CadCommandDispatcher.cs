@@ -532,12 +532,23 @@ public sealed class CadCommandDispatcher
         {
             var name = (call.Arguments[0].Text ?? call.Arguments[0].Raw).Trim().Trim('"');
             var kind = (call.Arguments[1].Text ?? call.Arguments[1].Raw).Trim().Trim('"');
-            if (!TryFindNamed(_session.Document, name, kind, out var match, out var findError))
+            if (TryFindNamed(_session.Document, name, kind, out var match, out var findError))
+            {
+                return SessionResult(SessionExecute(new CadCommandDto
+                {
+                    ActionId = CadSessionActionIds.Select,
+                    MemberIds = [match.Id],
+                }));
+            }
+
+            if (!TryFindNamed(_session.Document, name, kind: null, out var first, out _)
+                || !TryFindNamed(_session.Document, kind, kind: null, out var second, out _))
                 return findError;
+
             return SessionResult(SessionExecute(new CadCommandDto
             {
                 ActionId = CadSessionActionIds.Select,
-                MemberIds = [match.Id],
+                MemberIds = [first.Id, second.Id],
             }));
         }
 

@@ -127,6 +127,11 @@ public sealed class CadCommandDispatcherExtendedTests
 
         await Assert.That(dispatcher.TryDispatch("Select(\"Floor pressure plate\");")).IsNull();
         await Assert.That(doc.SelectedEntity!.Name).IsEqualTo("Floor pressure plate");
+
+        await Assert.That(dispatcher.TryDispatch("Select(\"Floor pressure plate\",\"Hardpoint pin -1,-1\");")).IsNull();
+        await Assert.That(doc.SelectedIds.Count).IsEqualTo(2);
+        await Assert.That(dispatcher.TryDispatch("Select(\"Hardpoint pin -1,-1\",\"cylinder\");")).IsNull();
+        await Assert.That(doc.SelectedEntity!.Name).IsEqualTo("Hardpoint pin -1,-1");
     }
 
     [Test]
