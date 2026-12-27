@@ -134,6 +134,8 @@ public sealed class CadDocumentSession
     {
         LeaveWorkingSet(saveIfDirty: true);
         Document = CadDocumentFile.Open(path);
+        if (CadDocumentResolve.HasInserts(Document))
+            CadDocumentResolve.Resolve(Document, path);
         CadVec.EnsureDefaultLayer(Document);
         BindDocumentHierarchy();
         ApplyStackedPlanElevation();
@@ -308,6 +310,32 @@ public sealed class CadDocumentSession
 
     public void MarkDirty()
     {
+        IsDirty = true;
+        Notify();
+    }
+
+    /// <summary>Copy a unit document into this session as ordinary named entities.</summary>
+    public void InsertUnit(string unitPath, string name, float x, float y, float z, float yawDegrees = 0f)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(unitPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (!File.Exists(unitPath))
+            throw new InvalidOperationException($"Insert source not found: {Path.GetFullPath(unitPath)}");
+
+        var child = CadDocumentFile.Open(unitPath);
+        if (CadDocumentResolve.HasInserts(child))
+            CadDocumentResolve.Resolve(child, unitPath);
+        CadDocumentMerge.Merge(
+            Document,
+            child,
+            new CadTransform
+            {
+                Center = [x, y, z],
+                RotationY = yawDegrees * (MathF.PI / 180f),
+            },
+            name);
+        CadVec.EnsureDefaultLayer(Document);
+        BindDocumentHierarchy();
         IsDirty = true;
         Notify();
     }

@@ -78,10 +78,13 @@ public sealed class CadCommandDispatcher
                 "select" => EnterTool(CadToolKind.Select),
                 "undo" => Do(() => _bus.Undo()),
                 "redo" => Do(() => _bus.Redo()),
-                "delete" => DeleteSelection(),
+                "delete" => "Delete() or Delete(name[, kind]).",
                 "fit" => Do(() => FitRequested?.Invoke()),
                 "save" => "Save() or Save(path).",
                 "open" => "Open(path).",
+                "insert" => "Insert(path, name, x, y, z[, yawDegrees]) copies a unit into this document.",
+                "size" => "Size(w,h,d) sets the selected box size.",
+                "place" => "Place(x,y,z) moves the selection to that centre.",
                 "dump" or "dumpall" or "dumpmodel" or "dumpui" => Do(() => DumpArtifactsRequested?.Invoke()),
                 "bridgescene" or "bridge" => ExecSession(CadSessionActionIds.BridgeScene),
                 "snap" => "Snap(on|off) or Snap(true|false).",
@@ -90,19 +93,21 @@ public sealed class CadCommandDispatcher
                 "level" or "elevation" or "zlevel" => "Level(y) sets drawing elevation (world Y).",
                 "box" => "Box(w,h,d) or Box(x,y,z,w,h,d).",
                 "cylinder" => "Cylinder(r,h), Cylinder(x,y,z,r,h), or Cylinder(x,y,z,r,h,ax,ay,az).",
+                "tube" => "Tube(rOuter,rInner,h), Tube(x,y,z,rOuter,rInner,h), or Tube(x,y,z,rOuter,rInner,h,ax,ay,az).",
                 "normal" or "cylindernormal" => "Normal(ax,ay,az) sets the selected cylinder axis.",
                 "door" => "Door(x1,y1,z1,x2,y2,z2[, height]) adds a swinging door.",
                 "hatch" => "Hatch(x1,y1,z1,x2,y2,z2[, height]) adds a double-leaf hatch.",
                 "swing" => "Swing(percent[, leaf]) opens the selected door or hatch.",
                 "extrude" or "extrudeprofile" => "Extrude(points…, height) or Extrude(height) on a rect selection.",
-                "sketch" => ExecSession(CadSessionActionIds.AddSketch),
+                "sketch" => "Sketch() or Sketch(Point…).",
                 "hole" => ExecSession(CadSessionActionIds.Hole),
                 "revolve" => ExecSession(CadSessionActionIds.Revolve),
                 "fillet" => ExecSession(CadSessionActionIds.Fillet),
                 "chamfer" => ExecSession(CadSessionActionIds.Chamfer),
                 "sweep" => ExecSession(CadSessionActionIds.Sweep),
-                "loft" => ExecSession(CadSessionActionIds.Loft),
-                "shell" => ExecSession(CadSessionActionIds.Shell),
+                "loft" => "Loft() on selected profiles, or Loft(name…).",
+                "shell" => "Shell() or Shell(thickness).",
+                "boolean" => "Boolean() on two selected solids, or Boolean(target, cutter).",
                 "cut" or "extrudecut" => ExecSession(CadSessionActionIds.ExtrudeCut),
                 "material" or "setmaterial" => "Material(name) or SetMaterial(name) on selection.",
                 "workspace" or "setworkspace" => "Workspace(cad|modeling|preview).",
@@ -121,6 +126,7 @@ public sealed class CadCommandDispatcher
             "dimension" or "dim" => AddDimension(call),
             "box" => AddBox(call),
             "cylinder" => AddCylinder(call),
+            "tube" => AddTube(call),
             "normal" or "cylindernormal" => SetCylinderNormal(call),
             "door" => AddDoor(call, french: false),
             "hatch" => AddDoor(call, french: true),
@@ -129,6 +135,11 @@ public sealed class CadCommandDispatcher
             "move" => Move(call),
             "level" or "elevation" or "zlevel" => SetLevel(call),
             "extrude" or "extrudeprofile" => Extrude(call),
+            "sketch" => Sketch(call),
+            "select" => SelectByName(call),
+            "loft" => Loft(call),
+            "shell" => Shell(call),
+            "boolean" => Boolean(call),
             "material" or "setmaterial" => SetMaterial(call),
             "exportscene" => ExportScene(call),
             "bridgescene" or "bridge" => ExecSession(CadSessionActionIds.BridgeScene),
@@ -139,8 +150,11 @@ public sealed class CadCommandDispatcher
             "tool" or "settool" => SessionTool(call),
             "save" => SaveToPath(call),
             "open" => OpenFromPath(call),
+            "insert" => InsertUnit(call),
+            "size" => SizeSelection(call),
+            "place" => PlaceSelection(call),
             "dump" or "dumpall" or "dumpmodel" or "dumpui" => Do(() => DumpArtifactsRequested?.Invoke()),
-            "delete" => DeleteSelection(),
+            "delete" => DeleteSelection(call),
             "undo" => Do(() => _bus.Undo()),
             "redo" => Do(() => _bus.Redo()),
             "fit" => Do(() => FitRequested?.Invoke()),
@@ -478,6 +492,141 @@ public sealed class CadCommandDispatcher
         return "Extrude(height) or Extrude(Point…, height).";
     }
 
+    private string? Sketch(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Sketch requires session Execute.";
+        if (call.Arguments.Count == 0)
+            return SessionResult(SessionExecute(new CadCommandDto { ActionId = CadSessionActionIds.AddSketch }));
+        if (call.Arguments.Count < 3)
+            return "Sketch(Point, Point, Point…).";
+
+        var pts = new List<string>();
+        foreach (var arg in call.Arguments)
+        {
+            if (!TryPoint(arg, out var p, out var err))
+                return err;
+            pts.Add($"{Fmt(p[0])},{Fmt(p[1])},{Fmt(p[2])}");
+        }
+
+        return SessionResult(SessionExecute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.AddSketch,
+            Properties = new Dictionary<string, string>
+            {
+                ["points"] = string.Join(';', pts),
+            },
+        }));
+    }
+
+    private string? SelectByName(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Select requires session Execute.";
+        if (call.Arguments.Count == 0)
+            return EnterTool(CadToolKind.Select);
+
+        if (call.Arguments.Count == 2
+            && call.Arguments[1].Text is { Length: > 0 }
+            && call.Arguments[1].Number is null)
+        {
+            var name = (call.Arguments[0].Text ?? call.Arguments[0].Raw).Trim().Trim('"');
+            var kind = (call.Arguments[1].Text ?? call.Arguments[1].Raw).Trim().Trim('"');
+            if (!TryFindNamed(_session.Document, name, kind, out var match, out var findError))
+                return findError;
+            return SessionResult(SessionExecute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Select,
+                MemberIds = [match.Id],
+            }));
+        }
+
+        var ids = new List<Guid>();
+        foreach (var arg in call.Arguments)
+        {
+            var name = (arg.Text ?? arg.Raw).Trim().Trim('"');
+            if (name.Length == 0)
+                return "Select(name…).";
+            if (!TryFindNamed(_session.Document, name, kind: null, out var match, out var findError))
+                return findError;
+            ids.Add(match.Id);
+        }
+
+        return SessionResult(SessionExecute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Select,
+            MemberIds = [.. ids],
+        }));
+    }
+
+    private string? Loft(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Loft requires session Execute.";
+        if (call.Arguments.Count == 0)
+            return SessionResult(SessionExecute(new CadCommandDto { ActionId = CadSessionActionIds.Loft }));
+        if (call.Arguments.Count < 2)
+            return "Loft(name, name…).";
+
+        var ids = new List<Guid>();
+        foreach (var arg in call.Arguments)
+        {
+            var name = (arg.Text ?? arg.Raw).Trim().Trim('"');
+            if (!TryFindNamed(_session.Document, name, kind: null, out var match, out var findError))
+                return findError;
+            ids.Add(match.Id);
+        }
+
+        return SessionResult(SessionExecute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Loft,
+            MemberIds = [.. ids],
+        }));
+    }
+
+    private string? Shell(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Shell requires session Execute.";
+        var dto = new CadCommandDto { ActionId = CadSessionActionIds.Shell };
+        if (call.Arguments.Count == 1)
+        {
+            if (call.Arguments[0].Number is not { } thickness)
+                return "Shell(thickness).";
+            dto.Properties = new Dictionary<string, string> { ["thickness"] = Fmt(thickness) };
+        }
+        else if (call.Arguments.Count > 1)
+            return "Shell() or Shell(thickness).";
+        return SessionResult(SessionExecute(dto));
+    }
+
+    private string? Boolean(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Boolean requires session Execute.";
+        if (call.Arguments.Count == 0)
+            return SessionResult(SessionExecute(new CadCommandDto { ActionId = CadSessionActionIds.Boolean }));
+        if (call.Arguments.Count != 2)
+            return "Boolean(target, cutter).";
+
+        var names = call.Arguments.Select(arg => (arg.Text ?? arg.Raw).Trim().Trim('"')).ToArray();
+        var ids = new Guid[2];
+        for (var i = 0; i < 2; i++)
+        {
+            if (!TryFindNamed(_session.Document, names[i], kind: null, out var match, out var findError))
+                return findError;
+            ids[i] = match.Id;
+        }
+
+        return SessionResult(SessionExecute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Boolean,
+            TargetId = ids[0],
+            CutterId = ids[1],
+            EntityId = ids[0],
+        }));
+    }
+
     private string? SetMaterial(FunctionCall call)
     {
         if (SessionExecute is null)
@@ -510,6 +659,79 @@ public sealed class CadCommandDispatcher
             ActionId = CadSessionActionIds.Save,
             Path = path,
         }));
+    }
+
+    private string? InsertUnit(FunctionCall call)
+    {
+        if (call.Arguments.Count is < 5 or > 6)
+            return "Insert(path, name, x, y, z[, yawDegrees]).";
+        var path = call.Arguments[0].Text ?? call.Arguments[0].Raw;
+        var name = call.Arguments[1].Text ?? call.Arguments[1].Raw;
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(name))
+            return "Insert(path, name, x, y, z[, yawDegrees]).";
+        if (call.Arguments[2].Number is not { } x
+            || call.Arguments[3].Number is not { } y
+            || call.Arguments[4].Number is not { } z)
+            return "Insert(path, name, x, y, z[, yawDegrees]).";
+        var yaw = 0d;
+        if (call.Arguments.Count == 6)
+        {
+            if (call.Arguments[5].Number is not { } yawValue)
+                return "Insert(path, name, x, y, z[, yawDegrees]).";
+            yaw = yawValue;
+        }
+
+        try
+        {
+            _session.InsertUnit(path, name, (float)x, (float)y, (float)z, (float)yaw);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException)
+        {
+            return ex.Message;
+        }
+    }
+
+    private string? SizeSelection(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Size requires session Execute.";
+        if (!RequireNumbers(call, 3, out var n, out var err))
+            return err;
+        if (_session.SelectedId is null)
+            return "Nothing selected.";
+        foreach (var (field, value) in new[] { ("width", n[0]), ("boxheight", n[1]), ("boxdepth", n[2]) })
+        {
+            var result = SessionExecute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.SetFeatureSize,
+                Properties = new Dictionary<string, string>
+                {
+                    ["field"] = field,
+                    ["value"] = value.ToString(CultureInfo.InvariantCulture),
+                },
+            });
+            if (!result.Ok)
+                return result.Message;
+        }
+
+        return null;
+    }
+
+    private string? PlaceSelection(FunctionCall call)
+    {
+        if (!RequireNumbers(call, 3, out var n, out var err))
+            return err;
+        if (_session.SelectedEntity is not { } entity)
+            return "Nothing selected.";
+        if (!CadWorkFrame.TryPose(entity, out var pose))
+            return "Selection has no placement.";
+        _bus.Execute(new MoveEntitiesCommand(
+            [_session.SelectedId!.Value],
+            (float)n[0] - pose[0],
+            (float)n[1] - pose[1],
+            (float)n[2] - pose[2]));
+        return null;
     }
 
     private string? OpenFromPath(FunctionCall call)
@@ -762,6 +984,53 @@ public sealed class CadCommandDispatcher
         return "Cylinder(r,h), Cylinder(x,y,z,r,h), or Cylinder(x,y,z,r,h,ax,ay,az).";
     }
 
+    private string? AddTube(FunctionCall call)
+    {
+        if (call.Arguments.Count == 3)
+        {
+            if (!RequireNumbers(call, 3, out var n, out var err))
+                return err;
+            if (n[1] <= 0 || n[1] >= n[0])
+                return "Tube inner radius must be greater than zero and smaller than the outer radius.";
+            var upright = new CadEntity
+            {
+                Name = NextName("Tube"),
+                Kind = "tube",
+                Center = CadVec.Xyz(0, (float)n[2] * 0.5f, 0),
+                Radius = (float)n[0],
+                RadiusTop = (float)n[1],
+                Height = (float)n[2],
+            };
+            _bus.Execute(new AddEntityCommand(upright));
+            _session.SelectEntities([upright.Id]);
+            return null;
+        }
+
+        if (call.Arguments.Count is 6 or 9)
+        {
+            if (!RequireNumbers(call, call.Arguments.Count, out var n, out var err))
+                return err;
+            if (n[4] <= 0 || n[4] >= n[3])
+                return "Tube inner radius must be greater than zero and smaller than the outer radius.";
+            var placed = new CadEntity
+            {
+                Name = NextName("Tube"),
+                Kind = "tube",
+                Center = CadVec.Xyz((float)n[0], (float)n[1], (float)n[2]),
+                Radius = (float)n[3],
+                RadiusTop = (float)n[4],
+                Height = (float)n[5],
+            };
+            if (call.Arguments.Count == 9)
+                placed.Normal = CadVec.Xyz((float)n[6], (float)n[7], (float)n[8]);
+            _bus.Execute(new AddEntityCommand(placed));
+            _session.SelectEntities([placed.Id]);
+            return null;
+        }
+
+        return "Tube(rOuter,rInner,h), Tube(x,y,z,rOuter,rInner,h), or Tube(x,y,z,rOuter,rInner,h,ax,ay,az).";
+    }
+
     private string? SetCylinderNormal(FunctionCall call)
     {
         if (!RequireNumbers(call, 3, out var n, out var err))
@@ -769,8 +1038,8 @@ public sealed class CadCommandDispatcher
         if (_session.SelectedId is null)
             return "Nothing selected.";
         var entity = _session.Document.Entities.FirstOrDefault(e => e.Id == _session.SelectedId.Value);
-        if (entity is null || entity.Kind != "cylinder")
-            return "Select a cylinder.";
+        if (entity is null || entity.Kind is not ("cylinder" or "tube"))
+            return "Select a cylinder or tube.";
         var axis = new Vector3((float)n[0], (float)n[1], (float)n[2]);
         if (axis.LengthSquared() < 1e-10f)
             return "Normal(ax,ay,az) needs a non-zero axis.";
@@ -919,11 +1188,31 @@ public sealed class CadCommandDispatcher
         return null;
     }
 
-    private string? DeleteSelection()
+    private string? DeleteSelection(FunctionCall call)
     {
-        if (_session.SelectedId is null)
-            return "Nothing selected.";
-        _bus.Execute(new DeleteEntitiesCommand([_session.SelectedId.Value]));
+        if (call.Arguments.Count == 0)
+        {
+            if (_session.SelectedId is null)
+                return "Nothing selected.";
+            _bus.Execute(new DeleteEntitiesCommand([_session.SelectedId.Value]));
+            return null;
+        }
+
+        if (call.Arguments.Count is not 1 and not 2)
+            return "Delete() or Delete(name[, kind]).";
+
+        var name = (call.Arguments[0].Text ?? call.Arguments[0].Raw).Trim().Trim('"');
+        var kind = call.Arguments.Count == 2
+            ? (call.Arguments[1].Text ?? call.Arguments[1].Raw).Trim().Trim('"')
+            : null;
+        var matches = _session.Document.Entities
+            .Where(entity => string.Equals(entity.Name, name, StringComparison.OrdinalIgnoreCase)
+                             && (kind is null || string.Equals(entity.Kind, kind, StringComparison.OrdinalIgnoreCase)))
+            .Select(entity => entity.Id)
+            .ToList();
+        if (matches.Count == 0)
+            return kind is null ? $"No object named '{name}'." : $"No {kind} named '{name}'.";
+        _bus.Execute(new DeleteEntitiesCommand(matches));
         return null;
     }
 
@@ -931,6 +1220,38 @@ public sealed class CadCommandDispatcher
     {
         action();
         return null;
+    }
+
+    private static bool TryFindNamed(
+        CadDocument document,
+        string name,
+        string? kind,
+        out CadEntity match,
+        out string? error)
+    {
+        match = null!;
+        error = null;
+        var consumed = CadConsumedOperands.Collect(document);
+        var matches = document.Entities
+            .Where(entity => string.Equals(entity.Name, name, StringComparison.OrdinalIgnoreCase)
+                             && (kind is null || string.Equals(entity.Kind, kind, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        if (matches.Count == 0)
+        {
+            error = kind is null ? $"No object named '{name}'." : $"No {kind} named '{name}'.";
+            return false;
+        }
+
+        var live = matches.Where(entity => !consumed.Contains(entity.Id)).ToList();
+        var pool = live.Count > 0 ? live : matches;
+        if (pool.Count > 1)
+        {
+            error = $"Object name '{name}' is ambiguous.";
+            return false;
+        }
+
+        match = pool[0];
+        return true;
     }
 
     private string NextName(string prefix)

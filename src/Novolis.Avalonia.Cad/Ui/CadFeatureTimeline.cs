@@ -35,6 +35,7 @@ public sealed class CadFeatureTimeline : UserControl
         layout.Children.Add(title);
         layout.Children.Add(_list);
         Content = layout;
+        IsVisible = false;
         _list.SelectionChanged += OnSelectionChanged;
         _session.Changed += Refresh;
         Refresh();
@@ -54,6 +55,7 @@ public sealed class CadFeatureTimeline : UserControl
             _list.ItemsSource = items;
             var selected = items.FindIndex(item => _session.IsSelected(item.Id));
             _list.SelectedIndex = selected;
+            IsVisible = items.Count > 0;
         }
         finally
         {

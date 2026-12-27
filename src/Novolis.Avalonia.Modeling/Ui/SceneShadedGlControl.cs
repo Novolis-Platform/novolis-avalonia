@@ -29,6 +29,7 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
     private Point? _last;
     private bool _orbiting;
     private bool _panning;
+    private Size _lastBounds;
 
     public SceneShadedGlControl(SceneSessionService session, SceneViewportCamera? camera = null)
     {
@@ -126,6 +127,12 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
 
         _dirty = false;
         _sw.Restart();
+        if (Bounds.Width != _lastBounds.Width || Bounds.Height != _lastBounds.Height)
+        {
+            _lastBounds = Bounds.Size;
+            _dirty = true;
+        }
+
         var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
         var w = System.Math.Max(1, (int)System.Math.Round(Bounds.Width * scale));
         var h = System.Math.Max(1, (int)System.Math.Round(Bounds.Height * scale));

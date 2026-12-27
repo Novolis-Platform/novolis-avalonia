@@ -312,6 +312,7 @@ public sealed class CadModelRenderer
                 DrawOpening(entity, selected ? Selected : Color.FromArgb(255, 140, 120, 70));
                 break;
             case "cylinder" when entity.Center is not null:
+            case "tube" when entity.Center is not null:
                 DrawModelCylinder(entity, baseColor);
                 break;
             case "sphere" when entity.Center is not null:

@@ -64,6 +64,9 @@ public sealed class SceneViewportControl : Panel
                 // Presenter paints; this host owns all mouse input (otherwise OpenGL eats hits).
                 _gl = new SceneWireGlControl(session, _camera, FrameMeter) { IsHitTestVisible = false };
                 Children.Add(_gl);
+                // Create the shaded presenter with the viewport so Stage does not attach a late OpenGL control.
+                _shaded = new SceneShadedGlControl(session, _camera) { IsHitTestVisible = false, IsVisible = false };
+                Children.Add(_shaded);
                 break;
         }
 
@@ -104,23 +107,10 @@ public sealed class SceneViewportControl : Panel
         if (_backend != SceneViewportBackendKind.OpenGl)
             return;
         _shadedPreview = shaded;
-        if (shaded)
-        {
-            _shaded ??= new SceneShadedGlControl(_session, _camera) { IsHitTestVisible = false };
-            if (!Children.Contains(_shaded))
-                Children.Add(_shaded);
-            _shaded.IsVisible = true;
-            if (_gl is not null)
-                _gl.IsVisible = false;
-        }
-        else
-        {
-            if (_shaded is not null)
-                _shaded.IsVisible = false;
-            if (_gl is not null)
-                _gl.IsVisible = true;
-        }
-
+        if (_shaded is not null)
+            _shaded.IsVisible = shaded;
+        if (_gl is not null)
+            _gl.IsVisible = !shaded;
         RequestPresent();
     }
 

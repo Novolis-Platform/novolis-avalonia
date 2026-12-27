@@ -198,6 +198,95 @@ public sealed class CadCommandDispatcherExtendedTests
     }
 
     [Test]
+    public async Task TryDispatch_InsertPlaceAndSize()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-disp7-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var unit = Path.Combine(root, "collar.cadjson");
+            var collar = new CadDocument { Name = "Collar" };
+            collar.Entities.Add(new CadEntity
+            {
+                Name = "Ring",
+                Kind = "box",
+                Center = [0f, 0.5f, 0f],
+                HalfExtents = [0.4f, 0.5f, 0.1f],
+            });
+            CadDocumentFile.Save(collar, unit);
+
+            var settings = new CadEditorSettings(root);
+            var doc = new CadDocumentSession(settings);
+            doc.NewDocument();
+            var bus = new CadCommandBus(doc);
+            var dispatcher = new CadCommandDispatcher(doc, bus, settings);
+            _ = new CadSessionService(doc, settings, bus, dispatcher);
+
+            var script = $"Insert(\"{unit.Replace("\\", "/")}\", \"PC collar\", 0, 0, -2.39);";
+            await Assert.That(dispatcher.TryDispatch(script)).IsNull();
+            var ring = doc.Document.Entities.Single(e => e.Name == "PC collar/Ring");
+            await Assert.That(ring.Center![2]).IsEqualTo(-2.39f).Within(0.0001f);
+
+            await Assert.That(dispatcher.TryDispatch("Select(\"PC collar/Ring\"); Place(1, 0.5, -2); Size(0.2, 0.4, 0.3);")).IsNull();
+            await Assert.That(ring.Center![0]).IsEqualTo(1f).Within(0.0001f);
+            await Assert.That(ring.HalfExtents![0]).IsEqualTo(0.1f).Within(0.0001f);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Test]
+    public async Task TryDispatch_TubeKeepsOpenCollarHousing()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-disp8-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var settings = new CadEditorSettings(root);
+        var doc = new CadDocumentSession(settings);
+        doc.NewDocument();
+        var bus = new CadCommandBus(doc);
+        var dispatcher = new CadCommandDispatcher(doc, bus, settings);
+        _ = new CadSessionService(doc, settings, bus, dispatcher);
+
+        await Assert.That(dispatcher.TryDispatch("Tube(0,1.3875,-1.675,1.43,1.25,0.79,0,0,1); Rename(\"Collar housing\"); Material(\"Steel\");")).IsNull();
+        var tube = doc.Document.Entities.Single(e => e.Kind == "tube");
+        await Assert.That(tube.Name).IsEqualTo("Collar housing");
+        await Assert.That(tube.Radius).IsEqualTo(1.43f);
+        await Assert.That(tube.RadiusTop).IsEqualTo(1.25f);
+        await Assert.That(tube.Normal).IsEquivalentTo(new[] { 0f, 0f, 1f });
+        await Assert.That(dispatcher.TryDispatch("Tube(1.43,1.43,0.79)")).IsNotNull();
+    }
+
+    [Test]
+    public async Task TryDispatch_FrontHexSketchLoftAndShell()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-disp9-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var settings = new CadEditorSettings(root);
+        var doc = new CadDocumentSession(settings);
+        doc.NewDocument();
+        var bus = new CadCommandBus(doc);
+        var dispatcher = new CadCommandDispatcher(doc, bus, settings);
+        _ = new CadSessionService(doc, settings, bus, dispatcher);
+
+        await Assert.That(dispatcher.TryDispatch(
+            "Sketch(Point(0.9,2.4,-1.2), Point(1.4,1.2,-1.2), Point(0.9,0.1,-1.2), Point(-0.9,0.1,-1.2), Point(-1.4,1.2,-1.2), Point(-0.9,2.4,-1.2)); Rename(\"Aft hex\");")).IsNull();
+        await Assert.That(dispatcher.TryDispatch(
+            "Sketch(Point(0.6,1.8,1.1), Point(1.0,1.0,1.1), Point(0.6,0.3,1.1), Point(-0.6,0.3,1.1), Point(-1.0,1.0,1.1), Point(-0.6,1.8,1.1)); Rename(\"Bow hex\");")).IsNull();
+        var aft = doc.Document.Entities.Single(e => e.Name == "Aft hex");
+        await Assert.That(aft.Kind).IsEqualTo("sketch");
+        await Assert.That(aft.Normal![2]).IsEqualTo(1f).Within(0.001f);
+
+        await Assert.That(dispatcher.TryDispatch("Loft(\"Aft hex\", \"Bow hex\"); Rename(\"Hex hull\"); Material(\"Industrial-yellow\");")).IsNull();
+        var hull = doc.Document.Entities.Single(e => e.Name == "Hex hull");
+        await Assert.That(hull.Kind).IsEqualTo("loft");
+
+        await Assert.That(dispatcher.TryDispatch("Select(\"Hex hull\"); Shell(0.04);")).IsNull();
+        await Assert.That(doc.Document.Entities.Any(e => e.Kind == "shell")).IsTrue();
+    }
+
+    [Test]
     public async Task TryDispatch_InvalidCommand_ReturnsMessage()
     {
         var (_, dispatcher) = Create();

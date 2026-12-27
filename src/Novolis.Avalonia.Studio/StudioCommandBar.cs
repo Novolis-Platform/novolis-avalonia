@@ -58,6 +58,13 @@ public sealed class StudioCommandBar : UserControl
         set => _promptLabel.Text = value;
     }
 
+    /// <summary>Placeholder shown in the empty command field.</summary>
+    public string Placeholder
+    {
+        get => _input.PlaceholderText ?? string.Empty;
+        set => _input.PlaceholderText = value;
+    }
+
     /// <summary>Current input text.</summary>
     public string Text
     {

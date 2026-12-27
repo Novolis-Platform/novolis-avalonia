@@ -10,7 +10,10 @@ internal static class CadFeatureActions
     public static CadCommandResultDto AddSketch(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
         var elev = PropFloat(command, "elevation", 0f);
-        var sketch = CadFeatureAuthoring.AddSketch(document.Document, CadSketchFrame.Ground(elev), Prop(command, "name"));
+        var pts = ParsePoints(command);
+        var sketch = pts is { Count: >= 3 }
+            ? CadFeatureAuthoring.AddSketchFromPoints(document.Document, pts, pts[0][1], Prop(command, "name"))
+            : CadFeatureAuthoring.AddSketch(document.Document, CadSketchFrame.Ground(elev), Prop(command, "name"));
         bus.Execute(new AddEntityCommand(sketch));
         document.SelectedId = sketch.Id;
         return Ok(CadSessionActionIds.AddSketch, $"Sketch {sketch.Id}", [sketch.Id.ToString()]);

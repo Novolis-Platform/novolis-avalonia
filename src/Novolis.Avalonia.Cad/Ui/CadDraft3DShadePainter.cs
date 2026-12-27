@@ -280,7 +280,7 @@ internal sealed class CadDraft3DShadePainter
     {
         if (material.Name.Contains("Glass", StringComparison.OrdinalIgnoreCase)
             || (material.Surface?.Contains("Glass", StringComparison.OrdinalIgnoreCase) ?? false))
-            return 92;
+            return 56;
         return 255;
     }
 

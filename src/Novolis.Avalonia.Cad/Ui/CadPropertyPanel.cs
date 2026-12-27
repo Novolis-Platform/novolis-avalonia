@@ -476,6 +476,11 @@ public sealed class CadPropertyPanel : UserControl
             Size("Thickness", "thickness", entity.Thickness);
         else if (kind is "revolve")
             Size("Angle", "height", entity.Height);
+        else if (kind is "opening" && CadDoors.TryClearSize(entity, out var clearWidth, out var clearHeight))
+        {
+            Size("Clear width", "clearwidth", clearWidth);
+            Size("Clear height", "clearheight", clearHeight);
+        }
         else if (kind is "dimension" && entity.Value > 0f)
             Size("Value", "value", entity.Value);
         else if (kind is "sketch")

@@ -16,11 +16,11 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         #version 330 core
         layout(location = 0) in vec3 aPos;
         layout(location = 1) in vec3 aNormal;
-        layout(location = 2) in vec3 aColor;
+        layout(location = 2) in vec4 aColor;
         uniform mat4 uMvp;
         out vec3 vWorldPos;
         out vec3 vNormal;
-        out vec3 vColor;
+        out vec4 vColor;
         void main() {
             vWorldPos = aPos;
             vNormal = aNormal;
@@ -33,7 +33,7 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         #version 330 core
         in vec3 vWorldPos;
         in vec3 vNormal;
-        in vec3 vColor;
+        in vec4 vColor;
         out vec4 FragColor;
         uniform vec3 uAmbient;
         uniform float uExposure;
@@ -62,8 +62,8 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
                 float spec = pow(max(dot(reflect(-L, n), normalize(uEye - vWorldPos)), 0.0), 32.0) * 0.25;
                 lit += uLightColor[i] * uLightIntensity[i] * atten * (ndl + spec);
             }
-            vec3 rgb = vColor * lit * uExposure;
-            FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+            vec3 rgb = vColor.rgb * lit * uExposure;
+            FragColor = vec4(clamp(rgb, 0.0, 1.0), vColor.a);
         }
         """;
 
@@ -91,6 +91,8 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     private readonly uint _wireProgram;
     private readonly uint _meshVao;
     private readonly uint _meshVbo;
+    private readonly uint _glassVao;
+    private readonly uint _glassVbo;
     private readonly uint _wireVao;
     private readonly uint _wireVbo;
     private readonly int _uMvpMesh;
@@ -104,9 +106,11 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     private readonly int[] _uLightIntensityLoc = new int[MaxLights];
     private readonly int[] _uLightDirectionalLoc = new int[MaxLights];
     private readonly List<float> _meshFloats = new(65536);
+    private readonly List<float> _glassFloats = new(8192);
     private readonly List<float> _wireFloats = new(8192);
     private readonly List<WireSegment> _segments = new(4096);
     private int _meshVertexCount;
+    private int _glassVertexCount;
     private int _wireVertexCount;
     private bool _disposed;
 
@@ -134,10 +138,18 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _meshVbo = _gl.GenBuffer();
         _gl.BindVertexArray(_meshVao);
         _gl.BindArrayBuffer(_meshVbo);
-        const uint meshStride = 9 * sizeof(float);
+        const uint meshStride = 10 * sizeof(float);
         _gl.VertexAttribFloat(0, 3, meshStride, 0);
         _gl.VertexAttribFloat(1, 3, meshStride, 3 * sizeof(float));
-        _gl.VertexAttribFloat(2, 3, meshStride, 6 * sizeof(float));
+        _gl.VertexAttribFloat(2, 4, meshStride, 6 * sizeof(float));
+
+        _glassVao = _gl.GenVertexArray();
+        _glassVbo = _gl.GenBuffer();
+        _gl.BindVertexArray(_glassVao);
+        _gl.BindArrayBuffer(_glassVbo);
+        _gl.VertexAttribFloat(0, 3, meshStride, 0);
+        _gl.VertexAttribFloat(1, 3, meshStride, 3 * sizeof(float));
+        _gl.VertexAttribFloat(2, 4, meshStride, 6 * sizeof(float));
 
         _wireVao = _gl.GenVertexArray();
         _wireVbo = _gl.GenBuffer();
@@ -171,7 +183,7 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         var eye = camera.Orbit.BuildEyePosition();
         var mvp = camera.BuildViewProjection(w / (float)h);
 
-        if (rebuildMesh || _meshVertexCount == 0)
+        if (rebuildMesh || (_meshVertexCount == 0 && _glassVertexCount == 0))
             RebuildMeshes(session, settings.BaseColor);
 
         if (_meshVertexCount >= 3)
@@ -187,6 +199,23 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
 
             _gl.BindVertexArray(_meshVao);
             _gl.DrawTriangles(_meshVertexCount);
+        }
+
+        if (_glassVertexCount >= 3)
+        {
+            _gl.EnableBlend();
+            _gl.SetDepthMask(false);
+            _gl.UseProgram(_meshProgram);
+            _gl.UniformMatrix4(_uMvpMesh, mvp);
+            var amb = settings.EffectiveAmbient;
+            _gl.Uniform3(_uAmbient, amb.X, amb.Y, amb.Z);
+            _gl.Uniform1(_uExposure, settings.Exposure);
+            _gl.Uniform3(_uEye, eye.X, eye.Y, eye.Z);
+            UploadLights(session, settings.LightScale);
+            _gl.BindVertexArray(_glassVao);
+            _gl.DrawTriangles(_glassVertexCount);
+            _gl.SetDepthMask(true);
+            _gl.DisableBlend();
         }
 
         if (settings.WireOverlay)
@@ -217,6 +246,8 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _disposed = true;
         _gl.DeleteBuffer(_meshVbo);
         _gl.DeleteVertexArray(_meshVao);
+        _gl.DeleteBuffer(_glassVbo);
+        _gl.DeleteVertexArray(_glassVao);
         _gl.DeleteBuffer(_wireVbo);
         _gl.DeleteVertexArray(_wireVao);
         _gl.DeleteProgram(_meshProgram);
@@ -285,9 +316,11 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     private void RebuildMeshes(SceneSessionService session, Vector3 baseColor)
     {
         _meshFloats.Clear();
+        _glassFloats.Clear();
         foreach (var mesh in session.Evaluator.Cache.EvaluatedMeshes)
         {
             var color = ResolveColor(session, mesh.SourceId, baseColor);
+            var dest = color.W < 0.999f ? _glassFloats : _meshFloats;
             var verts = mesh.Vertices;
             var idx = mesh.Indices;
             var world = mesh.World;
@@ -308,16 +341,18 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
                 else
                     n = Vector3.UnitY;
 
-                PushVert(a, n, color);
-                PushVert(b, n, color);
-                PushVert(c, n, color);
+                PushVert(dest, a, n, color);
+                PushVert(dest, b, n, color);
+                PushVert(dest, c, n, color);
             }
         }
 
-        _meshVertexCount = _meshFloats.Count / 9;
-        if (_meshVertexCount < 3)
-            return;
-        Upload(_meshVbo, CollectionsMarshal.AsSpan(_meshFloats));
+        _meshVertexCount = _meshFloats.Count / 10;
+        _glassVertexCount = _glassFloats.Count / 10;
+        if (_meshVertexCount >= 3)
+            Upload(_meshVbo, CollectionsMarshal.AsSpan(_meshFloats));
+        if (_glassVertexCount >= 3)
+            Upload(_glassVbo, CollectionsMarshal.AsSpan(_glassFloats));
     }
 
     private void RebuildWire(SceneSessionService session)
@@ -341,22 +376,23 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         Upload(_wireVbo, CollectionsMarshal.AsSpan(_wireFloats));
     }
 
-    private void PushVert(Vector3 p, Vector3 n, Vector3 c)
+    private static void PushVert(List<float> dest, Vector3 p, Vector3 n, Vector4 c)
     {
-        _meshFloats.Add(p.X); _meshFloats.Add(p.Y); _meshFloats.Add(p.Z);
-        _meshFloats.Add(n.X); _meshFloats.Add(n.Y); _meshFloats.Add(n.Z);
-        _meshFloats.Add(c.X); _meshFloats.Add(c.Y); _meshFloats.Add(c.Z);
+        dest.Add(p.X); dest.Add(p.Y); dest.Add(p.Z);
+        dest.Add(n.X); dest.Add(n.Y); dest.Add(n.Z);
+        dest.Add(c.X); dest.Add(c.Y); dest.Add(c.Z); dest.Add(c.W);
     }
 
-    private static Vector3 ResolveColor(SceneSessionService session, Guid sourceId, Vector3 fallback)
+    private static Vector4 ResolveColor(SceneSessionService session, Guid sourceId, Vector3 fallback)
     {
         if (session.Document.Find(sourceId) is MeshNode mesh && mesh.MaterialId is { } mid
             && session.Document.Find(mid) is MaterialNode mat && mat.Color.Length >= 3)
         {
-            return new Vector3(mat.Color[0], mat.Color[1], mat.Color[2]);
+            var alpha = mat.Color.Length >= 4 ? mat.Color[3] : 1f;
+            return new Vector4(mat.Color[0], mat.Color[1], mat.Color[2], alpha);
         }
 
-        return fallback;
+        return new Vector4(fallback, 1f);
     }
 
     private void Upload(uint vbo, ReadOnlySpan<float> floats)
