@@ -5,9 +5,13 @@ namespace Novolis.Avalonia.Cad.Ui;
 
 internal static class CadDraft3DProjection
 {
-    internal static bool TryProject(Matrix4x4 vp, Size size, Vector3 world, out Point screen)
+    internal static bool TryProject(Matrix4x4 vp, Size size, Vector3 world, out Point screen) =>
+        TryProject(vp, size, world, out screen, out _);
+
+    internal static bool TryProject(Matrix4x4 vp, Size size, Vector3 world, out Point screen, out float clipW)
     {
         screen = default;
+        clipW = 0f;
         var clip = Vector4.Transform(new Vector4(world, 1f), vp);
         if (clip.W <= 1e-5f)
             return false;
@@ -19,6 +23,7 @@ internal static class CadDraft3DProjection
         var x = (ndc.X * 0.5f + 0.5f) * size.Width;
         var y = (1f - (ndc.Y * 0.5f + 0.5f)) * size.Height;
         screen = new Point(x, y);
+        clipW = clip.W;
         return true;
     }
 

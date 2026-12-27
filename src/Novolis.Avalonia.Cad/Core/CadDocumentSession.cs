@@ -311,6 +311,7 @@ public sealed class CadDocumentSession
     public void MarkDirty()
     {
         IsDirty = true;
+        Document.ModifiedAt = DateTime.UtcNow.ToString("O");
         Notify();
     }
 

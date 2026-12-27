@@ -19,12 +19,17 @@ internal sealed class CadDraft3DShadePainter
     private WriteableBitmap? _bitmap;
     private int _bitmapWidth;
     private int _bitmapHeight;
+    private float[] _depth = [];
 
     private static readonly Vector3 Light = Vector3.Normalize(new Vector3(0.38f, 0.86f, 0.34f));
     private static readonly Vector3 FillLight = Vector3.Normalize(new Vector3(-0.46f, 0.28f, -0.52f));
     private static readonly Color Canvas = Color.FromRgb(18, 22, 28);
 
-    public void Invalidate() => _document = null;
+    public void Invalidate()
+    {
+        // Selection and view changes redraw from the cached evaluation.
+        // Geometry edits change the document stamp and rebuild on the next draw.
+    }
 
     public WriteableBitmap Draw(
         Matrix4x4 vp,
@@ -40,8 +45,6 @@ internal sealed class CadDraft3DShadePainter
         float? clipY = null,
         Func<CadEntity, bool>? finding = null)
     {
-        _ = drawEdges;
-        _ = lightEdges;
         if (!ReferenceEquals(_document, document))
         {
             _evaluator.Invalidate();
@@ -51,6 +54,7 @@ internal sealed class CadDraft3DShadePainter
         var cache = _evaluator.Evaluate(document);
         var consumed = CadConsumedOperands.Collect(document);
         var faces = new List<Face>(256);
+        var edgeMeshes = drawEdges ? new List<EditableMesh>(32) : null;
         foreach (var entity in document.Entities)
         {
             if (!entity.Visible || !visible(entity) || consumed.Contains(entity.Id))
@@ -69,12 +73,15 @@ internal sealed class CadDraft3DShadePainter
             var highlight = Highlight(selected(entity), hover(entity), finding?.Invoke(entity) == true);
             var material = CadMaterialLibrary.For(document).Resolve(entity);
             Collect(faces, mesh, eye, vp, size, highlight, material, fillCanvas, GlassAlpha(material));
+            edgeMeshes?.Add(mesh);
         }
 
         var width = System.Math.Max(1, (int)System.Math.Ceiling(size.Width));
         var height = System.Math.Max(1, (int)System.Math.Ceiling(size.Height));
         EnsureBitmap(width, height);
         Rasterize(faces, width, height);
+        if (edgeMeshes is not null)
+            DrawEdges(edgeMeshes, eye, vp, size, width, height, lightEdges);
         return _bitmap!;
     }
 
@@ -90,24 +97,26 @@ internal sealed class CadDraft3DShadePainter
             AlphaFormat.Unpremul);
         _bitmapWidth = width;
         _bitmapHeight = height;
+        _depth = new float[width * height];
     }
 
     private void Rasterize(List<Face> faces, int width, int height)
     {
         using var frame = _bitmap!.Lock();
         var pixels = new byte[frame.RowBytes * height];
-        var depth = new float[width * height];
-        Array.Fill(depth, float.PositiveInfinity);
+        if (_depth.Length != width * height)
+            _depth = new float[width * height];
+        Array.Fill(_depth, float.PositiveInfinity);
         foreach (var face in faces)
         {
             if (face.Alpha == 255)
-                FillTriangle(pixels, depth, frame.RowBytes, width, height, face);
+                FillTriangle(pixels, _depth, frame.RowBytes, width, height, face);
         }
 
         foreach (var face in faces
                      .Where(face => face.Alpha < 255)
-                     .OrderByDescending(face => (face.DepthA + face.DepthB + face.DepthC) / 3f))
-            FillTriangle(pixels, depth, frame.RowBytes, width, height, face);
+                     .OrderByDescending(face => (face.ClipWA + face.ClipWB + face.ClipWC) / 3f))
+            FillTriangle(pixels, _depth, frame.RowBytes, width, height, face);
         Marshal.Copy(pixels, 0, frame.Address, pixels.Length);
     }
 
@@ -152,7 +161,10 @@ internal sealed class CadDraft3DShadePainter
                     continue;
                 }
 
-                var z = (w0 * face.DepthC + w1 * face.DepthA + w2 * face.DepthB) / area;
+                var invW = (w0 / face.ClipWC + w1 / face.ClipWA + w2 / face.ClipWB) / area;
+                if (invW <= 1e-8f)
+                    continue;
+                var z = 1f / invW;
                 var depthIndex = y * width + x;
                 if (z >= depth[depthIndex])
                     continue;
@@ -233,9 +245,9 @@ internal sealed class CadDraft3DShadePainter
         var toEye = eye - centroid;
         if (Vector3.Dot(normal, toEye) <= 0f)
             return false;
-        if (!CadDraft3DProjection.TryProject(vp, size, a, out var sa)
-            || !CadDraft3DProjection.TryProject(vp, size, b, out var sb)
-            || !CadDraft3DProjection.TryProject(vp, size, c, out var sc))
+        if (!CadDraft3DProjection.TryProject(vp, size, a, out var sa, out var wa)
+            || !CadDraft3DProjection.TryProject(vp, size, b, out var sb, out var wb)
+            || !CadDraft3DProjection.TryProject(vp, size, c, out var sc, out var wc))
             return false;
 
         var view = Vector3.Normalize(toEye);
@@ -253,13 +265,126 @@ internal sealed class CadDraft3DShadePainter
             color = Mix(color, tint, 0.28f);
         face = new Face(
             sa, sb, sc,
-            (eye - a).Length(),
-            (eye - b).Length(),
-            (eye - c).Length(),
+            wa, wb, wc,
             color,
             highlight,
             fillCanvas ? (byte)255 : alpha);
         return true;
+    }
+
+    private void DrawEdges(
+        List<EditableMesh> meshes,
+        Vector3 eye,
+        Matrix4x4 vp,
+        Size size,
+        int width,
+        int height,
+        bool lightEdges)
+    {
+        using var frame = _bitmap!.Lock();
+        var pixels = new byte[frame.RowBytes * height];
+        Marshal.Copy(frame.Address, pixels, 0, pixels.Length);
+        var color = lightEdges ? Color.FromRgb(226, 232, 238) : Color.FromRgb(16, 18, 22);
+        foreach (var mesh in meshes)
+            DrawMeshEdges(pixels, frame.RowBytes, width, height, mesh, eye, vp, size, color);
+        Marshal.Copy(pixels, 0, frame.Address, pixels.Length);
+    }
+
+    private void DrawMeshEdges(
+        byte[] pixels,
+        int stride,
+        int width,
+        int height,
+        EditableMesh mesh,
+        Vector3 eye,
+        Matrix4x4 vp,
+        Size size,
+        Color color)
+    {
+        var edges = new Dictionary<EdgeKey, EdgeAccum>();
+        var verts = mesh.Vertices;
+        var inds = mesh.Indices;
+        for (var i = 0; i + 2 < inds.Count; i += 3)
+        {
+            var ia = inds[i];
+            var ib = inds[i + 1];
+            var ic = inds[i + 2];
+            var a = verts[ia];
+            var b = verts[ib];
+            var c = verts[ic];
+            var normal = Vector3.Cross(b - a, c - a);
+            if (normal.LengthSquared() < 1e-12f)
+                continue;
+            normal = Vector3.Normalize(normal);
+            AddEdge(edges, a, b, normal);
+            AddEdge(edges, b, c, normal);
+            AddEdge(edges, c, a, normal);
+        }
+
+        foreach (var edge in edges.Values)
+        {
+            if (edge.Count > 1 && Vector3.Dot(edge.NormalA, edge.NormalB) > 0.906f)
+                continue;
+            var mid = (edge.A + edge.B) * 0.5f;
+            var facing = Vector3.Dot(edge.NormalA, eye - mid) > 0f
+                || (edge.Count > 1 && Vector3.Dot(edge.NormalB, eye - mid) > 0f);
+            if (!facing)
+                continue;
+            if (!CadDraft3DProjection.TryProject(vp, size, edge.A, out var sa, out var wa)
+                || !CadDraft3DProjection.TryProject(vp, size, edge.B, out var sb, out var wb))
+                continue;
+            DrawEdgeLine(pixels, stride, width, height, sa, sb, wa, wb, color);
+        }
+    }
+
+    private void DrawEdgeLine(
+        byte[] pixels,
+        int stride,
+        int width,
+        int height,
+        Point a,
+        Point b,
+        float wa,
+        float wb,
+        Color color)
+    {
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var steps = System.Math.Max(1, (int)System.Math.Ceiling(System.Math.Max(System.Math.Abs(dx), System.Math.Abs(dy))));
+        for (var i = 0; i <= steps; i++)
+        {
+            var t = i / (float)steps;
+            var x = (int)System.Math.Round(a.X + dx * t);
+            var y = (int)System.Math.Round(a.Y + dy * t);
+            if ((uint)x >= (uint)width || (uint)y >= (uint)height)
+                continue;
+            var invW = (1f - t) / wa + t / wb;
+            if (invW <= 1e-8f)
+                continue;
+            var w = 1f / invW;
+            var depthIndex = y * width + x;
+            if (w > _depth[depthIndex] + 0.0015f)
+                continue;
+            var offset = y * stride + x * 4;
+            pixels[offset] = color.B;
+            pixels[offset + 1] = color.G;
+            pixels[offset + 2] = color.R;
+            pixels[offset + 3] = 255;
+        }
+    }
+
+    private static void AddEdge(Dictionary<EdgeKey, EdgeAccum> edges, Vector3 a, Vector3 b, Vector3 normal)
+    {
+        var key = EdgeKey.Create(a, b);
+        if (!edges.TryGetValue(key, out var edge))
+        {
+            edges[key] = new EdgeAccum(a, b, normal);
+            return;
+        }
+
+        edge.Count++;
+        edge.NormalB = normal;
+        edges[key] = edge;
     }
 
     private static Color? Highlight(bool selected, bool hover, bool finding)
@@ -298,10 +423,46 @@ internal sealed class CadDraft3DShadePainter
         Point A,
         Point B,
         Point C,
-        float DepthA,
-        float DepthB,
-        float DepthC,
+        float ClipWA,
+        float ClipWB,
+        float ClipWC,
         Color Color,
         Color? Highlight,
         byte Alpha);
+
+    private readonly record struct EdgeKey(int Ax, int Ay, int Az, int Bx, int By, int Bz)
+    {
+        public static EdgeKey Create(Vector3 a, Vector3 b)
+        {
+            var ak = Quantize(a);
+            var bk = Quantize(b);
+            return Less(ak, bk)
+                ? new EdgeKey(ak.X, ak.Y, ak.Z, bk.X, bk.Y, bk.Z)
+                : new EdgeKey(bk.X, bk.Y, bk.Z, ak.X, ak.Y, ak.Z);
+        }
+
+        private static (int X, int Y, int Z) Quantize(Vector3 p) =>
+            ((int)MathF.Round(p.X * 10000f), (int)MathF.Round(p.Y * 10000f), (int)MathF.Round(p.Z * 10000f));
+
+        private static bool Less((int X, int Y, int Z) a, (int X, int Y, int Z) b) =>
+            a.X < b.X || (a.X == b.X && (a.Y < b.Y || (a.Y == b.Y && a.Z <= b.Z)));
+    }
+
+    private struct EdgeAccum
+    {
+        public EdgeAccum(Vector3 a, Vector3 b, Vector3 normal)
+        {
+            A = a;
+            B = b;
+            NormalA = normal;
+            NormalB = normal;
+            Count = 1;
+        }
+
+        public Vector3 A;
+        public Vector3 B;
+        public Vector3 NormalA;
+        public Vector3 NormalB;
+        public int Count;
+    }
 }
