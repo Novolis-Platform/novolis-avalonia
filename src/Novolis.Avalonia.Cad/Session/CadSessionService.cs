@@ -725,6 +725,7 @@ public sealed class CadSessionService : ICadSession
             "wall" => CadToolKind.Wall,
             "dimension" or "dim" => CadToolKind.Dimension,
             "select" or "" => CadToolKind.Select,
+            "move" => CadToolKind.Move,
             _ => (CadToolKind?)null,
         };
         if (kind is null)

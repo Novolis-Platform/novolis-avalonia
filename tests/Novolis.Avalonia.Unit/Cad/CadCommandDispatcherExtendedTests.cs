@@ -331,4 +331,14 @@ public sealed class CadCommandDispatcherExtendedTests
         await Assert.That(dispatcher.ActiveTool).IsEqualTo(CadToolKind.Wall);
         await Assert.That(changed).IsTrue();
     }
+
+    [Test]
+    public async Task EnterTool_MoveIsAvailable()
+    {
+        var (_, dispatcher) = Create();
+        await Assert.That(dispatcher.TryDispatch("Move")).IsNull();
+        await Assert.That(dispatcher.ActiveTool).IsEqualTo(CadToolKind.Move);
+        await Assert.That(dispatcher.TryDispatch("Select")).IsNull();
+        await Assert.That(dispatcher.ActiveTool).IsEqualTo(CadToolKind.Select);
+    }
 }

@@ -47,14 +47,20 @@ public sealed class CadDraft3DViewport : Panel
     private bool _orbiting;
     private bool _panning;
     private bool _moving;
+    private bool _marking;
     private Point _lastPointer;
     private Point _movePointerStart;
+    private Point _markStart;
+    private Point _markEnd;
     private Vector3 _moveStartHit;
-    private Guid? _moveEntityId;
+    private Vector3 _moveApplied;
     private EntityGeometrySnapshot? _moveBefore;
     private GripKind? _activeGrip;
     private CadEntity? _gripEntity;
     private Guid? _hoverId;
+    private CadMoveAxis _hoverAxis;
+    private CadMoveAxis _moveAxis;
+    private readonly List<Guid> _moveRootIds = [];
     private readonly HashSet<Guid> _findingIds = [];
     private readonly CadDraft3DShadePainter _shade = new();
     private readonly Image _shadeView = new()
@@ -430,6 +436,12 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
+        if (_dispatcher.ActiveTool == CadToolKind.Move)
+        {
+            HandleMoveToolPress(e, p);
+            return;
+        }
+
         HandleDraftToolPress(e, p);
     }
 
@@ -462,31 +474,52 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
+        _marking = true;
+        _markStart = p;
+        _markEnd = p;
+        e.Pointer.Capture(this);
+        RefreshView();
+        e.Handled = true;
+    }
+
+    private void HandleMoveToolPress(PointerPressedEventArgs e, Point p)
+    {
+        var eye = _orbit.BuildEyePosition();
+        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        if (TrySelectionOrigin(out var origin))
+        {
+            var axis = CadMoveGizmo.Hit3D(p, vp, Bounds.Size, origin, ProjectOrNull);
+            if (axis != CadMoveAxis.None)
+            {
+                BeginMoveSelection(e, p, axis);
+                return;
+            }
+        }
+
         var entity = HitTestScreen(p, vp);
         if (entity is not null)
         {
             ApplyPick(entity.Id, e.KeyModifiers);
-            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-                BeginMoveSelection(e, p, entity);
+            BeginMoveSelection(e, p, CadMoveAxis.None);
+            return;
         }
-        else if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-            _session.SetSelection(null);
 
         RefreshView();
         e.Handled = true;
     }
 
-    private void BeginMoveSelection(PointerPressedEventArgs e, Point p, CadEntity entity)
+    private void BeginMoveSelection(PointerPressedEventArgs e, Point p, CadMoveAxis axis)
     {
-        if (!_session.IsSelected(entity.Id))
-            _session.SetSelection(entity.Id);
         _moving = true;
-        _moveEntityId = entity.Id;
+        _moveAxis = axis;
+        _moveApplied = Vector3.Zero;
+        _moveRootIds.Clear();
+        _moveRootIds.AddRange(_session.SelectedIds);
         _movePointerStart = p;
         _lastPointer = p;
-        _moveBefore = EntityGeometrySnapshot.Capture(entity);
         TryHitElevation(p, out _moveStartHit);
         e.Pointer.Capture(this);
+        e.Handled = true;
     }
 
     private void HandleDraftToolPress(PointerPressedEventArgs e, Point p)
@@ -530,17 +563,17 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
-        if (_moving && _moveEntityId is { } id && _moveBefore is not null)
+        if (_marking)
         {
-            var entity = _session.Document.Entities.FirstOrDefault(x => x.Id == id);
-            if (entity is not null)
-            {
-                _moveBefore.ApplyTo(entity);
-                var delta = ComputeMoveDelta(p);
-                CadVec.TranslateEntity(entity, delta.X, delta.Y, delta.Z);
-                _session.Notify();
-            }
+            _markEnd = p;
+            RefreshView();
+            e.Handled = true;
+            return;
+        }
 
+        if (_moving)
+        {
+            ApplyLiveMove(ComputeMoveDelta(p));
             RefreshView();
             e.Handled = true;
             return;
@@ -553,11 +586,14 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
-        if (_dispatcher.ActiveTool == CadToolKind.Select)
+        if (_dispatcher.ActiveTool is CadToolKind.Select or CadToolKind.Move)
         {
             var eye = _orbit.BuildEyePosition();
             var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
             _hoverId = HitTestScreen(p, vp)?.Id;
+            _hoverAxis = _dispatcher.ActiveTool == CadToolKind.Move && TrySelectionOrigin(out var origin)
+                ? CadMoveGizmo.Hit3D(p, vp, Bounds.Size, origin, ProjectOrNull)
+                : CadMoveAxis.None;
             RefreshView();
         }
     }
@@ -583,12 +619,13 @@ public sealed class CadDraft3DViewport : Panel
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if ((_moving || _activeGrip is not null) && _moveBefore is not null)
+        if (_marking)
+            FinishMarking(e);
+        else if (_moving)
+            FinishMove();
+        else if (_activeGrip is not null && _moveBefore is not null)
         {
-            var id = _moveEntityId ?? _gripEntity?.Id;
-            var entity = id is { } eid
-                ? _session.Document.Entities.FirstOrDefault(x => x.Id == eid)
-                : null;
+            var entity = _gripEntity;
             if (entity is not null)
             {
                 var after = EntityGeometrySnapshot.Capture(entity);
@@ -600,8 +637,11 @@ public sealed class CadDraft3DViewport : Panel
         _orbiting = false;
         _panning = false;
         _moving = false;
-        _moveEntityId = null;
+        _marking = false;
         _moveBefore = null;
+        _moveAxis = CadMoveAxis.None;
+        _moveApplied = Vector3.Zero;
+        _moveRootIds.Clear();
         _activeGrip = null;
         _gripEntity = null;
         e.Pointer.Capture(null);
@@ -672,6 +712,8 @@ public sealed class CadDraft3DViewport : Panel
         var elev = _settings.Settings.DrawElevation;
         DrawVisibleEntities(context, vp, size, eye, elev);
         DrawGrips(context, vp, size);
+        DrawMoveGizmo(context, vp, size);
+        DrawMarquee(context);
         DrawHud(context, size);
     }
 
@@ -919,6 +961,152 @@ public sealed class CadDraft3DViewport : Panel
         context.DrawText(formatted, new Point(10, size.Height - 22));
     }
 
+    private void DrawMoveGizmo(DrawingContext context, Matrix4x4 vp, Size size)
+    {
+        if (_dispatcher.ActiveTool != CadToolKind.Move || !TrySelectionOrigin(out var origin))
+            return;
+        CadMoveGizmo.Draw3D(context, vp, size, origin, _hoverAxis, ProjectOrNull);
+    }
+
+    private void DrawMarquee(DrawingContext context)
+    {
+        if (!_marking)
+            return;
+        var rect = new Rect(_markStart, _markEnd);
+        if (rect.Width < 3 && rect.Height < 3)
+            return;
+        context.DrawRectangle(
+            new SolidColorBrush(Color.FromArgb(40, 120, 190, 255)),
+            new Pen(new SolidColorBrush(Color.FromRgb(120, 190, 255)), 1),
+            rect);
+    }
+
+    private void FinishMarking(PointerReleasedEventArgs e)
+    {
+        var dragged = Point.Distance(_markStart, _markEnd) >= 4;
+        if (dragged)
+        {
+            ApplyMarquee(e.KeyModifiers);
+            return;
+        }
+
+        var eye = _orbit.BuildEyePosition();
+        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        var entity = HitTestScreen(_markStart, vp);
+        if (entity is not null)
+            ApplyPick(entity.Id, e.KeyModifiers);
+        else if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            _session.SetSelection(null);
+    }
+
+    private void ApplyMarquee(KeyModifiers modifiers)
+    {
+        var rect = new Rect(_markStart, _markEnd);
+        var eye = _orbit.BuildEyePosition();
+        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        var hits = new List<Guid>();
+        foreach (var entity in _session.Document.Entities)
+        {
+            if (!entity.Visible || !IsEntityVisible(entity))
+                continue;
+            if (!CadQuery.TryBounds(_session.Document, entity, out var bounds))
+                continue;
+            if (BoundsHitMarquee(bounds, rect, vp, Bounds.Size))
+                hits.Add(entity.Id);
+        }
+
+        if (modifiers.HasFlag(KeyModifiers.Control) || modifiers.HasFlag(KeyModifiers.Shift))
+        {
+            foreach (var id in hits)
+                _session.SetSelection(id, additive: true);
+            return;
+        }
+
+        if (hits.Count == 0)
+            _session.SetSelection(null);
+        else
+            _session.SelectEntities(hits);
+    }
+
+    private static bool BoundsHitMarquee(CadQueryBounds bounds, Rect rect, Matrix4x4 vp, Size size)
+    {
+        var min = new Point(double.PositiveInfinity, double.PositiveInfinity);
+        var max = new Point(double.NegativeInfinity, double.NegativeInfinity);
+        var any = false;
+        foreach (var corner in BoundsCorners(bounds))
+        {
+            if (!TryProject(vp, size, corner, out var screen))
+                continue;
+            any = true;
+            min = new Point(System.Math.Min(min.X, screen.X), System.Math.Min(min.Y, screen.Y));
+            max = new Point(System.Math.Max(max.X, screen.X), System.Math.Max(max.Y, screen.Y));
+        }
+
+        return any && rect.Intersects(new Rect(min, max));
+    }
+
+    private static IEnumerable<Vector3> BoundsCorners(CadQueryBounds bounds)
+    {
+        yield return new Vector3(bounds.Min.X, bounds.Min.Y, bounds.Min.Z);
+        yield return new Vector3(bounds.Max.X, bounds.Min.Y, bounds.Min.Z);
+        yield return new Vector3(bounds.Min.X, bounds.Max.Y, bounds.Min.Z);
+        yield return new Vector3(bounds.Max.X, bounds.Max.Y, bounds.Min.Z);
+        yield return new Vector3(bounds.Min.X, bounds.Min.Y, bounds.Max.Z);
+        yield return new Vector3(bounds.Max.X, bounds.Min.Y, bounds.Max.Z);
+        yield return new Vector3(bounds.Min.X, bounds.Max.Y, bounds.Max.Z);
+        yield return new Vector3(bounds.Max.X, bounds.Max.Y, bounds.Max.Z);
+    }
+
+    private void FinishMove()
+    {
+        if (_moveRootIds.Count == 0 || _moveApplied == Vector3.Zero)
+            return;
+        CadQuery.TranslateGraphs(_session.Document, _moveRootIds, -_moveApplied.X, -_moveApplied.Y, -_moveApplied.Z);
+        _bus.Execute(new MoveEntitiesCommand(_moveRootIds, _moveApplied.X, _moveApplied.Y, _moveApplied.Z));
+    }
+
+    private void ApplyLiveMove(Vector3 wanted)
+    {
+        var step = wanted - _moveApplied;
+        if (step == Vector3.Zero)
+            return;
+        CadQuery.TranslateGraphs(_session.Document, _moveRootIds, step.X, step.Y, step.Z);
+        _moveApplied = wanted;
+        _session.Notify();
+    }
+
+    private bool TrySelectionOrigin(out Vector3 origin)
+    {
+        origin = default;
+        var any = false;
+        var min = Vector3.Zero;
+        var max = Vector3.Zero;
+        foreach (var id in _session.SelectedIds)
+        {
+            var entity = _session.Document.Entities.FirstOrDefault(item => item.Id == id);
+            if (entity is null || !CadQuery.TryBounds(_session.Document, entity, out var bounds))
+                continue;
+            if (!any)
+            {
+                min = bounds.Min;
+                max = bounds.Max;
+                any = true;
+                continue;
+            }
+
+            min = Vector3.Min(min, bounds.Min);
+            max = Vector3.Max(max, bounds.Max);
+        }
+
+        if (!any)
+            return false;
+        origin = (min + max) * 0.5f;
+        return true;
+    }
+
+    private static Point? ProjectOrNull(Matrix4x4 vp, Size size, Vector3 world) =>
+        TryProject(vp, size, world, out var screen) ? screen : null;
+
     private static void DrawWorldLine(
         DrawingContext context,
         Matrix4x4 vp,
@@ -958,6 +1146,9 @@ public sealed class CadDraft3DViewport : Panel
     /// </summary>
     private Vector3 ComputeMoveDelta(Point screen)
     {
+        if (_moveAxis != CadMoveAxis.None)
+            return ComputeAxisMoveDelta(screen);
+
         var ppm = MathF.Max(8f, EstimatePixelsPerMeterAt(_moveStartHit));
         var lockAxis = _settings.Settings.AxisLock.Trim().ToLowerInvariant();
 
@@ -979,12 +1170,41 @@ public sealed class CadDraft3DViewport : Panel
 
         hit = SnapPlanar(hit);
         var delta = hit - _moveStartHit;
-        return lockAxis switch
+        var locked = lockAxis switch
         {
             "x" => new Vector3(delta.X, 0, 0),
             "z" => new Vector3(0, 0, delta.Z),
             _ => delta with { Y = 0 },
         };
+        if (_moveAxis == CadMoveAxis.None)
+            return locked;
+        var axis = CadMoveGizmo.AxisVector(_moveAxis);
+        return axis * Vector3.Dot(locked == Vector3.Zero ? delta : locked, axis);
+    }
+
+    private Vector3 ComputeAxisMoveDelta(Point screen)
+    {
+        if (!TrySelectionOrigin(out var origin) || _moveAxis == CadMoveAxis.None)
+            return Vector3.Zero;
+        var eye = _orbit.BuildEyePosition();
+        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        if (ProjectOrNull(vp, Bounds.Size, origin) is not { } start
+            || ProjectOrNull(vp, Bounds.Size, origin + CadMoveGizmo.AxisVector(_moveAxis)) is not { } unit)
+            return Vector3.Zero;
+        var axis = new Vector2((float)(unit.X - start.X), (float)(unit.Y - start.Y));
+        var len = axis.Length();
+        if (len < 1f)
+            return Vector3.Zero;
+        axis /= len;
+        var drag = new Vector2((float)(screen.X - _movePointerStart.X), (float)(screen.Y - _movePointerStart.Y));
+        var meters = Vector2.Dot(drag, axis) / len;
+        if (_settings.Settings.SnapToGrid)
+        {
+            var step = MathF.Max(0.001f, _settings.Settings.GridStep);
+            meters = MathF.Round(meters / step) * step;
+        }
+
+        return CadMoveGizmo.AxisVector(_moveAxis) * meters;
     }
 
     private Vector3 SnapPlanar(Vector3 world)

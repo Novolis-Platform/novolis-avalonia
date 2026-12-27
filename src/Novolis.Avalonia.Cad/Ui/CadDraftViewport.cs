@@ -36,6 +36,15 @@ public sealed class CadDraftViewport : Control
     private GripKind? _activeGrip;
     private EntityGeometrySnapshot? _gripBefore;
     private CadEntity? _gripEntity;
+    private bool _marking;
+    private bool _moving;
+    private Point _markStart;
+    private Point _markEnd;
+    private Point _movePointerStart;
+    private Vector3 _moveApplied;
+    private CadMoveAxis _hoverAxis;
+    private CadMoveAxis _moveAxis;
+    private readonly List<Guid> _moveRootIds = [];
 
     public CadDraftViewport(
         CadDocumentSession session,
@@ -268,8 +277,14 @@ public sealed class CadDraftViewport : Control
                     return;
                 }
 
-                var hit = HitTest(world);
-                ApplyPick(hit?.Id, e.KeyModifiers);
+                _marking = true;
+                _markStart = p;
+                _markEnd = p;
+                e.Pointer.Capture(this);
+            }
+            else if (_dispatcher.ActiveTool == CadToolKind.Move)
+            {
+                HandlePlanMovePress(e, p, world);
             }
             else
             {
@@ -331,9 +346,27 @@ public sealed class CadDraftViewport : Control
             return;
         }
 
+        if (_marking)
+        {
+            _markEnd = p;
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        if (_moving)
+        {
+            ApplyPlanLiveMove(p);
+            e.Handled = true;
+            return;
+        }
+
         var world = Snap(ScreenToWorld(p));
         _tools.OnHover(world);
-        var hover = _dispatcher.ActiveTool == CadToolKind.Select ? HitTest(world)?.Id : null;
+        var hover = _dispatcher.ActiveTool is CadToolKind.Select or CadToolKind.Move ? HitTest(world)?.Id : null;
+        _hoverAxis = _dispatcher.ActiveTool == CadToolKind.Move && TryPlanSelectionOrigin(out var origin)
+            ? CadMoveGizmo.HitPlan(p, origin)
+            : CadMoveAxis.None;
         if (hover != _hoverId)
             _hoverId = hover;
         InvalidateVisual();
@@ -345,6 +378,27 @@ public sealed class CadDraftViewport : Control
         if (_panning)
         {
             _panning = false;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (_marking)
+        {
+            FinishPlanMarking(e);
+            _marking = false;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (_moving)
+        {
+            FinishPlanMove();
+            _moving = false;
+            _moveAxis = CadMoveAxis.None;
+            _moveApplied = Vector3.Zero;
+            _moveRootIds.Clear();
             e.Pointer.Capture(null);
             e.Handled = true;
             return;
@@ -394,6 +448,8 @@ public sealed class CadDraftViewport : Control
 
         _tools.DrawPreview(context, WorldToScreen, _scale);
         DrawGrips(context);
+        DrawPlanMoveGizmo(context);
+        DrawPlanMarquee(context);
         DrawScaleBar(context);
         DrawLevelBadge(context);
 
@@ -950,6 +1006,171 @@ public sealed class CadDraftViewport : Control
         var x = (screen.X - Bounds.Width * 0.5) / _scale + _originX;
         var z = (screen.Y - Bounds.Height * 0.5) / _scale + _originZ;
         return new Vector3((float)x, _settings.Settings.DrawElevation, (float)z);
+    }
+
+    private void HandlePlanMovePress(PointerPressedEventArgs e, Point p, Vector3 world)
+    {
+        if (TryPlanSelectionOrigin(out var origin))
+        {
+            var axis = CadMoveGizmo.HitPlan(p, origin);
+            if (axis != CadMoveAxis.None)
+            {
+                BeginPlanMove(e, p, axis);
+                return;
+            }
+        }
+
+        var hit = HitTest(world);
+        if (hit is null)
+            return;
+        ApplyPick(hit.Id, e.KeyModifiers);
+        BeginPlanMove(e, p, CadMoveAxis.None);
+    }
+
+    private void BeginPlanMove(PointerPressedEventArgs e, Point p, CadMoveAxis axis)
+    {
+        _moving = true;
+        _moveAxis = axis;
+        _moveApplied = Vector3.Zero;
+        _moveRootIds.Clear();
+        _moveRootIds.AddRange(_session.SelectedIds);
+        _movePointerStart = p;
+        e.Pointer.Capture(this);
+    }
+
+    private void ApplyPlanLiveMove(Point screen)
+    {
+        Vector3 wanted;
+        if (_moveAxis is CadMoveAxis.X or CadMoveAxis.Z)
+        {
+            var dx = (float)((screen.X - _movePointerStart.X) / _scale);
+            var dz = (float)((screen.Y - _movePointerStart.Y) / _scale);
+            wanted = _moveAxis == CadMoveAxis.X ? new Vector3(dx, 0, 0) : new Vector3(0, 0, dz);
+        }
+        else
+        {
+            var start = ScreenToWorld(_movePointerStart);
+            var now = Snap(ScreenToWorld(screen));
+            wanted = new Vector3(now.X - start.X, 0, now.Z - start.Z);
+        }
+
+        if (_settings.Settings.SnapToGrid)
+        {
+            var step = MathF.Max(0.001f, _settings.Settings.GridStep);
+            wanted = new Vector3(
+                MathF.Round(wanted.X / step) * step,
+                0,
+                MathF.Round(wanted.Z / step) * step);
+        }
+
+        var delta = wanted - _moveApplied;
+        if (delta == Vector3.Zero)
+            return;
+        CadQuery.TranslateGraphs(_session.Document, _moveRootIds, delta.X, delta.Y, delta.Z);
+        _moveApplied = wanted;
+        _session.Notify();
+        InvalidateVisual();
+    }
+
+    private void FinishPlanMove()
+    {
+        if (_moveRootIds.Count == 0 || _moveApplied == Vector3.Zero)
+            return;
+        CadQuery.TranslateGraphs(_session.Document, _moveRootIds, -_moveApplied.X, -_moveApplied.Y, -_moveApplied.Z);
+        _bus.Execute(new MoveEntitiesCommand(_moveRootIds, _moveApplied.X, _moveApplied.Y, _moveApplied.Z));
+    }
+
+    private void FinishPlanMarking(PointerReleasedEventArgs e)
+    {
+        if (Point.Distance(_markStart, _markEnd) >= 4)
+        {
+            ApplyPlanMarquee(e.KeyModifiers);
+            return;
+        }
+
+        var hit = HitTest(Snap(ScreenToWorld(_markStart)));
+        ApplyPick(hit?.Id, e.KeyModifiers);
+    }
+
+    private void ApplyPlanMarquee(KeyModifiers modifiers)
+    {
+        var rect = new Rect(_markStart, _markEnd);
+        var hits = new List<Guid>();
+        foreach (var entity in _session.Document.Entities)
+        {
+            if (!entity.Visible || !IsEntityVisible(entity))
+                continue;
+            if (!CadQuery.TryBounds(_session.Document, entity, out var bounds))
+                continue;
+            var a = WorldToScreen(bounds.Min);
+            var b = WorldToScreen(bounds.Max);
+            var box = new Rect(
+                new Point(System.Math.Min(a.X, b.X), System.Math.Min(a.Y, b.Y)),
+                new Point(System.Math.Max(a.X, b.X), System.Math.Max(a.Y, b.Y)));
+            if (rect.Intersects(box))
+                hits.Add(entity.Id);
+        }
+
+        if (modifiers.HasFlag(KeyModifiers.Control) || modifiers.HasFlag(KeyModifiers.Shift))
+        {
+            foreach (var id in hits)
+                _session.SetSelection(id, additive: true);
+            return;
+        }
+
+        if (hits.Count == 0)
+            _session.SetSelection(null);
+        else
+            _session.SelectEntities(hits);
+    }
+
+    private void DrawPlanMoveGizmo(DrawingContext context)
+    {
+        if (_dispatcher.ActiveTool != CadToolKind.Move || !TryPlanSelectionOrigin(out var origin))
+            return;
+        CadMoveGizmo.DrawPlan(context, origin, _hoverAxis);
+    }
+
+    private void DrawPlanMarquee(DrawingContext context)
+    {
+        if (!_marking)
+            return;
+        var rect = new Rect(_markStart, _markEnd);
+        if (rect.Width < 3 && rect.Height < 3)
+            return;
+        context.DrawRectangle(
+            new SolidColorBrush(Color.FromArgb(40, 120, 190, 255)),
+            new Pen(new SolidColorBrush(Color.FromRgb(120, 190, 255)), 1),
+            rect);
+    }
+
+    private bool TryPlanSelectionOrigin(out Point origin)
+    {
+        origin = default;
+        var any = false;
+        var min = Vector3.Zero;
+        var max = Vector3.Zero;
+        foreach (var id in _session.SelectedIds)
+        {
+            var entity = _session.Document.Entities.FirstOrDefault(item => item.Id == id);
+            if (entity is null || !CadQuery.TryBounds(_session.Document, entity, out var bounds))
+                continue;
+            if (!any)
+            {
+                min = bounds.Min;
+                max = bounds.Max;
+                any = true;
+                continue;
+            }
+
+            min = Vector3.Min(min, bounds.Min);
+            max = Vector3.Max(max, bounds.Max);
+        }
+
+        if (!any)
+            return false;
+        origin = WorldToScreen((min + max) * 0.5f);
+        return true;
     }
 
     private Point WorldToScreen(Vector3 world) =>

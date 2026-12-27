@@ -13,6 +13,7 @@ namespace Novolis.Avalonia.Cad.Services;
 public enum CadToolKind
 {
     Select,
+    Move,
     Line,
     Circle,
     Rect,

@@ -1,5 +1,6 @@
 ﻿using Novolis.Avalonia.Cad.Core;
 using Novolis.Cad.Primitives;
+using Novolis.Cad.Query;
 
 namespace Novolis.Avalonia.Cad.Commands;
 
@@ -26,7 +27,6 @@ public sealed class MoveEntitiesCommand : ICadCommand
 
     private void Apply(CadDocumentSession session, float dx, float dy, float dz)
     {
-        foreach (var entity in session.Document.Entities.Where(e => _ids.Contains(e.Id)))
-            CadVec.TranslateEntity(entity, dx, dy, dz);
+        CadQuery.TranslateGraphs(session.Document, _ids, dx, dy, dz);
     }
 }

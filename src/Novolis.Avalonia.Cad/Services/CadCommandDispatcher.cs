@@ -81,6 +81,7 @@ public sealed class CadCommandDispatcher
                 "wall" => EnterTool(CadToolKind.Wall),
                 "dimension" or "dim" => EnterTool(CadToolKind.Dimension),
                 "select" => EnterTool(CadToolKind.Select),
+                "move" => EnterTool(CadToolKind.Move),
                 "undo" => Do(() => _bus.Undo()),
                 "redo" => Do(() => _bus.Redo()),
                 "delete" => DeleteSelection(call),

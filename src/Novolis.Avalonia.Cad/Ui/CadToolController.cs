@@ -92,7 +92,8 @@ public sealed class CadToolController
                 CadToolKind.Dimension => _points.Count == 0
                     ? "Dimension: first point or type x,z"
                     : "Dimension: second point or type length / x,z",
-                _ => "Select: click an object. Esc cancels.",
+                CadToolKind.Move => "Move: drag an axis handle or the marked object. Esc cancels.",
+                _ => "Select: click or drag a rectangle to mark objects. Esc cancels.",
             };
             return HasTypedInput ? $"{hint}  ·  {TypedInput}" : hint;
         }
