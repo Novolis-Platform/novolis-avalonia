@@ -4,6 +4,7 @@ using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Services;
 using Novolis.Cad.Primitives;
+using Novolis.Cad.Query;
 using Novolis.Cad.SceneBridge;
 using Novolis.Modeling;
 
@@ -82,6 +83,118 @@ internal static class CadDraftingActions
                 });
         }));
         return Ok(CadSessionActionIds.SetMaterial, $"Material → {material}");
+    }
+
+    public static CadCommandResultDto Paint(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
+    {
+        var ids = CadObjectActions.Selection(document, command);
+        if (ids.Count == 0)
+            return Fail(CadSessionActionIds.Paint, "Select an entity.", "noSelection");
+
+        var coating = command.Kind ?? Prop(command, "coating") ?? Prop(command, "name") ?? "";
+        if (string.IsNullOrWhiteSpace(coating))
+            return Fail(CadSessionActionIds.Paint, "Paint(coating) or Paint(face, coating).", "usage");
+        var face = Prop(command, "face") ?? command.Mode;
+        bus.Execute(new MutateEntitiesCommand(ids, "Paint", entity =>
+        {
+            var beforeCoating = entity.Coating;
+            var beforeFaces = CloneFaces(entity.Faces);
+            return (
+                e => CadLook.Paint(document.Document, e, coating, face),
+                e =>
+                {
+                    e.Coating = beforeCoating;
+                    e.Faces = CloneFaces(beforeFaces);
+                });
+        }));
+        return Ok(CadSessionActionIds.Paint, string.IsNullOrWhiteSpace(face)
+            ? $"Paint → {coating}"
+            : $"Paint {face} → {coating}");
+    }
+
+    public static CadCommandResultDto Decal(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
+    {
+        var ids = CadObjectActions.Selection(document, command);
+        if (ids.Count == 0)
+            return Fail(CadSessionActionIds.Decal, "Select an entity.", "noSelection");
+
+        var face = Prop(command, "face") ?? command.Mode ?? "";
+        var artwork = command.Kind ?? Prop(command, "artwork") ?? "";
+        if (string.IsNullOrWhiteSpace(face) || string.IsNullOrWhiteSpace(artwork))
+            return Fail(CadSessionActionIds.Decal, "Decal(face, artwork, u, v, width, height[, order]).", "usage");
+
+        var u = PropFloat(command, "u", 0f);
+        var v = PropFloat(command, "v", 0f);
+        var width = PropFloat(command, "width", 0.1f);
+        var height = PropFloat(command, "height", 0.1f);
+        var order = (int)PropFloat(command, "order", 0f);
+        var rotation = PropFloat(command, "rotation", 0f);
+        var name = Prop(command, "decal");
+        try
+        {
+            bus.Execute(new MutateEntitiesCommand(ids, "Decal", entity =>
+            {
+                var beforeFaces = CloneFaces(entity.Faces);
+                return (
+                    e => CadLook.AddDecal(document.Document, e, face, artwork, u, v, width, height, order, rotation, name),
+                    e => e.Faces = CloneFaces(beforeFaces));
+            }));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or FileNotFoundException)
+        {
+            return Fail(CadSessionActionIds.Decal, ex.Message, "decal");
+        }
+
+        return Ok(CadSessionActionIds.Decal, $"Decal {artwork} on {face} order {order}");
+    }
+
+    public static CadCommandResultDto Looks(CadDocumentSession document, CadCommandDto command)
+    {
+        var ids = CadObjectActions.Selection(document, command);
+        if (ids.Count == 0)
+            return Fail(CadSessionActionIds.Looks, "Select an entity.", "noSelection");
+        var entity = document.Document.Entities.First(item => item.Id == ids[0]);
+        CadLook.Validate(document.Document);
+        var look = CadLook.Resolve(document.Document, entity);
+        var lines = new List<string>
+        {
+            $"material {look.Material.Name} density {look.Material.Density:0.###}",
+            $"coating {look.Coating ?? "none"}",
+        };
+        foreach (var face in look.Faces)
+        {
+            var decals = face.Decals.Count == 0
+                ? "no decals"
+                : string.Join(", ", face.Decals.Select(decal => $"{decal.Name}@{decal.Order}"));
+            lines.Add($"{face.Name}: coating {face.Coating ?? "none"}; {decals}");
+        }
+
+        return Ok(CadSessionActionIds.Looks, string.Join(" | ", lines));
+    }
+
+    private static List<CadFaceLook>? CloneFaces(List<CadFaceLook>? faces)
+    {
+        if (faces is null)
+            return null;
+        return faces.Select(face => new CadFaceLook
+        {
+            Name = face.Name,
+            Sample = face.Sample?.ToArray(),
+            Normal = face.Normal?.ToArray(),
+            Coating = face.Coating,
+            Decals = face.Decals?.Select(decal => new CadFaceDecal
+            {
+                Id = decal.Id,
+                Name = decal.Name,
+                Artwork = decal.Artwork,
+                Order = decal.Order,
+                U = decal.U,
+                V = decal.V,
+                Width = decal.Width,
+                Height = decal.Height,
+                RotationDeg = decal.RotationDeg,
+            }).ToList(),
+        }).ToList();
     }
 
     public static CadCommandResultDto ListMaterials(CadDocumentSession document)

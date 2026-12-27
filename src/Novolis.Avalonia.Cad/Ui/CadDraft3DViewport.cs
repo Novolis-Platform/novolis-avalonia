@@ -32,7 +32,7 @@ public sealed class CadDraft3DViewport : Panel
     {
         Target = new Vector3(0f, 0.5f, 0f),
         Distance = 22f,
-        MinDistance = 1.5f,
+        MinDistance = 0.02f,
         MaxDistance = 500f,
         MinPitch = -1.45f,
         Yaw = 0.85f,
@@ -233,7 +233,7 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
-        FrameOrbit((min + max) * 0.5f, System.Math.Max(0.4f, (max - min).Length() * 0.5f), invalidate: true);
+        FrameOrbit((min + max) * 0.5f, System.Math.Max(0.02f, (max - min).Length() * 0.5f), invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
     }
@@ -246,7 +246,7 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
-        FrameOrbit((min + max) * 0.5f, System.Math.Max(0.4f, (max - min).Length() * 0.5f), invalidate: true);
+        FrameOrbit((min + max) * 0.5f, System.Math.Max(0.02f, (max - min).Length() * 0.5f), invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
     }
@@ -306,8 +306,8 @@ public sealed class CadDraft3DViewport : Panel
 
     private void FrameOrbit(Vector3 center, float radius, bool invalidate)
     {
-        _orbit.SnapTarget(center + new Vector3(0, MathF.Max(0.4f, radius * 0.12f), 0));
-        _orbit.Distance = System.Math.Clamp(MathF.Max(6f, radius * 2.6f), _orbit.MinDistance, _orbit.MaxDistance);
+        _orbit.SnapTarget(center + new Vector3(0, MathF.Max(0.002f, radius * 0.12f), 0));
+        _orbit.Distance = System.Math.Clamp(MathF.Max(_orbit.MinDistance, radius * 2.6f), _orbit.MinDistance, _orbit.MaxDistance);
         if (!invalidate)
             return;
         RefreshView();

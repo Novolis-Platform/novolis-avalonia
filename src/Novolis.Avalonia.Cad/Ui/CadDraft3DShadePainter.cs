@@ -6,8 +6,10 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Novolis.Cad.Evaluation;
 using Novolis.Cad.Primitives;
+using Novolis.Cad.Query;
 using Novolis.Cad.SceneBridge;
 using Novolis.Math.Geometry;
+using SkiaSharp;
 
 namespace Novolis.Avalonia.Cad.Ui;
 
@@ -54,6 +56,7 @@ internal sealed class CadDraft3DShadePainter
         var cache = _evaluator.Evaluate(document);
         var consumed = CadConsumedOperands.Collect(document);
         var faces = new List<Face>(256);
+        var atlases = new List<SKBitmap>();
         var edgeMeshes = drawEdges ? new List<EditableMesh>(32) : null;
         foreach (var entity in document.Entities)
         {
@@ -71,18 +74,35 @@ internal sealed class CadDraft3DShadePainter
                 continue;
 
             var highlight = Highlight(selected(entity), hover(entity), finding?.Invoke(entity) == true);
-            var material = CadMaterialLibrary.For(document).Resolve(entity);
-            Collect(faces, mesh, eye, vp, size, highlight, material, fillCanvas, GlassAlpha(material));
+            var look = CadLook.Resolve(document, entity);
+            SKBitmap? atlas = null;
+            float[][]? uv = null;
+            if (CadLookAtlas.TryBake(document, mesh.Vertices, mesh.Indices, entity, out var texture, out uv))
+            {
+                atlas = SKBitmap.Decode(texture);
+                if (atlas is not null)
+                    atlases.Add(atlas);
+            }
+
+            Collect(faces, mesh, eye, vp, size, highlight, look, fillCanvas, GlassAlpha(look.Material), atlas, uv);
             edgeMeshes?.Add(mesh);
         }
 
         var width = System.Math.Max(1, (int)System.Math.Ceiling(size.Width));
         var height = System.Math.Max(1, (int)System.Math.Ceiling(size.Height));
         EnsureBitmap(width, height);
-        Rasterize(faces, width, height);
-        if (edgeMeshes is not null)
-            DrawEdges(edgeMeshes, eye, vp, size, width, height, lightEdges);
-        return _bitmap!;
+        try
+        {
+            Rasterize(faces, width, height);
+            if (edgeMeshes is not null)
+                DrawEdges(edgeMeshes, eye, vp, size, width, height, lightEdges);
+            return _bitmap!;
+        }
+        finally
+        {
+            foreach (var atlas in atlases)
+                atlas.Dispose();
+        }
     }
 
     private void EnsureBitmap(int width, int height)
@@ -139,35 +159,56 @@ internal sealed class CadDraft3DShadePainter
         if (System.Math.Abs(area) < 1e-4f)
             return;
 
-        var b = face.Color.B;
-        var g = face.Color.G;
-        var r = face.Color.R;
         for (var y = minY; y <= maxY; y++)
         {
             var py = y + 0.5f;
             for (var x = minX; x <= maxX; x++)
             {
                 var px = x + 0.5f;
-                var w0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
-                var w1 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
-                var w2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+                var wA = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+                var wB = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+                var wC = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
                 if (area < 0f)
                 {
-                    if (w0 > 0f || w1 > 0f || w2 > 0f)
-                        continue;
-                }
-                else if (w0 < 0f || w1 < 0f || w2 < 0f)
-                {
-                    continue;
+                    wA = -wA;
+                    wB = -wB;
+                    wC = -wC;
                 }
 
-                var invW = (w0 / face.ClipWC + w1 / face.ClipWA + w2 / face.ClipWB) / area;
-                if (invW <= 1e-8f)
+                if (wA < 0f || wB < 0f || wC < 0f)
                     continue;
-                var z = 1f / invW;
+
+                var denom = wA + wB + wC;
+                if (denom <= 1e-8f)
+                    continue;
+                wA /= denom;
+                wB /= denom;
+                wC /= denom;
+
+                var invZa = 1f / System.Math.Max(face.ClipWA, 1e-5f);
+                var invZb = 1f / System.Math.Max(face.ClipWB, 1e-5f);
+                var invZc = 1f / System.Math.Max(face.ClipWC, 1e-5f);
+                var invZ = wA * invZa + wB * invZb + wC * invZc;
+                if (invZ <= 1e-8f)
+                    continue;
+                var z = 1f / invZ;
                 var depthIndex = y * width + x;
                 if (z >= depth[depthIndex])
                     continue;
+                var color = face.Color;
+                if (face.Atlas is { } atlas)
+                {
+                    var u = (wA * face.Ua * invZa + wB * face.Ub * invZb + wC * face.Uc * invZc) / invZ;
+                    var v = (wA * face.Va * invZa + wB * face.Vb * invZb + wC * face.Vc * invZc) / invZ;
+                    color = Tint(CadLookAtlas.Sample(atlas, u, v), face.Color, face.Albedo);
+                }
+
+                if (face.Highlight is { } tint)
+                    color = Mix(color, tint, 0.28f);
+
+                var b = color.B;
+                var g = color.G;
+                var r = color.R;
                 var offset = y * stride + x * 4;
                 if (face.Alpha == 255)
                 {
@@ -186,6 +227,14 @@ internal sealed class CadDraft3DShadePainter
                 pixels[offset + 3] = 255;
             }
         }
+    }
+
+    private static Color Tint(SKColor ink, Color shaded, Color albedo)
+    {
+        float Scale(byte lit, byte stock) => stock <= 1 ? lit / 255f : lit / (float)stock;
+        byte Chan(byte inkChan, byte lit, byte stock) =>
+            (byte)System.Math.Clamp((int)System.Math.Round(inkChan * Scale(lit, stock)), 0, 255);
+        return Color.FromRgb(Chan(ink.Red, shaded.R, albedo.R), Chan(ink.Green, shaded.G, albedo.G), Chan(ink.Blue, shaded.B, albedo.B));
     }
 
     private static bool SkipShade(string kind) =>
@@ -210,15 +259,37 @@ internal sealed class CadDraft3DShadePainter
         Matrix4x4 vp,
         Size size,
         Color? highlight,
-        CadResolvedMaterial? material,
+        CadResolvedLook look,
         bool fillCanvas,
-        byte alpha)
+        byte alpha,
+        SKBitmap? atlas,
+        float[][]? uv)
     {
         var verts = mesh.Vertices;
         var inds = mesh.Indices;
         for (var i = 0; i + 2 < inds.Count; i += 3)
         {
-            if (TryFace(verts[inds[i]], verts[inds[i + 1]], verts[inds[i + 2]], eye, vp, size, highlight, material, fillCanvas, alpha, out var face))
+            var ia = inds[i];
+            var ib = inds[i + 1];
+            var ic = inds[i + 2];
+            var a = verts[ia];
+            var b = verts[ib];
+            var c = verts[ic];
+            var normal = Vector3.Cross(b - a, c - a);
+            var material = look.Material;
+            if (normal.LengthSquared() > 1e-12f)
+            {
+                var hit = CadLookFaces.Match(look.Faces.Select(item => item.Frame).ToArray(), Vector3.Normalize(normal));
+                if (hit is { } frame)
+                {
+                    var resolved = look.Faces.FirstOrDefault(item =>
+                        string.Equals(item.Name, frame.Name, StringComparison.OrdinalIgnoreCase));
+                    if (resolved is not null)
+                        material = resolved.Shade;
+                }
+            }
+
+            if (TryFace(a, b, c, eye, vp, size, highlight, material, fillCanvas, alpha, atlas, uv, mesh.Indices, mesh.Vertices, i, out var face))
                 faces.Add(face);
         }
     }
@@ -234,6 +305,11 @@ internal sealed class CadDraft3DShadePainter
         CadResolvedMaterial? material,
         bool fillCanvas,
         byte alpha,
+        SKBitmap? atlas,
+        float[][]? uv,
+        IReadOnlyList<int> indices,
+        IReadOnlyList<Vector3> vertices,
+        int corner,
         out Face face)
     {
         face = default;
@@ -261,14 +337,26 @@ internal sealed class CadDraft3DShadePainter
                 key[1] * 0.78f + fill[1] * 0.22f,
                 key[2] * 0.78f + fill[2] * 0.22f,
             ]);
-        if (!fillCanvas && highlight is { } tint)
-            color = Mix(color, tint, 0.28f);
+        var albedo = material is null
+            ? Color.FromRgb(160, 176, 188)
+            : Color.FromRgb(
+                (byte)System.Math.Clamp((int)System.Math.Round(material.Albedo[0] * 255f), 0, 255),
+                (byte)System.Math.Clamp((int)System.Math.Round(material.Albedo[1] * 255f), 0, 255),
+                (byte)System.Math.Clamp((int)System.Math.Round(material.Albedo[2] * 255f), 0, 255));
         face = new Face(
             sa, sb, sc,
             wa, wb, wc,
             color,
-            highlight,
-            fillCanvas ? (byte)255 : alpha);
+            fillCanvas ? null : highlight,
+            fillCanvas ? (byte)255 : alpha,
+            atlas,
+            uv is null ? 0f : CadLookAtlas.CornerUv(uv, indices, vertices, corner)[0],
+            uv is null ? 0f : CadLookAtlas.CornerUv(uv, indices, vertices, corner)[1],
+            uv is null ? 0f : CadLookAtlas.CornerUv(uv, indices, vertices, corner + 1)[0],
+            uv is null ? 0f : CadLookAtlas.CornerUv(uv, indices, vertices, corner + 1)[1],
+            uv is null ? 0f : CadLookAtlas.CornerUv(uv, indices, vertices, corner + 2)[0],
+            uv is null ? 0f : CadLookAtlas.CornerUv(uv, indices, vertices, corner + 2)[1],
+            albedo);
         return true;
     }
 
@@ -428,7 +516,15 @@ internal sealed class CadDraft3DShadePainter
         float ClipWC,
         Color Color,
         Color? Highlight,
-        byte Alpha);
+        byte Alpha,
+        SKBitmap? Atlas,
+        float Ua,
+        float Va,
+        float Ub,
+        float Vb,
+        float Uc,
+        float Vc,
+        Color Albedo);
 
     private readonly record struct EdgeKey(int Ax, int Ay, int Az, int Bx, int By, int Bz)
     {

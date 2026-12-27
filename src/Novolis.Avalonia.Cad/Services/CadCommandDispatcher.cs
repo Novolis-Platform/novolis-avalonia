@@ -117,6 +117,9 @@ public sealed class CadCommandDispatcher
                 "boolean" => "Boolean() on two selected solids, or Boolean(target, cutter).",
                 "cut" or "extrudecut" => ExecSession(CadSessionActionIds.ExtrudeCut),
                 "material" or "setmaterial" => "Material(name) or SetMaterial(name) on selection.",
+                "paint" => "Paint(coating) or Paint(face, coating) on selection.",
+                "decal" => "Decal(face, artwork, u, v, width, height[, order]). Same order cannot overlap.",
+                "looks" => Looks(call),
                 "workspace" or "setworkspace" => "Workspace(cad|modeling|preview).",
                 "studio" or "setstudioworkspace" => "Studio(draft2d|draft3d|model|stage|rendering|simulation).",
                 _ => ExecSessionOrUnknown(call.Name, name),
@@ -148,6 +151,9 @@ public sealed class CadCommandDispatcher
             "shell" => Shell(call),
             "boolean" => Boolean(call),
             "material" or "setmaterial" => SetMaterial(call),
+            "paint" => Paint(call),
+            "decal" => Decal(call),
+            "looks" => Looks(call),
             "exportscene" => ExportScene(call),
             "bridgescene" or "bridge" => ExecSession(CadSessionActionIds.BridgeScene),
             "snap" or "setsnap" => SetSnapCmd(call),
@@ -658,6 +664,70 @@ public sealed class CadCommandDispatcher
             ActionId = CadSessionActionIds.SetMaterial,
             Kind = name,
         }));
+    }
+
+    private string? Paint(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Paint requires session Execute.";
+        if (call.Arguments.Count is < 1 or > 2)
+            return "Paint(coating) or Paint(face, coating).";
+        var dto = new CadCommandDto { ActionId = CadSessionActionIds.Paint };
+        if (call.Arguments.Count == 1)
+            dto.Kind = call.Arguments[0].Text ?? call.Arguments[0].Raw;
+        else
+        {
+            dto.Mode = call.Arguments[0].Text ?? call.Arguments[0].Raw;
+            dto.Kind = call.Arguments[1].Text ?? call.Arguments[1].Raw;
+            dto.Properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["face"] = dto.Mode ?? "",
+            };
+        }
+
+        return SessionResult(SessionExecute(dto));
+    }
+
+    private string? Decal(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Decal requires session Execute.";
+        if (call.Arguments.Count is < 6 or > 7)
+            return "Decal(face, artwork, u, v, width, height[, order]).";
+        if (call.Arguments[2].Number is not { } u
+            || call.Arguments[3].Number is not { } v
+            || call.Arguments[4].Number is not { } width
+            || call.Arguments[5].Number is not { } height)
+            return "Decal needs numeric u, v, width, and height.";
+        var order = call.Arguments.Count == 7 && call.Arguments[6].Number is { } level ? level : 0;
+        return SessionResult(SessionExecute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Decal,
+            Mode = call.Arguments[0].Text ?? call.Arguments[0].Raw,
+            Kind = call.Arguments[1].Text ?? call.Arguments[1].Raw,
+            Properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["face"] = call.Arguments[0].Text ?? call.Arguments[0].Raw,
+                ["artwork"] = call.Arguments[1].Text ?? call.Arguments[1].Raw,
+                ["u"] = u.ToString(CultureInfo.InvariantCulture),
+                ["v"] = v.ToString(CultureInfo.InvariantCulture),
+                ["width"] = width.ToString(CultureInfo.InvariantCulture),
+                ["height"] = height.ToString(CultureInfo.InvariantCulture),
+                ["order"] = order.ToString(CultureInfo.InvariantCulture),
+            },
+        }));
+    }
+
+    private string? Looks(FunctionCall call)
+    {
+        if (SessionExecute is null)
+            return "Looks requires session Execute.";
+        if (call.Arguments.Count != 0)
+            return "Looks().";
+        var result = SessionExecute(new CadCommandDto { ActionId = CadSessionActionIds.Looks });
+        if (result.Ok)
+            LastReport = result.Message;
+        return SessionResult(result);
     }
 
     private string? SaveToPath(FunctionCall call)

@@ -103,6 +103,9 @@ public static class CadSessionActionIds
     public const string RenderStill = "renderstill";
     public const string ListMaterials = "listmaterials";
     public const string SetMaterialFinish = "setmaterialfinish";
+    public const string Paint = "paint";
+    public const string Decal = "decal";
+    public const string Looks = "looks";
     public const string Slope = "slope";
     public const string Column = "column";
     public const string SetSliceTop = "setslicetop";

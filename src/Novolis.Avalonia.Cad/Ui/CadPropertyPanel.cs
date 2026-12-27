@@ -342,6 +342,15 @@ public sealed class CadPropertyPanel : UserControl
         materialRow.Children.Add(picker);
         _body.Children.Add(Label("Material"));
         _body.Children.Add(materialRow);
+        var coating = selected.Select(entity => entity.Coating ?? (CadCoatingPresets.IsCoating(entity.Material) ? entity.Material : null))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        _body.Children.Add(Label("Coating"));
+        _body.Children.Add(new TextBlock
+        {
+            Text = coating.Length == 1 ? coating[0] ?? "none" : "mixed",
+            Margin = new Thickness(0, 0, 0, 8),
+        });
 
         var finish = new Grid
         {
