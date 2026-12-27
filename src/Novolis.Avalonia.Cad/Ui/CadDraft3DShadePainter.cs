@@ -37,7 +37,8 @@ internal sealed class CadDraft3DShadePainter
         bool fillCanvas,
         bool drawEdges,
         bool lightEdges = false,
-        float? clipY = null)
+        float? clipY = null,
+        Func<CadEntity, bool>? finding = null)
     {
         _ = drawEdges;
         _ = lightEdges;
@@ -65,7 +66,7 @@ internal sealed class CadDraft3DShadePainter
             if (mesh.TriangleCount == 0)
                 continue;
 
-            var highlight = Highlight(selected(entity), hover(entity));
+            var highlight = Highlight(selected(entity), hover(entity), finding?.Invoke(entity) == true);
             var material = CadMaterialLibrary.For(document).Resolve(entity);
             Collect(faces, mesh, eye, vp, size, highlight, material, fillCanvas, GlassAlpha(material));
         }
@@ -261,8 +262,10 @@ internal sealed class CadDraft3DShadePainter
         return true;
     }
 
-    private static Color? Highlight(bool selected, bool hover)
+    private static Color? Highlight(bool selected, bool hover, bool finding)
     {
+        if (finding)
+            return Color.FromRgb(220, 72, 72);
         if (selected)
             return Color.FromRgb(232, 176, 72);
         if (hover)

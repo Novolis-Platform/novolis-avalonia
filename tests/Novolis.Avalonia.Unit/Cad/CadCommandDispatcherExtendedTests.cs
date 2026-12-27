@@ -195,6 +195,10 @@ public sealed class CadCommandDispatcherExtendedTests
         await Assert.That(dispatcher.TryDispatch("Swing(100);")).IsNull();
         await Assert.That(hatch.Leaves[0].Swing.Degrees).IsGreaterThan(0f);
         await Assert.That(hatch.Leaves[1].Swing.Degrees).IsGreaterThan(0f);
+        await Assert.That(dispatcher.TryDispatch("Hatch(-0.4,0.4,-1.73,0.4,0.4,-1.73,1.45,in);")).IsNull();
+        var inward = doc.Document.Entities.Last(e => e.Kind == "opening");
+        await Assert.That(inward.Leaves![0].Face).IsEqualTo("in");
+        await Assert.That(inward.Properties!["clearHeight"].GetDouble()).IsEqualTo(1.45).Within(0.0001);
     }
 
     [Test]

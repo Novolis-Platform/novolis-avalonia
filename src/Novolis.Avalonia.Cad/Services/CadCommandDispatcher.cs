@@ -78,7 +78,7 @@ public sealed class CadCommandDispatcher
                 "select" => EnterTool(CadToolKind.Select),
                 "undo" => Do(() => _bus.Undo()),
                 "redo" => Do(() => _bus.Redo()),
-                "delete" => "Delete() or Delete(name[, kind]).",
+                "delete" => DeleteSelection(call),
                 "fit" => Do(() => FitRequested?.Invoke()),
                 "save" => "Save() or Save(path).",
                 "open" => "Open(path).",
@@ -96,7 +96,7 @@ public sealed class CadCommandDispatcher
                 "tube" => "Tube(rOuter,rInner,h), Tube(x,y,z,rOuter,rInner,h), or Tube(x,y,z,rOuter,rInner,h,ax,ay,az).",
                 "normal" or "cylindernormal" => "Normal(ax,ay,az) sets the selected cylinder axis.",
                 "door" => "Door(x1,y1,z1,x2,y2,z2[, height]) adds a swinging door.",
-                "hatch" => "Hatch(x1,y1,z1,x2,y2,z2[, height]) adds a double-leaf hatch.",
+                "hatch" => "Hatch(x1,y1,z1,x2,y2,z2[, height[, face]]) adds a double-leaf hatch.",
                 "swing" => "Swing(percent[, leaf]) opens the selected door or hatch.",
                 "extrude" or "extrudeprofile" => "Extrude(points…, height) or Extrude(height) on a rect selection.",
                 "sketch" => "Sketch() or Sketch(Point…).",
@@ -111,7 +111,7 @@ public sealed class CadCommandDispatcher
                 "cut" or "extrudecut" => ExecSession(CadSessionActionIds.ExtrudeCut),
                 "material" or "setmaterial" => "Material(name) or SetMaterial(name) on selection.",
                 "workspace" or "setworkspace" => "Workspace(cad|modeling|preview).",
-                "studio" or "setstudioworkspace" => "Studio(draft2d|draft3d|model|stage).",
+                "studio" or "setstudioworkspace" => "Studio(draft2d|draft3d|model|stage|rendering|simulation).",
                 _ => ExecSessionOrUnknown(call.Name, name),
             };
         }
@@ -1056,17 +1056,29 @@ public sealed class CadCommandDispatcher
 
     private string? AddDoor(FunctionCall call, bool french)
     {
-        if (call.Arguments.Count is not (6 or 7))
-            return french
-                ? "Hatch(x1,y1,z1,x2,y2,z2[, height])."
-                : "Door(x1,y1,z1,x2,y2,z2[, height]).";
-        if (!RequireNumbers(call, call.Arguments.Count, out var n, out var err))
-            return err;
+        if (french)
+        {
+            if (call.Arguments.Count is < 6 or > 8)
+                return "Hatch(x1,y1,z1,x2,y2,z2[, height[, face]]).";
+        }
+        else if (call.Arguments.Count is not (6 or 7))
+            return "Door(x1,y1,z1,x2,y2,z2[, height]).";
+        var numericCount = french && call.Arguments.Count == 8 ? 7 : call.Arguments.Count;
+        var n = new double[numericCount];
+        for (var i = 0; i < numericCount; i++)
+        {
+            if (call.Arguments[i].Number is not { } value)
+                return $"Argument {i + 1} must be a number (got '{call.Arguments[i].Raw}').";
+            n[i] = value;
+        }
         var a = new Vector3((float)n[0], (float)n[1], (float)n[2]);
         var b = new Vector3((float)n[3], (float)n[4], (float)n[5]);
-        var height = call.Arguments.Count == 7 ? (float)n[6] : 2.1f;
+        var height = numericCount >= 7 ? (float)n[6] : 2.1f;
+        var face = french && call.Arguments.Count == 8
+            ? (call.Arguments[7].Text ?? call.Arguments[7].Raw ?? "in")
+            : "in";
         var door = french
-            ? CadDoors.French(NextName("Hatch"), a, b, height)
+            ? CadDoors.French(NextName("Hatch"), a, b, height, face: face)
             : CadDoors.Classic(NextName("Door"), a, b, height);
         if (french)
         {

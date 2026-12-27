@@ -54,6 +54,7 @@ public sealed class CadDraft3DViewport : Panel
     private GripKind? _activeGrip;
     private CadEntity? _gripEntity;
     private Guid? _hoverId;
+    private readonly HashSet<Guid> _findingIds = [];
     private readonly CadDraft3DShadePainter _shade = new();
     private readonly Image _shadeView = new()
     {
@@ -76,6 +77,7 @@ public sealed class CadDraft3DViewport : Panel
     private static readonly IPen SketchPen = new Pen(new SolidColorBrush(Color.FromRgb(190, 210, 230)), 1.4);
     private static readonly IPen SolidPen = new Pen(new SolidColorBrush(Color.FromRgb(140, 170, 190)), 1.5);
     private static readonly IPen SelectedPen = new Pen(new SolidColorBrush(Color.FromRgb(255, 200, 90)), 2.2);
+    private static readonly IPen FindingPen = new Pen(new SolidColorBrush(Color.FromRgb(232, 84, 84)), 2.4);
     private static readonly IPen HoverPen = new Pen(new SolidColorBrush(Color.FromRgb(120, 190, 255)), 2.0);
     private static readonly IPen LevelPen = new Pen(
         new SolidColorBrush(Color.FromArgb(160, 255, 180, 70)),
@@ -153,13 +155,26 @@ public sealed class CadDraft3DViewport : Panel
             fillCanvas: display == CadDraftDisplayMode.Hidden,
             drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
             lightEdges: display == CadDraftDisplayMode.Hidden,
-            clipY: _session.SliceTopY);
+            clipY: _session.SliceTopY,
+            finding: entity => _findingIds.Contains(entity.Id));
         if (!ReferenceEquals(_shadeView.Source, bitmap))
             _shadeView.Source = bitmap;
         else
             _shadeView.InvalidateVisual();
         if (!_shadeView.IsVisible)
             _shadeView.IsVisible = true;
+    }
+
+    public void SetFindingMarks(IEnumerable<Guid>? ids)
+    {
+        _findingIds.Clear();
+        if (ids is not null)
+        {
+            foreach (var id in ids)
+                _findingIds.Add(id);
+        }
+
+        InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -638,14 +653,15 @@ public sealed class CadDraft3DViewport : Panel
             if (!entity.Visible || !IsShownAtLevel(entity, elev))
                 continue;
             var selected = _session.IsSelected(entity.Id);
+            var marked = _findingIds.Contains(entity.Id);
             if (display == CadDraftDisplayMode.Hidden && (IsSolid(entity) || CadEntityTessellatorHasMesh(entity)))
                 continue;
-            if (!wires && (IsSolid(entity) || CadEntityTessellatorHasMesh(entity)))
+            if (!wires && (IsSolid(entity) || CadEntityTessellatorHasMesh(entity)) && !marked)
                 continue;
-            if (!wires && !selected && !IsDraftCurve(entity))
+            if (!wires && !selected && !marked && !IsDraftCurve(entity))
                 continue;
             var hover = entity.Id == _hoverId && !selected;
-            var pen = selected ? SelectedPen : hover ? HoverPen : IsSolid(entity) ? SolidPen : SketchPen;
+            var pen = marked ? FindingPen : selected ? SelectedPen : hover ? HoverPen : IsSolid(entity) ? SolidPen : SketchPen;
             DrawEntity(context, vp, size, entity, pen);
         }
     }
