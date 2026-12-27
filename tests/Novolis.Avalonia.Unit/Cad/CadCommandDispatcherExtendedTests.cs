@@ -296,6 +296,24 @@ public sealed class CadCommandDispatcherExtendedTests
     }
 
     [Test]
+    public async Task TryDispatch_JointReportsLiveGap()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "novolis-cad-joint-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var settings = new CadEditorSettings(root);
+        var doc = new CadDocumentSession(settings);
+        doc.NewDocument();
+        var bus = new CadCommandBus(doc);
+        var dispatcher = new CadCommandDispatcher(doc, bus, settings);
+        _ = new CadSessionService(doc, settings, bus, dispatcher);
+        await Assert.That(dispatcher.TryDispatch("Box(0,0,0,0.02,0.02,0.02); Rename(\"left\");")).IsNull();
+        await Assert.That(dispatcher.TryDispatch("Box(0.02001,0,0,0.02,0.02,0.02); Rename(\"right\");")).IsNull();
+        await Assert.That(dispatcher.TryDispatch("Joint(\"left\", \"right\")")).IsNull();
+        await Assert.That(dispatcher.LastReport).Contains("min");
+        await Assert.That(dispatcher.LastReport).Contains("hits");
+    }
+
+    [Test]
     public async Task TryDispatch_InvalidCommand_ReturnsMessage()
     {
         var (_, dispatcher) = Create();

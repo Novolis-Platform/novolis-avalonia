@@ -970,7 +970,7 @@ public sealed class CadSessionService : ICadSession
         var msg = _dispatcher.TryDispatch(command.Prompt);
         // CadCommandDispatcher: null = success; non-null = error / usage message.
         if (msg is null)
-            return Ok(CadSessionActionIds.RunCommand, "OK.");
+            return Ok(CadSessionActionIds.RunCommand, _dispatcher.LastReport ?? "OK.");
         return Fail(CadSessionActionIds.RunCommand, msg, "dispatchFailed");
     }
 

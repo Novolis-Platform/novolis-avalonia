@@ -12,6 +12,7 @@ using Novolis.Avalonia.Cad.Session;
 using Novolis.Cad.Primitives;
 using Novolis.Simulation.View;
 using Novolis.Cad.Evaluation;
+using Novolis.Cad.Query;
 
 namespace Novolis.Avalonia.Cad.Ui;
 
@@ -220,19 +221,10 @@ public sealed class CadDraft3DViewport : Panel
 
     public void Frame(CadEntity entity)
     {
-        var points = CadVec.EnumerateWorldPoints(entity).ToArray();
-        if (points.Length == 0)
+        if (!TryFramePoints(entity, out var min, out var max))
         {
             Fit();
             return;
-        }
-
-        var min = points[0];
-        var max = points[0];
-        for (var i = 1; i < points.Length; i++)
-        {
-            min = Vector3.Min(min, points[i]);
-            max = Vector3.Max(max, points[i]);
         }
 
         FrameOrbit((min + max) * 0.5f, System.Math.Max(0.4f, (max - min).Length() * 0.5f), invalidate: true);
@@ -242,28 +234,68 @@ public sealed class CadDraft3DViewport : Panel
 
     public void Frame(IReadOnlyList<Guid> ids)
     {
-        var points = ids
-            .Select(id => _session.Document.Entities.FirstOrDefault(entity => entity.Id == id))
-            .Where(entity => entity is not null)
-            .SelectMany(entity => CadVec.EnumerateWorldPoints(entity!))
-            .ToArray();
-        if (points.Length == 0)
+        if (!TryFramePoints(ids, out var min, out var max))
         {
             Fit();
             return;
         }
 
-        var min = points[0];
-        var max = points[0];
-        for (var i = 1; i < points.Length; i++)
-        {
-            min = Vector3.Min(min, points[i]);
-            max = Vector3.Max(max, points[i]);
-        }
-
         FrameOrbit((min + max) * 0.5f, System.Math.Max(0.4f, (max - min).Length() * 0.5f), invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
+    }
+
+    private bool TryFramePoints(CadEntity entity, out Vector3 min, out Vector3 max)
+    {
+        var points = CadVec.EnumerateWorldPoints(entity).ToArray();
+        if (points.Length > 0)
+        {
+            min = points[0];
+            max = points[0];
+            for (var i = 1; i < points.Length; i++)
+            {
+                min = Vector3.Min(min, points[i]);
+                max = Vector3.Max(max, points[i]);
+            }
+
+            return true;
+        }
+
+        if (CadQuery.TryBounds(_session.Document, entity, out var bounds))
+        {
+            min = bounds.Min;
+            max = bounds.Max;
+            return true;
+        }
+
+        min = default;
+        max = default;
+        return false;
+    }
+
+    private bool TryFramePoints(IReadOnlyList<Guid> ids, out Vector3 min, out Vector3 max)
+    {
+        min = default;
+        max = default;
+        var any = false;
+        foreach (var id in ids)
+        {
+            var entity = _session.Document.Entities.FirstOrDefault(item => item.Id == id);
+            if (entity is null || !TryFramePoints(entity, out var emin, out var emax))
+                continue;
+            if (!any)
+            {
+                min = emin;
+                max = emax;
+                any = true;
+                continue;
+            }
+
+            min = Vector3.Min(min, emin);
+            max = Vector3.Max(max, emax);
+        }
+
+        return any;
     }
 
     private void FrameOrbit(Vector3 center, float radius, bool invalidate)

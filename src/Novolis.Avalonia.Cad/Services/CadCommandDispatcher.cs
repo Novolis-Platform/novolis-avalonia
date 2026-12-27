@@ -4,6 +4,7 @@ using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Session;
 using Novolis.Cad.Primitives;
+using Novolis.Cad.Query;
 using Novolis.Commands.Expressions;
 using Novolis.Math.Geometry;
 
@@ -30,6 +31,9 @@ public sealed class CadCommandDispatcher
 
     public CadToolKind ActiveTool { get; private set; } = CadToolKind.Select;
 
+    /// <summary>Optional success report from the last dispatched command, such as a joint gap.</summary>
+    public string? LastReport { get; private set; }
+
     public event Action? ToolChanged;
 
     public event Action? FitRequested;
@@ -47,6 +51,7 @@ public sealed class CadCommandDispatcher
     /// </summary>
     public string? TryDispatch(string prompt)
     {
+        LastReport = null;
         var script = FunctionCallParser.TryParseScript(prompt);
         if (!script.Success)
             return script.Message ?? "Could not parse command.";
@@ -80,7 +85,7 @@ public sealed class CadCommandDispatcher
                 "redo" => Do(() => _bus.Redo()),
                 "delete" => DeleteSelection(call),
                 "fit" => Do(() => FitRequested?.Invoke()),
-                "save" => "Save() or Save(path).",
+                "save" => Do(() => SaveRequested?.Invoke()),
                 "open" => "Open(path).",
                 "insert" => "Insert(path, name, x, y, z[, yawDegrees]) copies a unit into this document.",
                 "size" => "Size(w,h,d) sets the selected box size.",
@@ -98,7 +103,8 @@ public sealed class CadCommandDispatcher
                 "door" => "Door(x1,y1,z1,x2,y2,z2[, height]) adds a swinging door.",
                 "hatch" => "Hatch(x1,y1,z1,x2,y2,z2[, height[, face]]) adds a double-leaf hatch.",
                 "swing" => "Swing(percent[, leaf]) opens the selected door or hatch.",
-                "extrude" or "extrudeprofile" => "Extrude(points…, height) or Extrude(height) on a rect selection.",
+                "extrude" or "extrudeprofile" => "Extrude(points…, height) or Extrude(height) on a rect selection. Negative height reverses the sketch normal.",
+                "joint" => "Joint(a, b) reports the live closest gap in millimetres.",
                 "sketch" => "Sketch() or Sketch(Point…).",
                 "hole" => ExecSession(CadSessionActionIds.Hole),
                 "revolve" => ExecSession(CadSessionActionIds.Revolve),
@@ -155,6 +161,7 @@ public sealed class CadCommandDispatcher
             "place" => PlaceSelection(call),
             "dump" or "dumpall" or "dumpmodel" or "dumpui" => Do(() => DumpArtifactsRequested?.Invoke()),
             "delete" => DeleteSelection(call),
+            "joint" => Joint(call),
             "undo" => Do(() => _bus.Undo()),
             "redo" => Do(() => _bus.Redo()),
             "fit" => Do(() => FitRequested?.Invoke()),
@@ -1222,12 +1229,26 @@ public sealed class CadCommandDispatcher
         }
 
         if (call.Arguments.Count is not 1 and not 2)
-            return "Delete() or Delete(name[, kind]).";
+            return "Delete() or Delete(name[, kind|live]).";
 
         var name = (call.Arguments[0].Text ?? call.Arguments[0].Raw).Trim().Trim('"');
         var kind = call.Arguments.Count == 2
             ? (call.Arguments[1].Text ?? call.Arguments[1].Raw).Trim().Trim('"')
             : null;
+        if (string.Equals(kind, "live", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var live = CadQuery.Live(_session.Document, name);
+                _bus.Execute(new DeleteEntitiesCommand([live.EntityId]));
+                return null;
+            }
+            catch (InvalidOperationException ex)
+            {
+                return ex.Message;
+            }
+        }
+
         var matches = _session.Document.Entities
             .Where(entity => string.Equals(entity.Name, name, StringComparison.OrdinalIgnoreCase)
                              && (kind is null || string.Equals(entity.Kind, kind, StringComparison.OrdinalIgnoreCase)))
@@ -1237,6 +1258,24 @@ public sealed class CadCommandDispatcher
             return kind is null ? $"No object named '{name}'." : $"No {kind} named '{name}'.";
         _bus.Execute(new DeleteEntitiesCommand(matches));
         return null;
+    }
+
+    private string? Joint(FunctionCall call)
+    {
+        if (call.Arguments.Count != 2)
+            return "Joint(a, b).";
+        var a = (call.Arguments[0].Text ?? call.Arguments[0].Raw).Trim().Trim('"');
+        var b = (call.Arguments[1].Text ?? call.Arguments[1].Raw).Trim().Trim('"');
+        try
+        {
+            var joint = CadQuery.Joint(_session.Document, a, b);
+            LastReport = $"{a}/{b} min {joint.DistanceMm:0.######} mm hits {joint.Hits}";
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
     }
 
     private string? Do(Action action)
@@ -1350,7 +1389,7 @@ public sealed class CadCommandDispatcher
     }
 
     private static string Fmt(double value) =>
-        value.ToString("0.####", CultureInfo.InvariantCulture);
+        value.ToString("0.########", CultureInfo.InvariantCulture);
 
     public static string FormatInvariant(double value) => Fmt(value);
 }
