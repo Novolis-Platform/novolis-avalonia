@@ -755,12 +755,39 @@ public sealed class SceneSessionService : ISceneSession
             _document.Nodes.Add(light);
         }
 
-        Add("Key", LightKind.Spot, 3.8f, 22f, 16f, 18f, 40f, -35f, 0f);
-        Add("Fill", LightKind.Omni, 2f, 0f, 2f, -18f, 0f, 0f, 0f);
-        Add("Rim", LightKind.Infinite, 0.55f, 0f, 0f, 0f, -55f, 30f, 0f);
+        var (center, span) = SceneLightBounds();
+        var lift = System.Math.Max(span * 0.9f, 0.35f);
+        var key = System.Math.Max(18f, span * span * 8f);
+        Add("Key", LightKind.Spot, key, center.X + span * 1.1f, center.Y + lift, center.Z + span * 1.2f, 40f, -35f, 0f);
+        Add("Fill", LightKind.Omni, key * 0.45f, center.X - span * 1.2f, center.Y + lift * 0.6f, center.Z - span, 0f, 0f, 0f);
+        Add("Rim", LightKind.Infinite, 1.2f, 0f, 0f, 0f, -55f, 30f, 0f);
         RaiseChanged("ensurestudiolights");
         DocumentChanged?.Invoke();
         return Ok(SceneSessionActionIds.EnsureStudioLights, "Studio lights ensured.");
+    }
+
+    private (Vector3 Center, float Span) SceneLightBounds()
+    {
+        var min = new Vector3(float.PositiveInfinity);
+        var max = new Vector3(float.NegativeInfinity);
+        var any = false;
+        foreach (var mesh in _document.Nodes.OfType<MeshNode>())
+        {
+            if (mesh.Vertices is not { Length: >= 3 } vertices)
+                continue;
+            for (var i = 0; i + 2 < vertices.Length; i += 3)
+            {
+                var point = new Vector3(vertices[i], vertices[i + 1], vertices[i + 2]);
+                min = Vector3.Min(min, point);
+                max = Vector3.Max(max, point);
+                any = true;
+            }
+        }
+
+        if (!any)
+            return (Vector3.Zero, 2f);
+        var size = max - min;
+        return ((min + max) * 0.5f, System.Math.Max(size.Length() * 0.5f, 0.2f));
     }
 
     private AgentCommandResult DoOpenShadeRender(AgentCommand command)

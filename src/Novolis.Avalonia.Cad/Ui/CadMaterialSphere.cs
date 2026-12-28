@@ -70,10 +70,13 @@ public sealed class CadMaterialSphere : Control
                 var dz = MathF.Sqrt(MathF.Max(0f, 1f - r2));
                 var shade = CadMaterialShade.Evaluate(material, new Vector3(dx, dy, dz), light, view);
                 var edge = r2 > 0.92f ? 0.55f + 0.45f * (1f - r2) / 0.08f : 1f;
+                var alpha = material.Transmission > 0.01f
+                    ? System.Math.Clamp(material.Alpha, 0.18f, 0.85f)
+                    : System.Math.Clamp(material.Alpha, 0f, 1f);
                 pixels[offset] = (byte)System.Math.Clamp((int)MathF.Round(shade[2] * edge * 255f), 0, 255);
                 pixels[offset + 1] = (byte)System.Math.Clamp((int)MathF.Round(shade[1] * edge * 255f), 0, 255);
                 pixels[offset + 2] = (byte)System.Math.Clamp((int)MathF.Round(shade[0] * edge * 255f), 0, 255);
-                pixels[offset + 3] = 255;
+                pixels[offset + 3] = (byte)System.Math.Clamp((int)MathF.Round(alpha * 255f), 0, 255);
             }
         }
 

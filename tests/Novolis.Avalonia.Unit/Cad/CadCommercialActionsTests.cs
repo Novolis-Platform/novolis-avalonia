@@ -257,6 +257,23 @@ public sealed class CadCommercialActionsTests
             var resolved = CadMaterialLibrary.For(doc.Document).Resolve(box);
             await Assert.That(resolved.Metalness).IsGreaterThan(0.8f);
             await Assert.That(resolved.Roughness).IsEqualTo(0.77f);
+            var custom = cad.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.SetMaterialFinish,
+                Properties = new Dictionary<string, string>
+                {
+                    ["transmission"] = "0.4",
+                    ["ior"] = "1.45",
+                    ["albedoR"] = "0.2",
+                    ["albedoG"] = "0.3",
+                    ["albedoB"] = "0.4",
+                },
+            });
+            await Assert.That(custom.Ok).IsTrue();
+            resolved = CadMaterialLibrary.For(doc.Document).Resolve(box);
+            await Assert.That(resolved.Transmission).IsEqualTo(0.4f);
+            await Assert.That(resolved.Ior).IsEqualTo(1.45f);
+            await Assert.That(resolved.Albedo[2]).IsEqualTo(0.4f);
         }
         finally { TryDelete(root); }
     }

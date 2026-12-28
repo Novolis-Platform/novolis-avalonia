@@ -75,6 +75,16 @@ public static class SceneDocumentRenderingBridge
             var color = node.Color is { Length: >= 3 }
                 ? new Vector3(node.Color[0], node.Color[1], node.Color[2])
                 : DefaultMaterial.BaseColor;
+            if (node.Transmission > 0.01f)
+            {
+                return new GlassMaterial
+                {
+                    Tint = color,
+                    Roughness = node.Roughness,
+                    Ior = node.Ior < 1f ? 1.5f : node.Ior,
+                };
+            }
+
             return new StandardMaterial
             {
                 BaseColor = color,

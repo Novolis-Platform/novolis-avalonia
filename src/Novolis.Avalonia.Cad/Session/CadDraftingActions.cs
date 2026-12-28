@@ -216,7 +216,11 @@ internal static class CadDraftingActions
             return Fail(CadSessionActionIds.SetMaterialFinish, "Select an entity.", "noSelection");
 
         var updates = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in new[] { "roughness", "metalness", "coat", "sheen", "emission", "grainMm", "reliefMm", "density" })
+        foreach (var key in new[]
+                 {
+                     "roughness", "metalness", "coat", "sheen", "emission", "grainMm", "reliefMm", "density",
+                     "transmission", "ior", "alpha", "anisotropy", "albedoR", "albedoG", "albedoB",
+                 })
         {
             var raw = Prop(command, key);
             if (raw is not null

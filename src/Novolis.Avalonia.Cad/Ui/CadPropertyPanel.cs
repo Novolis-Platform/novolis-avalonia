@@ -345,24 +345,61 @@ public sealed class CadPropertyPanel : UserControl
         var coating = selected.Select(entity => entity.Coating ?? (CadCoatingPresets.IsCoating(entity.Material) ? entity.Material : null))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        _body.Children.Add(Label("Coating"));
-        _body.Children.Add(new TextBlock
+        var coatingNames = CadCoatingPresets.Names.ToList();
+        foreach (var catalog in CadMaterialLibrary.For(_document.Document).Shapes.Coatings)
         {
-            Text = coating.Length == 1 ? coating[0] ?? "none" : "mixed",
-            Margin = new Thickness(0, 0, 0, 8),
-        });
+            if (!string.IsNullOrWhiteSpace(catalog.Name) && !coatingNames.Contains(catalog.Name, StringComparer.OrdinalIgnoreCase))
+                coatingNames.Add(catalog.Name);
+        }
+
+        coatingNames.Insert(0, "none");
+        var coatingValue = coating.Length == 1 ? coating[0] ?? "none" : null;
+        var coatingPicker = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = coatingNames,
+            SelectedItem = coatingValue,
+            PlaceholderText = coatingValue is null ? "Mixed coatings" : "Coating",
+            IsEditable = true,
+        };
+        coatingPicker.SelectionChanged += (_, _) =>
+        {
+            if (_editing || _binding || coatingPicker.SelectedItem is not string name || string.IsNullOrWhiteSpace(name))
+                return;
+            Execute(CadSessionActionIds.Paint, kind: name);
+        };
+        coatingPicker.LostFocus += (_, _) =>
+        {
+            if (_editing || _binding)
+                return;
+            var typed = coatingPicker.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(typed) || string.Equals(typed, coatingValue, StringComparison.OrdinalIgnoreCase))
+                return;
+            Execute(CadSessionActionIds.Paint, kind: typed);
+        };
+        _body.Children.Add(Label("Coating"));
+        _body.Children.Add(coatingPicker);
 
         var finish = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,*"),
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"),
         };
-        AddFinishCell(finish, 0, 0, "Roughness", "roughness", resolved, item => item.Roughness);
-        AddFinishCell(finish, 0, 1, "Metalness", "metalness", resolved, item => item.Metalness);
-        AddFinishCell(finish, 1, 0, "Coat", "coat", resolved, item => item.Coat);
-        AddFinishCell(finish, 1, 1, "Sheen", "sheen", resolved, item => item.Sheen);
-        AddFinishCell(finish, 2, 0, "Emission", "emission", resolved, item => item.Emission);
-        AddFinishCell(finish, 2, 1, "Density", "density", resolved, item => item.Density);
+        AddFinishCell(finish, 0, 0, "Albedo R", "albedoR", resolved, item => CadMaterialShade.Normalize(item.Albedo)[0]);
+        AddFinishCell(finish, 0, 1, "Albedo G", "albedoG", resolved, item => CadMaterialShade.Normalize(item.Albedo)[1]);
+        AddFinishCell(finish, 1, 0, "Albedo B", "albedoB", resolved, item => CadMaterialShade.Normalize(item.Albedo)[2]);
+        AddFinishCell(finish, 1, 1, "Roughness", "roughness", resolved, item => item.Roughness);
+        AddFinishCell(finish, 2, 0, "Metalness", "metalness", resolved, item => item.Metalness);
+        AddFinishCell(finish, 2, 1, "Coat", "coat", resolved, item => item.Coat);
+        AddFinishCell(finish, 3, 0, "Sheen", "sheen", resolved, item => item.Sheen);
+        AddFinishCell(finish, 3, 1, "Emission", "emission", resolved, item => item.Emission);
+        AddFinishCell(finish, 4, 0, "Grain mm", "grainMm", resolved, item => item.GrainMm);
+        AddFinishCell(finish, 4, 1, "Relief mm", "reliefMm", resolved, item => item.ReliefMm);
+        AddFinishCell(finish, 5, 0, "Transmission", "transmission", resolved, item => item.Transmission);
+        AddFinishCell(finish, 5, 1, "IOR", "ior", resolved, item => item.Ior);
+        AddFinishCell(finish, 6, 0, "Alpha", "alpha", resolved, item => item.Alpha);
+        AddFinishCell(finish, 6, 1, "Anisotropy", "anisotropy", resolved, item => item.Anisotropy);
+        AddFinishCell(finish, 7, 0, "Density", "density", resolved, item => item.Density);
         _body.Children.Add(finish);
     }
 

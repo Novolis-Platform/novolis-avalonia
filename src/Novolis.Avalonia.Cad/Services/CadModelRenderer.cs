@@ -130,7 +130,7 @@ public sealed class CadModelRenderer
                     continue;
                 if (cache is not null && cache.CadMeshes.ContainsKey(entity.Id))
                     continue;
-                DrawEntity(entity, entity.Id == _session.SelectedId);
+                DrawEntity(entity, entity.Id == _session.SelectedId, eye);
             }
         }
 
@@ -282,9 +282,9 @@ public sealed class CadModelRenderer
         }
     }
 
-    private void DrawEntity(CadEntity entity, bool selected)
+    private void DrawEntity(CadEntity entity, bool selected, Vector3 eye)
     {
-        var baseColor = ResolveColor(entity, selected);
+        var baseColor = ResolveColor(entity, selected, eye);
         switch (entity.Kind.ToLowerInvariant())
         {
             case "line" when entity.A is not null && entity.B is not null:
@@ -402,28 +402,37 @@ public sealed class CadModelRenderer
         }
     }
 
-    private Color ResolveColor(CadEntity entity, bool selected)
+    private Color ResolveColor(CadEntity entity, bool selected, Vector3 eye)
     {
-        var color = ResolveBaseColor(entity);
+        var color = ResolveBaseColor(entity, eye);
         if (!selected)
             return color;
         return Color.FromArgb(
-            255,
+            color.A,
             (color.R + Selected.R) / 2,
             (color.G + Selected.G) / 2,
             (color.B + Selected.B) / 2);
     }
 
-    private Color ResolveBaseColor(CadEntity entity)
+    private Color ResolveBaseColor(CadEntity entity, Vector3 eye)
     {
-        if (!string.IsNullOrWhiteSpace(entity.Material) || entity.ShapeId is not null || entity.Color is { Length: >= 3 })
+        if (!string.IsNullOrWhiteSpace(entity.Material) || entity.ShapeId is not null || entity.Color is { Length: >= 3 }
+            || !string.IsNullOrWhiteSpace(entity.Coating))
         {
-            var albedo = CadMaterialShade.Normalize(CadMaterialLibrary.For(_session.Document).Resolve(entity).Albedo);
+            var material = CadMaterialLibrary.For(_session.Document).Resolve(entity);
+            var center = entity.Center is { Length: >= 3 } ? CadVec.To(entity.Center) : Vector3.Zero;
+            var view = eye - center;
+            if (view.LengthSquared() < 1e-8f)
+                view = Vector3.UnitZ;
+            var shade = CadMaterialShade.Evaluate(material, Vector3.Normalize(view), new Vector3(0.42f, 0.78f, 0.46f), Vector3.Normalize(view));
+            var alpha = material.Alpha;
+            if (material.Transmission > 0.01f)
+                alpha = System.Math.Min(alpha, 1f - 0.75f * material.Transmission);
             return Color.FromArgb(
-                255,
-                (int)(albedo[0] * 255f),
-                (int)(albedo[1] * 255f),
-                (int)(albedo[2] * 255f));
+                (int)System.Math.Clamp(alpha * 255f, 0, 255),
+                (int)(shade[0] * 255f),
+                (int)(shade[1] * 255f),
+                (int)(shade[2] * 255f));
         }
 
         return entity.Kind.ToLowerInvariant() switch

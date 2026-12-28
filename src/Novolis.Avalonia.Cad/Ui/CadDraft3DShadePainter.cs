@@ -494,10 +494,10 @@ internal sealed class CadDraft3DShadePainter
 
     private static byte GlassAlpha(CadResolvedMaterial material)
     {
-        if (material.Name.Contains("Glass", StringComparison.OrdinalIgnoreCase)
-            || (material.Surface?.Contains("Glass", StringComparison.OrdinalIgnoreCase) ?? false))
-            return 56;
-        return 255;
+        var alpha = System.Math.Clamp(material.Alpha, 0f, 1f);
+        if (material.Transmission > 0.01f)
+            alpha = System.Math.Min(alpha, 1f - 0.75f * System.Math.Clamp(material.Transmission, 0f, 1f));
+        return (byte)System.Math.Clamp((int)MathF.Round(alpha * 255f), 0, 255);
     }
 
     private static Color Mix(Color from, Color to, float amount)
