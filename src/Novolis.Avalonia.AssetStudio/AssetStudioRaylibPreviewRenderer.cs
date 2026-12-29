@@ -63,6 +63,10 @@ internal static class AssetStudioRaylibPreviewRenderer
             Metallic = (float)material.Metallic,
             Roughness = (float)material.Roughness,
             Emission = (float)material.EmissionStrength,
+            EmissionColor = new Vector3(
+                (float)material.EmissionColor.Red,
+                (float)material.EmissionColor.Green,
+                (float)material.EmissionColor.Blue),
             Coat = (float)material.Clearcoat,
             Sheen = (float)material.Sheen,
             GrainMm = (float)material.GrainMm,
@@ -280,6 +284,7 @@ internal static class AssetStudioRaylibPreviewRenderer
             Metallic = material.Metallic,
             Roughness = material.Roughness,
             Emission = material.Emission,
+            EmissionColor = material.EmissionColor,
             Coat = material.Coat,
             Sheen = material.Sheen,
             GrainMm = material.GrainMm,
@@ -312,6 +317,10 @@ internal static class AssetStudioRaylibPreviewRenderer
                 .Append(',').Append(part.Color.Z.ToString("0.###"))
                 .Append(',').Append(part.Material.Metallic.ToString("0.###"))
                 .Append(',').Append(part.Material.Roughness.ToString("0.###"))
+                .Append(',').Append(part.Material.Emission.ToString("0.###"))
+                .Append(',').Append(part.Material.EmissionColor.X.ToString("0.###"))
+                .Append(',').Append(part.Material.EmissionColor.Y.ToString("0.###"))
+                .Append(',').Append(part.Material.EmissionColor.Z.ToString("0.###"))
                 .Append(',').Append(part.Material.ReliefMm.ToString("0.###"))
                 .Append(',').Append(part.Material.Texture)
                 .Append(',').Append(part.Material.BumpTexture)
@@ -339,8 +348,8 @@ internal static class AssetStudioRaylibPreviewRenderer
         Vector3 color,
         SceneMaterial material)
     {
-        const int slices = 48;
-        const int stacks = 32;
+        const int slices = 96;
+        const int stacks = 64;
         var vertices = new List<Vector3>();
         var normals = new List<Vector3>();
         var uvs = new List<Vector2>();

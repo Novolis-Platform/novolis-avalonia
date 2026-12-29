@@ -231,6 +231,17 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
         var pitch = _pitch;
         var distance = _distance;
         _pendingCompilation = null;
+        var renderedKey = string.Join(
+            '|',
+            compilation.Success,
+            compilation.IsValid,
+            compilation.Fingerprint,
+            shape,
+            target,
+            yaw.ToString("0.###"),
+            pitch.ToString("0.###"),
+            distance.ToString("0.###"),
+            assetSnapshot?.AssetId ?? string.Empty);
         _ = Task.Run(() => RunPreviewRender(
                 compilation,
                 shape,
@@ -240,7 +251,9 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
                 yaw,
                 pitch,
                 distance))
-            .ContinueWith(task => ApplyPreviewRenderResult(task, version), TaskScheduler.Default);
+            .ContinueWith(
+                task => ApplyPreviewRenderResult(task, version, renderedKey),
+                TaskScheduler.Default);
     }
 
     string PreviewKey(VisualIR compilation)
@@ -305,10 +318,10 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
         }
     }
 
-    void ApplyPreviewRenderResult(Task<object> task, int version) =>
-        Dispatcher.UIThread.Post(() => CompletePreviewRender(task, version));
+    void ApplyPreviewRenderResult(Task<object> task, int version, string renderedKey) =>
+        Dispatcher.UIThread.Post(() => CompletePreviewRender(task, version, renderedKey));
 
-    void CompletePreviewRender(Task<object> task, int version)
+    void CompletePreviewRender(Task<object> task, int version, string renderedKey)
     {
         _renderRunning = false;
         if (version != _renderVersion)
@@ -341,10 +354,7 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
         _image.Source = next;
         _image.IsVisible = true;
         previous?.Dispose();
-        if (_compilation is { Success: true } compilation)
-        {
-            _lastPreviewKey = PreviewKey(compilation);
-        }
+        _lastPreviewKey = renderedKey;
         var lines = (_summary.Text ?? string.Empty)
             .Split('\n')
             .Where(line =>

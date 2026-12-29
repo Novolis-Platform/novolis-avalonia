@@ -97,6 +97,27 @@ public sealed class MaterialAssetStudioPanelTests
         await Assert.That(scene.Anisotropy).IsEqualTo((float)evaluated.Anisotropy);
         await Assert.That(scene.Absorption).IsEqualTo((float)evaluated.Absorption);
 
+        var neon = AssetStudioMaterialEvaluation.EvaluateGraph(CadLookCatalog.Find("look.neon-lightsaber")!);
+        var neonScene = AssetStudioRaylibPreviewRenderer.ToSceneMaterial(neon);
+        await Assert.That(neon.EmissionStrength).IsEqualTo(18);
+        await Assert.That(neonScene.Emission).IsEqualTo(18f);
+        await Assert.That(neonScene.EmissionColor.X).IsEqualTo(0.25f);
+        await Assert.That(neonScene.EmissionColor.Y).IsEqualTo(0.78f);
+        await Assert.That(neonScene.EmissionColor.Z).IsEqualTo(1f);
+
+        var star = AssetStudioMaterialEvaluation.EvaluateGraph(CadLookCatalog.Find("look.star-sun")!);
+        var starScene = AssetStudioRaylibPreviewRenderer.ToSceneMaterial(star);
+        await Assert.That(star.BaseColor.Red).IsEqualTo(1);
+        await Assert.That(star.EmissionStrength).IsEqualTo(48);
+        await Assert.That(starScene.Emission).IsEqualTo(48f);
+        await Assert.That(starScene.EmissionColor.X).IsEqualTo(1f);
+        await Assert.That(AssetStudioRaylibPreviewRenderer.ToColor(star).Y).IsEqualTo(0.86f);
+
+        var cabinWhite = AssetStudioMaterialEvaluation.EvaluateGraph(cabin);
+        await Assert.That(cabinWhite.BaseColor.Red).IsEqualTo(0.86);
+        await Assert.That(cabinWhite.EmissionStrength).IsEqualTo(0);
+        await Assert.That(AssetStudioRaylibPreviewRenderer.ToColor(cabinWhite).X).IsEqualTo(0.86f);
+
         var granite = CadLookCatalog.Find("cad.stock.granite")!;
         var graniteCompilation = VisualMaterialCompiler.CompileMaterial(
             granite,

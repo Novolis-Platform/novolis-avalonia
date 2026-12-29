@@ -461,11 +461,11 @@ public sealed class AssetStudioEditorSurface : UserControl
     {
         ArgumentNullException.ThrowIfNull(material);
         RememberLook(material);
+        LoadDocument(AssetStudioDocument.CreateMaterial(material));
         _materialPreview.PreferShape(
             material.Tags.Contains("coating", StringComparer.OrdinalIgnoreCase)
                 ? "Coating over Stock"
                 : "Material Sphere");
-        LoadDocument(AssetStudioDocument.CreateMaterial(material));
         _syncingBrowserSelection = true;
         try
         {
