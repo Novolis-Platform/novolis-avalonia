@@ -116,7 +116,6 @@ public sealed class CadModelRenderer
             CadEvaluationCache? cache = null;
             if (Evaluator is not null)
             {
-                Evaluator.Invalidate(CadEvalStage.Cad);
                 cache = Evaluator.Evaluate(_session.Document);
                 DrawEvaluated(cache);
             }

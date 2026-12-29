@@ -44,6 +44,7 @@ public sealed class CadEditorSurface : Panel
         ModelHost = new RaylibHostControl();
         modelRenderer.Bind(ModelHost);
         modelRenderer.Evaluator = Evaluator;
+        session.Changed += () => ModelRenderer.Evaluator?.Invalidate();
         session.Visibility.Changed += RefreshForVisibilityChange;
 
         Children.Add(DraftViewport);
@@ -172,8 +173,7 @@ public sealed class CadEditorSurface : Panel
 
     public void SetDisplayMode(CadDraftDisplayMode mode)
     {
-        _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
-        Draft3DViewport.InvalidateVisual();
+        Draft3DViewport.SetDisplayMode(mode);
     }
 
     public void FrameSelection()
@@ -228,6 +228,6 @@ public sealed class CadEditorSurface : Panel
     {
         SceneTree.Refresh();
         DraftViewport.InvalidateVisual();
-        Draft3DViewport.InvalidateVisual();
+        Draft3DViewport.RefreshAfterVisibilityChange();
     }
 }

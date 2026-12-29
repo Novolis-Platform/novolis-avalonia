@@ -14,10 +14,15 @@ internal static class CadViewVisibility
     {
         if (session.SliceTopY is not { } clip)
             return true;
-        var points = CadVec.EnumerateWorldPoints(entity).ToArray();
-        if (points.Length == 0)
-            return true;
-        return points.Min(point => point.Y) <= clip + 1e-4f;
+        var any = false;
+        foreach (var point in CadVec.EnumerateWorldPoints(entity))
+        {
+            any = true;
+            if (point.Y <= clip + 1e-4f)
+                return true;
+        }
+
+        return !any;
     }
 
     public static bool IsShown(CadDocumentSession session, Guid entityId)

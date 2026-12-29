@@ -757,7 +757,7 @@ public sealed class SceneSessionService : ISceneSession
 
         var (center, span) = SceneLightBounds();
         var lift = System.Math.Max(span * 0.9f, 0.35f);
-        var key = System.Math.Max(18f, span * span * 8f);
+        var key = System.Math.Max(6f, span * span * 0.07f);
         Add("Key", LightKind.Spot, key, center.X + span * 1.1f, center.Y + lift, center.Z + span * 1.2f, 40f, -35f, 0f);
         Add("Fill", LightKind.Omni, key * 0.45f, center.X - span * 1.2f, center.Y + lift * 0.6f, center.Z - span, 0f, 0f, 0f);
         Add("Rim", LightKind.Infinite, 1.2f, 0f, 0f, 0f, -55f, 30f, 0f);

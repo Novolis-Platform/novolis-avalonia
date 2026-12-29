@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Services;
@@ -46,6 +47,7 @@ public sealed class CadDraft3DViewport : Panel
     private bool _pendingFit = true;
     private bool _orbiting;
     private bool _panning;
+    private bool _cameraRefreshQueued;
     private bool _moving;
     private bool _marking;
     private Point _lastPointer;
@@ -157,13 +159,14 @@ public sealed class CadDraft3DViewport : Panel
             eye,
             _session.Document,
             entity => IsShownAtLevel(entity, elev),
-            entity => _session.IsSelected(entity.Id),
-            entity => entity.Id == _hoverId,
+            id => _session.IsSelected(id),
+            id => id == _hoverId,
             fillCanvas: display == CadDraftDisplayMode.Hidden,
             drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
             lightEdges: display == CadDraftDisplayMode.Hidden,
             clipY: _session.SliceTopY,
-            finding: entity => _findingIds.Contains(entity.Id));
+            finding: id => _findingIds.Contains(id),
+            pixelScale: CameraInteracting && size.Width >= 640 ? 0.5f : 1f);
         if (!ReferenceEquals(_shadeView.Source, bitmap))
             _shadeView.Source = bitmap;
         else
@@ -181,7 +184,28 @@ public sealed class CadDraft3DViewport : Panel
                 _findingIds.Add(id);
         }
 
-        InvalidateVisual();
+        RefreshView();
+    }
+
+    public void RefreshAfterVisibilityChange()
+    {
+        _shade.Invalidate();
+        RefreshView();
+    }
+
+    private bool CameraInteracting => _orbiting || _panning;
+
+    private void QueueCameraRefresh()
+    {
+        if (_cameraRefreshQueued)
+            return;
+        _cameraRefreshQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _cameraRefreshQueued = false;
+            RefreshView();
+            ViewChanged?.Invoke();
+        }, DispatcherPriority.Render);
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -330,8 +354,7 @@ public sealed class CadDraft3DViewport : Panel
     public void OrbitDrag(float dx, float dy)
     {
         _orbit.AddLookDelta(dx * 0.008f, -dy * 0.008f);
-        RefreshView();
-        ViewChanged?.Invoke();
+        NotifyCameraMoved();
     }
 
     public void Pan(float dx, float dy)
@@ -343,13 +366,23 @@ public sealed class CadDraft3DViewport : Panel
         var scale = _orbit.Distance * 0.0025f;
         _orbit.Target -= right * dx * scale + up * dy * scale;
         _orbit.SnapTarget(_orbit.Target);
-        RefreshView();
-        ViewChanged?.Invoke();
+        NotifyCameraMoved();
     }
 
     public void Zoom(float wheelDelta)
     {
         _orbit.AdjustDistance(-wheelDelta * MathF.Max(0.4f, _orbit.Distance * 0.08f));
+        NotifyCameraMoved();
+    }
+
+    private void NotifyCameraMoved()
+    {
+        if (CameraInteracting)
+        {
+            QueueCameraRefresh();
+            return;
+        }
+
         RefreshView();
         ViewChanged?.Invoke();
     }
@@ -590,10 +623,14 @@ public sealed class CadDraft3DViewport : Panel
         {
             var eye = _orbit.BuildEyePosition();
             var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
-            _hoverId = HitTestScreen(p, vp)?.Id;
-            _hoverAxis = _dispatcher.ActiveTool == CadToolKind.Move && TrySelectionOrigin(out var origin)
+            var hoverId = HitTestScreen(p, vp)?.Id;
+            var axis = _dispatcher.ActiveTool == CadToolKind.Move && TrySelectionOrigin(out var origin)
                 ? CadMoveGizmo.Hit3D(p, vp, Bounds.Size, origin, ProjectOrNull)
                 : CadMoveAxis.None;
+            if (hoverId == _hoverId && axis == _hoverAxis)
+                return;
+            _hoverId = hoverId;
+            _hoverAxis = axis;
             RefreshView();
         }
     }
@@ -634,6 +671,7 @@ public sealed class CadDraft3DViewport : Panel
             }
         }
 
+        var restoreCamera = _orbiting || _panning;
         _orbiting = false;
         _panning = false;
         _moving = false;
@@ -646,6 +684,8 @@ public sealed class CadDraft3DViewport : Panel
         _gripEntity = null;
         e.Pointer.Capture(null);
         e.Handled = true;
+        if (restoreCamera)
+            RefreshView();
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)

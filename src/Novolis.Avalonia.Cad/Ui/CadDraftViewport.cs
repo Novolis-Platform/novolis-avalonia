@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Cad.Primitives;
@@ -22,6 +23,19 @@ public sealed class CadDraftViewport : Control
     private readonly CadCommandBus _bus;
     private readonly CadToolController _tools;
     private readonly IBrush _canvasBrush = new SolidColorBrush(Color.FromRgb(24, 26, 30));
+    private readonly Dictionary<Guid, Vector3[]> _splineCache = [];
+    private readonly Dictionary<uint, SolidColorBrush> _brushCache = [];
+    private readonly Dictionary<(uint Color, int Thickness10), Pen> _penCache = [];
+    private static readonly Pen ScaleBarPen = new(new SolidColorBrush(Color.FromRgb(200, 205, 215)), 1.5);
+    private static readonly Pen GripPen = new(new SolidColorBrush(Color.FromRgb(255, 210, 90)), 1.5);
+    private static readonly IBrush GripFill = new SolidColorBrush(Color.FromRgb(40, 40, 45));
+    private static readonly IBrush SelectedMarker = new SolidColorBrush(Color.FromRgb(255, 190, 90));
+    private static readonly IBrush SolidMarkerBrush = new SolidColorBrush(Color.FromRgb(180, 130, 60));
+    private static readonly Pen SolidPen = CreateSolidFootprintPen(selected: false, dimmed: false);
+    private static readonly Pen SolidSelectedPen = CreateSolidFootprintPen(selected: true, dimmed: false);
+    private static readonly Pen SolidDimPen = CreateSolidFootprintPen(selected: false, dimmed: true);
+    private static readonly Pen SolidDimSelectedPen = CreateSolidFootprintPen(selected: true, dimmed: true);
+    private static readonly Pen HoverPen = new(new SolidColorBrush(Color.FromRgb(120, 190, 255)), 2.1);
 
     private double _scale = 40;
     private double _originX;
@@ -29,6 +43,7 @@ public sealed class CadDraftViewport : Control
     private CadDocument? _fittedDocument;
     private bool _pendingFit = true;
     private bool _panning;
+    private bool _panRefreshQueued;
     private Point _lastPointer;
     private Point? _hoverScreen;
     private Guid? _hoverId;
@@ -61,7 +76,13 @@ public sealed class CadDraftViewport : Control
         Focusable = true;
         ClipToBounds = true;
 
-        _session.Changed += () => InvalidateVisual();
+        _session.Changed += () =>
+        {
+            _splineCache.Clear();
+            _brushCache.Clear();
+            _penCache.Clear();
+            InvalidateVisual();
+        };
         _tools.Changed += () => InvalidateVisual();
         _dispatcher.ToolChanged += () => InvalidateVisual();
     }
@@ -332,8 +353,7 @@ public sealed class CadDraftViewport : Control
             _originX -= dx / _scale;
             _originZ -= dy / _scale;
             _lastPointer = p;
-            InvalidateVisual();
-            ViewChanged?.Invoke();
+            QueuePanRefresh();
             e.Handled = true;
             return;
         }
@@ -361,15 +381,33 @@ public sealed class CadDraftViewport : Control
             return;
         }
 
+        if (_panning)
+            return;
+
         var world = Snap(ScreenToWorld(p));
         _tools.OnHover(world);
         var hover = _dispatcher.ActiveTool is CadToolKind.Select or CadToolKind.Move ? HitTest(world)?.Id : null;
-        _hoverAxis = _dispatcher.ActiveTool == CadToolKind.Move && TryPlanSelectionOrigin(out var origin)
+        var axis = _dispatcher.ActiveTool == CadToolKind.Move && TryPlanSelectionOrigin(out var origin)
             ? CadMoveGizmo.HitPlan(p, origin)
             : CadMoveAxis.None;
-        if (hover != _hoverId)
-            _hoverId = hover;
+        if (hover == _hoverId && _hoverAxis == axis)
+            return;
+        _hoverId = hover;
+        _hoverAxis = axis;
         InvalidateVisual();
+    }
+
+    private void QueuePanRefresh()
+    {
+        if (_panRefreshQueued)
+            return;
+        _panRefreshQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _panRefreshQueued = false;
+            InvalidateVisual();
+            ViewChanged?.Invoke();
+        }, DispatcherPriority.Render);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -504,7 +542,7 @@ public sealed class CadDraftViewport : Control
         var y = Bounds.Height - 40;
         var x1 = 12.0;
         var x2 = x1 + barPx;
-        var pen = new Pen(new SolidColorBrush(Color.FromRgb(200, 205, 215)), 1.5);
+        var pen = ScaleBarPen;
         context.DrawLine(pen, new Point(x1, y), new Point(x2, y));
         context.DrawLine(pen, new Point(x1, y - 5), new Point(x1, y + 5));
         context.DrawLine(pen, new Point(x2, y - 5), new Point(x2, y + 5));
@@ -532,9 +570,9 @@ public sealed class CadDraftViewport : Control
     {
         var alpha = dimmed ? 0.28f : selected || hover ? 1f : 0.9f;
         var color = hover
-            ? new SolidColorBrush(Color.FromRgb(120, 190, 255))
-            : ToBrush(entity.Color ?? entity.Style?.Color, alpha);
-        var pen = new Pen(color, selected ? 2.5 : hover ? 2.1 : 1.5);
+            ? HoverPen.Brush!
+            : CachedBrush(entity.Color ?? entity.Style?.Color, alpha);
+        var pen = hover && !selected ? HoverPen : CachedPen(color, selected ? 2.5 : 1.5);
         switch (entity.Kind.ToLowerInvariant())
         {
             case "line" when entity.A is not null && entity.B is not null:
@@ -614,7 +652,11 @@ public sealed class CadDraftViewport : Control
     {
         var degree = entity.Degree <= 0 ? 3 : entity.Degree;
         var cps = entity.ControlPoints!.Select(p => CadVec.To(p)).ToArray();
-        var samples = Novolis.Math.Geometry.NurbsCurve.Tessellate(degree, cps, entity.Knots!, entity.Weights, 64);
+        if (!_splineCache.TryGetValue(entity.Id, out var samples))
+        {
+            samples = Novolis.Math.Geometry.NurbsCurve.Tessellate(degree, cps, entity.Knots!, entity.Weights, 64);
+            _splineCache[entity.Id] = samples;
+        }
         for (var i = 1; i < samples.Length; i++)
             context.DrawLine(pen, WorldToScreen(samples[i - 1]), WorldToScreen(samples[i]));
     }
@@ -652,7 +694,7 @@ public sealed class CadDraftViewport : Control
                 gctx.EndFigure(isClosed: true);
             }
 
-            context.DrawGeometry(ToBrush(entity.Color, dimmed ? 0.12f : 0.32f), null, geo);
+            context.DrawGeometry(CachedBrush(entity.Color, dimmed ? 0.12f : 0.32f), null, geo);
         }
 
         for (var i = 0; i < pts.Count; i++)
@@ -668,7 +710,7 @@ public sealed class CadDraftViewport : Control
         var ring = entity.Footprint ?? entity.Points;
         if (ring is { Count: >= 2 })
         {
-            var openPen = new Pen(ToBrush([0.85f, 0.7f, 0.35f], alpha), selected ? 2.5 : 1.5);
+            var openPen = CachedPen(CachedBrush([0.85f, 0.7f, 0.35f], alpha), selected ? 2.5 : 1.5);
             for (var i = 0; i < ring.Count; i++)
             {
                 var a = WorldToScreen(CadVec.To(ring[i]));
@@ -712,10 +754,7 @@ public sealed class CadDraftViewport : Control
         foreach (var grip in EnumerateGrips(selected))
         {
             var s = WorldToScreen(grip.World);
-            context.DrawRectangle(
-                new SolidColorBrush(Color.FromRgb(40, 40, 45)),
-                new Pen(new SolidColorBrush(Color.FromRgb(255, 210, 90)), 1.5),
-                new Rect(s.X - 5, s.Y - 5, 10, 10));
+            context.DrawRectangle(GripFill, GripPen, new Rect(s.X - 5, s.Y - 5, 10, 10));
         }
     }
 
@@ -859,7 +898,16 @@ public sealed class CadDraftViewport : Control
         context.DrawLine(pen, p3, p0);
     }
 
-    private static Pen SolidFootprintPen(bool selected, bool dimmed = false)
+    private static Pen SolidFootprintPen(bool selected, bool dimmed = false) =>
+        (selected, dimmed) switch
+        {
+            (true, true) => SolidDimSelectedPen,
+            (false, true) => SolidDimPen,
+            (true, false) => SolidSelectedPen,
+            _ => SolidPen,
+        };
+
+    private static Pen CreateSolidFootprintPen(bool selected, bool dimmed)
     {
         var a = dimmed ? (byte)70 : (byte)255;
         return new Pen(new SolidColorBrush(Color.FromArgb(
@@ -872,13 +920,8 @@ public sealed class CadDraftViewport : Control
         };
     }
 
-    private void DrawSolidMarker(DrawingContext context, Point center, bool selected)
-    {
-        var brush = selected
-            ? new SolidColorBrush(Color.FromRgb(255, 190, 90))
-            : new SolidColorBrush(Color.FromRgb(180, 130, 60));
-        context.DrawEllipse(brush, null, center, 3, 3);
-    }
+    private void DrawSolidMarker(DrawingContext context, Point center, bool selected) =>
+        context.DrawEllipse(selected ? SelectedMarker : SolidMarkerBrush, null, center, 3, 3);
 
     private bool IsOnLevel(CadEntity entity) =>
         CadVec.MatchesLevel(entity, _settings.Settings.DrawElevation, _settings.Settings.LevelTolerance);
@@ -1178,12 +1221,30 @@ public sealed class CadDraftViewport : Control
             (world.X - _originX) * _scale + Bounds.Width * 0.5,
             (world.Z - _originZ) * _scale + Bounds.Height * 0.5);
 
-    private static IBrush ToBrush(float[]? rgb, float a)
+    private IBrush CachedBrush(float[]? rgb, float a)
     {
         var r = (byte)System.Math.Clamp((int)((rgb is { Length: > 0 } ? rgb[0] : 0.85f) * 255), 0, 255);
         var g = (byte)System.Math.Clamp((int)((rgb is { Length: > 1 } ? rgb[1] : 0.85f) * 255), 0, 255);
         var b = (byte)System.Math.Clamp((int)((rgb is { Length: > 2 } ? rgb[2] : 0.9f) * 255), 0, 255);
-        return new SolidColorBrush(Color.FromArgb((byte)(a * 255), r, g, b));
+        var key = ((uint)(byte)(a * 255) << 24) | ((uint)r << 16) | ((uint)g << 8) | b;
+        if (_brushCache.TryGetValue(key, out var brush))
+            return brush;
+        brush = new SolidColorBrush(Color.FromArgb((byte)(a * 255), r, g, b));
+        _brushCache[key] = brush;
+        return brush;
+    }
+
+    private Pen CachedPen(IBrush brush, double thickness)
+    {
+        var color = brush is ISolidColorBrush solid
+            ? ((uint)solid.Color.A << 24) | ((uint)solid.Color.R << 16) | ((uint)solid.Color.G << 8) | solid.Color.B
+            : 0u;
+        var key = (color, (int)System.Math.Round(thickness * 10));
+        if (_penCache.TryGetValue(key, out var pen))
+            return pen;
+        pen = new Pen(brush, thickness);
+        _penCache[key] = pen;
+        return pen;
     }
 
     private enum GripKind

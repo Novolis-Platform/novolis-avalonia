@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using Avalonia.Threading;
@@ -26,6 +27,10 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
     private int _lastMeshGeneration = -1;
     private string? _capturePath;
     private TaskCompletionSource<bool>? _captureTcs;
+    private byte[]? _lastRgba;
+    private int _lastFrameWidth;
+    private int _lastFrameHeight;
+    private readonly object _captureGate = new();
     private Point? _last;
     private bool _orbiting;
     private bool _panning;
@@ -63,6 +68,19 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
 
     public SceneViewportCamera Camera => _camera;
     public string? LastError => _glError;
+
+    /// <summary>
+    /// Latest PNG of the GL framebuffer (for agent screenshots — <c>RenderTargetBitmap</c> cannot see OpenGL).
+    /// </summary>
+    public byte[]? TryGetLastFramePng()
+    {
+        lock (_captureGate)
+        {
+            if (_lastRgba is null || _lastFrameWidth < 2 || _lastFrameHeight < 2)
+                return null;
+            return EncodePng(_lastRgba, _lastFrameWidth, _lastFrameHeight);
+        }
+    }
 
     public void Fit() => _camera.Fit();
 
@@ -146,6 +164,7 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         try
         {
             _gpu.Render(_session, _camera, _settings, framebuffer, w, h, rebuild);
+            RememberFrame(w, h);
         }
         catch (Exception ex)
         {
@@ -177,15 +196,59 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
 
     private bool WritePng(string path, int w, int h)
     {
-        if (_gpu is null) return false;
+        var png = TryEncodePng(w, h);
+        if (png is null)
+            return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, png);
+        return png.Length > 32;
+    }
+
+    private void RememberFrame(int w, int h)
+    {
+        var rgba = ReadFlippedRgba(w, h);
+        if (rgba is null)
+            return;
+        lock (_captureGate)
+        {
+            _lastRgba = rgba;
+            _lastFrameWidth = w;
+            _lastFrameHeight = h;
+        }
+    }
+
+    private byte[]? TryEncodePng(int w, int h)
+    {
+        var rgba = ReadFlippedRgba(w, h);
+        return rgba is null ? null : EncodePng(rgba, w, h);
+    }
+
+    private byte[]? ReadFlippedRgba(int w, int h)
+    {
+        if (_gpu is null || w < 2 || h < 2)
+            return null;
         var rgba = new byte[w * h * 4];
         _gpu.ReadRgba(rgba, w, h);
-        // GL origin is bottom-left — flip rows for PNG.
         var flipped = new byte[rgba.Length];
         var stride = w * 4;
         for (var y = 0; y < h; y++)
             Buffer.BlockCopy(rgba, y * stride, flipped, (h - 1 - y) * stride, stride);
-        return SceneViewportExporter.TryWriteRgbaPng(path, flipped, w, h);
+        return flipped;
+    }
+
+    private static byte[] EncodePng(byte[] rgba, int w, int h)
+    {
+        using var bmp = new WriteableBitmap(
+            new PixelSize(w, h),
+            new Vector(96, 96),
+            global::Avalonia.Platform.PixelFormat.Rgba8888,
+            global::Avalonia.Platform.AlphaFormat.Opaque);
+        using (var fb = bmp.Lock())
+            System.Runtime.InteropServices.Marshal.Copy(rgba, 0, fb.Address, rgba.Length);
+
+        using var stream = new MemoryStream();
+        bmp.Save(stream, PngBitmapEncoderOptions.Default);
+        return stream.ToArray();
     }
 
     private void OnPressed(object? sender, PointerPressedEventArgs e)

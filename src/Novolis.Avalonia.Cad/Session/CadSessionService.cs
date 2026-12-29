@@ -530,7 +530,7 @@ public sealed class CadSessionService : ICadSession
         if (command.Snap == false || string.Equals(command.Mode, "off", StringComparison.OrdinalIgnoreCase))
         {
             _document.SliceTopY = null;
-            Editor?.Draft3DViewport.InvalidateVisual();
+            Editor?.Draft3DViewport.RefreshAfterVisibilityChange();
             return Ok(CadSessionActionIds.SetSliceTop, "Slice top off.");
         }
 
@@ -538,7 +538,7 @@ public sealed class CadSessionService : ICadSession
                         ?? SliceElevationForView(_document.Document)
                         ?? (_settings.Settings.DrawElevation + 2.4f);
         _document.SliceTopY = elevation;
-        Editor?.Draft3DViewport.InvalidateVisual();
+        Editor?.Draft3DViewport.RefreshAfterVisibilityChange();
         return Ok(CadSessionActionIds.SetSliceTop, $"Sliced top at {elevation:0.###} m.");
     }
 

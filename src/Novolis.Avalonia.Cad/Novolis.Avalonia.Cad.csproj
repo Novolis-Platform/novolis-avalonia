@@ -5,7 +5,11 @@
     <Description>Shared Avalonia CAD editor/preview surface (.cadjson), Raylib model view, exports, and localhost HTTP/TCP session for LLM control.</Description>
     <RootNamespace>Novolis.Avalonia.Cad</RootNamespace>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Novolis.Avalonia.Unit" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" />
     <LibraryReference Include="Novolis.Cad.Drawing" />
