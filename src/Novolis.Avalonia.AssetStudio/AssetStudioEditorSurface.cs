@@ -4,6 +4,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using System.Text.Json;
 using Novolis.AssetStudio.Authoring;
+using Novolis.Avalonia.Agent;
 using Novolis.Avalonia.GraphicalProfile;
 using Novolis.Avalonia.Layout;
 using Novolis.Avalonia.Studio;
@@ -24,7 +25,7 @@ public sealed class AssetStudioEditorSurface : UserControl
 {
     private readonly VisualNodeRegistry _registry;
     private readonly VisualPresetCatalog _presets;
-    private readonly MaterialCatalog _materials;
+    private MaterialCatalog _materials;
     private readonly AssetStudioMaterialBrowserPanel _browser;
     private readonly AssetStudioAssetTemplatePanel _templates;
     private readonly AssetStudioGraphPanel _graph;
@@ -45,9 +46,12 @@ public sealed class AssetStudioEditorSurface : UserControl
     private readonly AuthoringWorkspace _workspace;
     private readonly TabControl _primaryTabs;
     private readonly TabControl _contextTabs;
-    private readonly AssetStudioCatalog _catalog;
+    private AssetStudioCatalog _catalog;
     private AssetStudioAuthoringSession? _authoringSession;
     private VisualIR? _activeMaterialCompilation;
+    private bool _syncingBrowserSelection;
+    private string? _lastPreviewShape;
+    private string? _lastPreviewTarget;
 
     public AssetStudioEditorSurface(
         VisualRecipe? recipe = null,
@@ -59,11 +63,11 @@ public sealed class AssetStudioEditorSurface : UserControl
         _registry = registry ?? VisualCompiler.CreateDefaultRegistry();
         _presets = presets ?? new VisualPresetCatalog([]);
         _materials = catalog?.Materials ?? new MaterialCatalog(
-            _presets.Templates.SelectMany(template => template.Materials));
+            CadLookCatalog.CreateDefault());
         _catalog = catalog ?? new AssetStudioCatalog(
             VisualNodeCatalog.FromRegistry(_registry),
             _materials,
-            _presets.Templates.Select(template => template.Asset));
+            []);
         _browser = new AssetStudioMaterialBrowserPanel();
         _templates = new AssetStudioAssetTemplatePanel();
         _graph = new AssetStudioGraphPanel();
@@ -82,6 +86,15 @@ public sealed class AssetStudioEditorSurface : UserControl
         _chrome = StudioChrome.Create();
         _feedback = _chrome.CreateFeedback();
         _commandBar = new StudioCommandBar("Recipe:");
+        AgentProperties.SetId(_commandBar, "assetstudio.commandBar.host");
+        if (_commandBar.Content is Border { Child: Panel commandRow })
+        {
+            foreach (var child in commandRow.Children)
+            {
+                if (child is TextBox input)
+                    AgentProperties.SetId(input, "assetstudio.commandBar");
+            }
+        }
         _actionBar.ActionRequested += (_, args) =>
             CommandSubmitted?.Invoke(
                 this,
@@ -91,23 +104,51 @@ public sealed class AssetStudioEditorSurface : UserControl
             _catalog.Nodes,
             _catalog.Materials,
             _presets,
-            _catalog.Assets);
-        _templates.SetCatalog(_presets);
+            []);
+        _browser.SetScope("Looks");
+        _templates.SetCatalog(new VisualPresetCatalog([]));
+        _templates.IsVisible = false;
         _browser.EntrySelected += OnBrowserEntrySelected;
         _graph.NodeActionRequested += OnGraphNodeActionRequested;
         _graph.ConnectionRequested += OnGraphConnectionRequested;
-        _templates.TemplateSelected += (_, template) =>
-            SetAssetTemplate(template);
+        _templates.TemplateSelected += (_, _) =>
+            _feedback.SetStatus(
+                "Asset Studio authors materials and coatings. Scene assembly belongs in 4D Studio.");
+        _stack.AddLayerRequested += OnAddLayerRequested;
+        _stack.RemoveLayerRequested += OnRemoveLayerRequested;
+        _stack.MuteLayerRequested += OnMuteLayerRequested;
         _materialInspector.ParameterChanged += OnMaterialParameterChanged;
         _materialInspector.ResetRequested += OnMaterialResetRequested;
+        _materialInspector.NameChanged += OnMaterialNameChanged;
+        _materialInspector.DuplicateRequested += OnMaterialDuplicateRequested;
         _assetInspector.ParameterChanged += OnAssetParameterChanged;
         _assetInspector.ResetRequested += OnAssetResetRequested;
         _assetInspector.MaterialSlotChanged += OnMaterialSlotChanged;
         _nodeInspector.ValueChanged += OnNodeValueChanged;
+        _lastPreviewShape = _materialPreview.ShapeSelector.SelectedItem?.ToString();
+        _lastPreviewTarget = _materialPreview.TargetSelector.SelectedItem?.ToString();
         _materialPreview.ShapeSelector.SelectionChanged += (_, _) =>
+        {
+            var shape = _materialPreview.ShapeSelector.SelectedItem?.ToString();
+            if (string.Equals(shape, _lastPreviewShape, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastPreviewShape = shape;
             RefreshMaterialPreview();
+        };
         _materialPreview.TargetSelector.SelectionChanged += (_, _) =>
+        {
+            var target = _materialPreview.TargetSelector.SelectedItem?.ToString();
+            if (string.Equals(target, _lastPreviewTarget, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastPreviewTarget = target;
             RefreshMaterialPreview();
+        };
         BindStudioChrome();
         BindCommandBar();
 
@@ -117,7 +158,6 @@ public sealed class AssetStudioEditorSurface : UserControl
             Children =
             {
                 _browser,
-                _templates,
             },
         };
 
@@ -132,7 +172,7 @@ public sealed class AssetStudioEditorSurface : UserControl
             new TabItem
             {
                 Header = "Graph",
-                Content = _graph,
+                Content = CreateGraphPage(),
             });
         _primaryTabs.SetValue(
             global::Avalonia.Automation.AutomationProperties.NameProperty,
@@ -148,8 +188,6 @@ public sealed class AssetStudioEditorSurface : UserControl
                 Header = "Controls",
                 Content = CreateContextPage(
                     _materialInspector,
-                    _assetInspector,
-                    _nodeInspector,
                     _instance),
             });
         _contextTabs.Items.Add(
@@ -209,7 +247,7 @@ public sealed class AssetStudioEditorSurface : UserControl
             statusBar: status)
         {
             NavWidth = 280,
-            ContextWidth = 430,
+            ContextWidth = 460,
             NarrowWidthThreshold = 940,
         };
 
@@ -348,10 +386,17 @@ public sealed class AssetStudioEditorSurface : UserControl
             document.Recipe,
             _graph.SelectedNodeId,
             _catalog.Registry);
-        _stack.SetItems(
-            document.Recipe.Nodes
-                .OrderBy(node => node.Id)
-                .Select((node, index) => FormatStackItem(node, index + 1)));
+        if (document.Material is { } look)
+        {
+            _stack.SetLayers(look.Layers, FormatLayerItem);
+        }
+        else
+        {
+            _stack.SetItems(
+                document.Recipe.Nodes
+                    .OrderBy(node => node.Id)
+                    .Select((node, index) => FormatStackItem(node, index + 1)));
+        }
         _source.SetSource(FormatSource(document.Recipe));
         _diagnostics.SetDiagnostics(
             AssetStudioAuthoringValidator.Validate(
@@ -361,9 +406,14 @@ public sealed class AssetStudioEditorSurface : UserControl
             document.Asset,
             document.AssetInstance,
             _catalog.Materials.Materials);
-        _materialInspector.SetMaterial(
-            document.Material,
-            document.MaterialInstance);
+        if (!_materialInspector.TryRefresh(
+                document.Material,
+                document.MaterialInstance))
+        {
+            _materialInspector.SetMaterial(
+                document.Material,
+                document.MaterialInstance);
+        }
         if (document.Material is { } material)
         {
             _instance.SetInstance(
@@ -410,7 +460,22 @@ public sealed class AssetStudioEditorSurface : UserControl
     public void SetMaterial(MaterialGraph material)
     {
         ArgumentNullException.ThrowIfNull(material);
+        RememberLook(material);
+        _materialPreview.PreferShape(
+            material.Tags.Contains("coating", StringComparer.OrdinalIgnoreCase)
+                ? "Coating over Stock"
+                : "Material Sphere");
         LoadDocument(AssetStudioDocument.CreateMaterial(material));
+        _syncingBrowserSelection = true;
+        try
+        {
+            _browser.SelectEntry(material.MaterialId);
+        }
+        finally
+        {
+            _syncingBrowserSelection = false;
+        }
+
         _primaryTabs.SelectedIndex = 0;
         _contextTabs.SelectedIndex = 0;
     }
@@ -585,17 +650,18 @@ public sealed class AssetStudioEditorSurface : UserControl
         object? sender,
         AssetStudioBrowserEntry entry)
     {
-        if (string.Equals(entry.Kind, "Template", StringComparison.Ordinal) &&
-            _presets.Find(entry.Id) is { } template)
+        if (_syncingBrowserSelection)
         {
-            SetAssetTemplate(template);
+            return;
         }
-        else if (string.Equals(entry.Kind, "Asset", StringComparison.Ordinal) &&
-                 _catalog.FindAsset(entry.Id) is { } asset)
+
+        if (string.Equals(entry.Kind, "Template", StringComparison.Ordinal) ||
+            string.Equals(entry.Kind, "Asset", StringComparison.Ordinal))
         {
-            SetAsset(asset);
+            _feedback.SetStatus(
+                "Asset Studio authors materials and coatings. Scene assembly belongs in 4D Studio.");
         }
-        else if (string.Equals(entry.Kind, "Material", StringComparison.Ordinal) &&
+        else if (entry.Kind is "Material" or "Stock" or "Coating" &&
                  _materials.Search(entry.Id).FirstOrDefault() is { } material)
         {
             SetMaterial(material);
@@ -690,8 +756,188 @@ public sealed class AssetStudioEditorSurface : UserControl
             return;
         }
 
+        if (_authoringSession.Document.Material is { } edited)
+        {
+            RememberLook(edited, refreshBrowser: false);
+        }
+
         _feedback.SetStatus($"Material control updated · {args.ParameterId}");
+        RefreshMaterialPreview();
     }
+
+    private void OnAddLayerRequested(object? sender, EventArgs args)
+    {
+        if (_authoringSession?.Document.Material is not { } material)
+        {
+            _feedback.FlashError("Add layer requires an open look.");
+            return;
+        }
+
+        var order = material.Layers.Length == 0
+            ? 0
+            : material.Layers.Max(layer => layer.Order) + 1;
+        var layer = new MaterialLayer(
+            "layer." + Guid.NewGuid().ToString("N")[..8],
+            "Layer " + (order + 1),
+            order,
+            kind: MaterialLayerKind.Surface);
+        if (ApplyAuthoringResult(_authoringSession.Apply(new AddMaterialLayerCommand(layer))))
+        {
+            _feedback.SetStatus("Layer added.");
+            RefreshMaterialPreview();
+        }
+    }
+
+    private void OnRemoveLayerRequested(object? sender, string layerId)
+    {
+        if (_authoringSession is null)
+            return;
+        if (ApplyAuthoringResult(_authoringSession.Apply(new RemoveMaterialLayerCommand(layerId))))
+        {
+            _feedback.SetStatus("Layer removed.");
+            RefreshMaterialPreview();
+        }
+    }
+
+    private void OnMuteLayerRequested(object? sender, MaterialLayer layer)
+    {
+        if (_authoringSession is null)
+            return;
+        var next = new MaterialLayer(
+            layer.Id,
+            layer.Name,
+            layer.Order,
+            layer.Weight,
+            muted: !layer.Muted,
+            solo: layer.Solo,
+            kind: layer.Kind,
+            finish: layer.Finish);
+        if (ApplyAuthoringResult(_authoringSession.Apply(new SetMaterialLayerCommand(next))))
+        {
+            _feedback.SetStatus(next.Muted ? "Layer muted." : "Layer unmuted.");
+            RefreshMaterialPreview();
+        }
+    }
+
+    private void OnMaterialNameChanged(object? sender, string name)
+    {
+        if (!TryRenameCurrentMaterial(name))
+        {
+            _feedback.FlashError("Look name could not be changed.");
+        }
+    }
+
+    private void OnMaterialDuplicateRequested(object? sender, EventArgs args) =>
+        TryDuplicateCurrentMaterial();
+
+    public bool TryRenameCurrentMaterial(string name)
+    {
+        if (_authoringSession?.Document.Material is not { } material ||
+            string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        var renamed = CloneLook(material, material.MaterialId, name.Trim());
+        RememberLook(renamed);
+        LoadDocument(AssetStudioDocument.CreateMaterial(renamed));
+        _feedback.SetStatus($"Look named · {renamed.DisplayName}");
+        return true;
+    }
+
+    public bool TrySetCurrentMaterialId(string materialId)
+    {
+        if (_authoringSession?.Document.Material is not { } material ||
+            string.IsNullOrWhiteSpace(materialId))
+        {
+            return false;
+        }
+
+        var renamed = CloneLook(material, materialId.Trim(), material.DisplayName);
+        RememberLook(renamed);
+        LoadDocument(AssetStudioDocument.CreateMaterial(renamed));
+        _feedback.SetStatus($"Look id · {renamed.MaterialId}");
+        return true;
+    }
+
+    public bool TryDuplicateCurrentMaterial()
+    {
+        if (_authoringSession?.Document.Material is not { } material)
+        {
+            return false;
+        }
+
+        var copy = CloneLook(
+            material,
+            "look." + Guid.NewGuid().ToString("N")[..8],
+            material.DisplayName + " copy",
+            material.Tags.Contains("coating", StringComparer.OrdinalIgnoreCase)
+                ? material.Tags
+                : ["material"]);
+        RememberLook(copy);
+        SetMaterial(copy);
+        _feedback.SetStatus($"Created look · {copy.DisplayName}");
+        return true;
+    }
+
+    private void RememberLook(MaterialGraph graph, bool refreshBrowser = true)
+    {
+        var exists = _materials.Materials.Any(
+            candidate => string.Equals(
+                candidate.MaterialId,
+                graph.MaterialId,
+                StringComparison.OrdinalIgnoreCase));
+        _materials = exists
+            ? new MaterialCatalog(
+                _materials.Materials.Select(
+                    candidate => string.Equals(
+                        candidate.MaterialId,
+                        graph.MaterialId,
+                        StringComparison.OrdinalIgnoreCase)
+                        ? graph
+                        : candidate))
+            : _materials.Add(graph);
+        _catalog = new AssetStudioCatalog(
+            _catalog.Nodes,
+            _materials,
+            _catalog.Assets);
+        if (!refreshBrowser)
+        {
+            return;
+        }
+
+        _syncingBrowserSelection = true;
+        try
+        {
+            _browser.SetCatalogs(
+                _catalog.Nodes,
+                _materials,
+                _presets,
+                []);
+            _browser.SetScope("Looks");
+            _browser.SelectEntry(graph.MaterialId);
+        }
+        finally
+        {
+            _syncingBrowserSelection = false;
+        }
+    }
+
+    private static MaterialGraph CloneLook(
+        MaterialGraph source,
+        string materialId,
+        string displayName,
+        IEnumerable<string>? tags = null) =>
+        new(
+            materialId,
+            displayName,
+            source.Recipe,
+            source.Channels,
+            source.Parameters,
+            source.Layers,
+            tags ?? source.Tags,
+            source.ModuleVersion,
+            source.Dependencies);
 
     private void OnMaterialResetRequested(object? sender, string parameterId)
     {
@@ -708,6 +954,11 @@ public sealed class AssetStudioEditorSurface : UserControl
                 parameter.DefaultValue);
         if (ApplyAuthoringResult(result))
         {
+            if (_authoringSession?.Document.Material is { } edited)
+            {
+                RememberLook(edited, refreshBrowser: false);
+            }
+
             _feedback.SetStatus($"Material control reset · {parameterId}");
         }
     }
@@ -822,6 +1073,25 @@ public sealed class AssetStudioEditorSurface : UserControl
         _authoringSession = result.Session;
         ProjectDocument(_authoringSession.Document);
         return true;
+    }
+
+    private Control CreateGraphPage()
+    {
+        var page = new DockPanel();
+        DockPanel.SetDock(_nodeInspector, Dock.Bottom);
+        _nodeInspector.MaxHeight = 220;
+        page.Children.Add(_nodeInspector);
+        page.Children.Add(_graph);
+        return page;
+    }
+
+    private static string FormatLayerItem(MaterialLayer layer)
+    {
+        var finish = layer.Finish is { } value
+            ? $" · roughness {value.Roughness:0.##} · coat {value.Clearcoat:0.##}"
+            : string.Empty;
+        var mute = layer.Muted ? " · muted" : string.Empty;
+        return $"{layer.Kind} · {layer.Name} · weight {layer.Weight:0.##}{mute}{finish}";
     }
 
     private static Control CreateContextPage(params Control[] controls)

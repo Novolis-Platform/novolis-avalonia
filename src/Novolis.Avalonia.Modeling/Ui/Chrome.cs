@@ -2,30 +2,34 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Novolis.Agent.Core;
-using Novolis.Agent.Surface;
-using Novolis.Avalonia.Modeling.Session;
-using Novolis.Modeling;
+using Novolis.Avalonia.GraphicalProfile;
+using Profile = Novolis.Avalonia.GraphicalProfile.GraphicalProfile;
 
 namespace Novolis.Avalonia.Modeling.Ui;
 
 internal static class Chrome
 {
-    public static Button Btn(string label, Action onClick) => MakeBtn(label, onClick, Color.FromRgb(32, 48, 62));
+    public static Button Btn(string label, Action onClick) => MakeBtn(label, onClick, primary: false);
 
-    public static Button PrimaryBtn(string label, Action onClick) =>
-        MakeBtn(label, onClick, Color.FromRgb(28, 72, 78));
+    public static Button PrimaryBtn(string label, Action onClick) => MakeBtn(label, onClick, primary: true);
 
-    private static Button MakeBtn(string label, Action onClick, Color background)
+    private static Button MakeBtn(string label, Action onClick, bool primary)
     {
         var b = new Button
         {
             Content = label,
             Padding = new Thickness(8, 4),
-            Background = new SolidColorBrush(background),
-            Foreground = Brushes.WhiteSmoke,
             FontSize = 12,
         };
+        GraphicalProfileBinding.Bind(
+            b,
+            Button.BackgroundProperty,
+            primary ? Profile.AccentFillResourceKey : Profile.RaisedResourceKey);
+        GraphicalProfileBinding.Bind(
+            b,
+            Button.ForegroundProperty,
+            primary ? Profile.OnAccentFillResourceKey : Profile.TextResourceKey);
+        GraphicalProfileBinding.Bind(b, Button.BorderBrushProperty, Profile.BorderResourceKey);
         b.Click += (_, _) => onClick();
         return b;
     }
@@ -49,12 +53,20 @@ internal static class Chrome
             body.Children.Add(child);
         }
 
-        return new Border
+        var caption = new TextBlock
         {
-            BorderBrush = new SolidColorBrush(Color.FromRgb(48, 68, 84)),
+            Text = title.ToUpperInvariant(),
+            FontSize = 9,
+            LetterSpacing = 0.6,
+            FontWeight = FontWeight.SemiBold,
+            Opacity = 0.72,
+        };
+        GraphicalProfileBinding.Bind(caption, TextBlock.ForegroundProperty, Profile.MutedResourceKey);
+
+        var group = new Border
+        {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(3),
-            Background = new SolidColorBrush(Color.FromArgb(40, 18, 28, 36)),
             Margin = new Thickness(4, 3),
             Padding = new Thickness(8, 4, 8, 5),
             Child = new StackPanel
@@ -62,33 +74,36 @@ internal static class Chrome
                 Spacing = 3,
                 Children =
                 {
-                    new TextBlock
-                    {
-                        Text = title.ToUpperInvariant(),
-                        FontSize = 9,
-                        LetterSpacing = 0.6,
-                        FontWeight = FontWeight.SemiBold,
-                        Opacity = 0.72,
-                        Foreground = new SolidColorBrush(Color.FromRgb(160, 190, 200)),
-                    },
+                    caption,
                     body,
                 },
             },
         };
+        GraphicalProfileBinding.Bind(group, Border.BorderBrushProperty, Profile.BorderResourceKey);
+        GraphicalProfileBinding.Bind(group, Border.BackgroundProperty, Profile.SurfaceResourceKey);
+        return group;
     }
 
-    public static Border Sep() => new()
+    public static Border Sep()
     {
-        Width = 1,
-        Background = new SolidColorBrush(Color.FromRgb(60, 80, 100)),
-        Margin = new Thickness(4, 2),
-    };
+        var sep = new Border
+        {
+            Width = 1,
+            Margin = new Thickness(4, 2),
+        };
+        GraphicalProfileBinding.Bind(sep, Border.BackgroundProperty, Profile.BorderResourceKey);
+        return sep;
+    }
 
-    public static TextBlock Label(string text) => new()
+    public static TextBlock Label(string text)
     {
-        Text = text,
-        FontSize = 12,
-        TextWrapping = TextWrapping.Wrap,
-        Foreground = Brushes.WhiteSmoke,
-    };
+        var label = new TextBlock
+        {
+            Text = text,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        GraphicalProfileBinding.Bind(label, TextBlock.ForegroundProperty, Profile.TextResourceKey);
+        return label;
+    }
 }

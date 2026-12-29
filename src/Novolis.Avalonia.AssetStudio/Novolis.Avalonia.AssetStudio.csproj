@@ -30,8 +30,11 @@
     <LibraryReference Include="Novolis.Rendering.Materials" />
     <LibraryReference Include="Novolis.Math.Arrays" />
     <LibraryReference Include="Novolis.Math.Geometry" />
+    <LibraryReference Include="Novolis.Raylib.Scene" />
+    <LibraryReference Include="Novolis.Raylib.Runtime" />
     <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />
     <ProjectReference Include="..\Novolis.Avalonia.Layout\Novolis.Avalonia.Layout.csproj" />
     <ProjectReference Include="..\Novolis.Avalonia.Studio\Novolis.Avalonia.Studio.csproj" />
+    <LibraryReference Include="Novolis.Avalonia.Agent" />
   </ItemGroup>
 </Project>

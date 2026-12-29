@@ -4,6 +4,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Novolis.Agent.Core;
 using Novolis.Agent.Surface;
+using Novolis.Avalonia.GraphicalProfile;
+using Profile = Novolis.Avalonia.GraphicalProfile.GraphicalProfile;
 using Novolis.Avalonia.Modeling.Session;
 using Novolis.Modeling;
 
@@ -26,7 +28,10 @@ public sealed class SceneChromeShell : UserControl
     private SceneEditMode _lastMode = (SceneEditMode)(-1);
     private bool _stagePreview;
 
-    public SceneChromeShell(SceneEditorSurface surface, string? dumpsDirectoryTooltip = null)
+    public SceneChromeShell(
+        SceneEditorSurface surface,
+        string? dumpsDirectoryTooltip = null,
+        Control? hostTools = null)
     {
         _surface = surface ?? throw new ArgumentNullException(nameof(surface));
         _session = surface.Session;
@@ -43,12 +48,18 @@ public sealed class SceneChromeShell : UserControl
             Margin = new Thickness(2, 0, 2, 2),
         };
 
-        var row1 = BuildRow(
+        var row1Children = new List<Control>
+        {
             Chrome.Group("File", BuildFileCluster(dumpsDirectoryTooltip)),
             Chrome.Group("Edit", surface.EditModeBar),
             Chrome.Group("Display", surface.DisplayModeBar),
             Chrome.Group("Render", surface.RenderTools),
-            Chrome.Group("Transform", surface.TransformHud));
+            Chrome.Group("Transform", surface.TransformHud),
+        };
+        if (hostTools is not null)
+            row1Children.Add(Chrome.Group("Scene", hostTools));
+
+        var row1 = BuildRow([.. row1Children]);
 
         _row2 = new ScrollViewer
         {
@@ -67,6 +78,7 @@ public sealed class SceneChromeShell : UserControl
             },
         };
 
+        GraphicalProfileBinding.Bind(this, BackgroundProperty, Profile.SurfaceResourceKey);
         _session.DocumentChanged += RefreshContext;
         RefreshContext();
     }
@@ -96,10 +108,10 @@ public sealed class SceneChromeShell : UserControl
         {
             Header = "▾",
             FontSize = 12,
-            Foreground = Brushes.WhiteSmoke,
-            Background = new SolidColorBrush(Color.FromRgb(28, 72, 78)),
             Padding = new Thickness(6, 4),
         };
+        GraphicalProfileBinding.Bind(dumpRoot, MenuItem.ForegroundProperty, Profile.OnAccentFillResourceKey);
+        GraphicalProfileBinding.Bind(dumpRoot, MenuItem.BackgroundProperty, Profile.AccentFillResourceKey);
         ToolTip.SetTip(dumpRoot, "Dump a single artifact type (folder picker).");
 
         void AddDump(string header, string actionId)
@@ -181,10 +193,14 @@ public sealed class SceneChromeShell : UserControl
         return row;
     }
 
-    private static Border RowBorder(Control child) => new()
+    private static Border RowBorder(Control child)
     {
-        BorderBrush = new SolidColorBrush(Color.FromRgb(40, 60, 75)),
-        BorderThickness = new Thickness(0, 0, 0, 1),
-        Child = child,
-    };
+        var border = new Border
+        {
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = child,
+        };
+        GraphicalProfileBinding.Bind(border, Border.BorderBrushProperty, Profile.BorderResourceKey);
+        return border;
+    }
 }

@@ -19,12 +19,12 @@ public sealed class SceneEditorSurface : UserControl
         SceneViewportBackendKind backend = SceneViewportBackendKind.OpenGl)
     {
         _session = session ?? new SceneSessionService();
-        ObjectManager = new ObjectManagerControl(_session) { Width = 260 };
+        ObjectManager = new ObjectManagerControl(_session) { Width = 320 };
         Viewport = new SceneViewportControl(_session, backend);
-        Properties = new PropertyInspectorControl(_session) { Width = 280 };
+        Properties = new PropertyInspectorControl(_session) { Width = 320 };
         Properties.ViewportCamera = Viewport.Camera;
         EditModeBar = new SceneEditModeBar(_session);
-        DisplayModeBar = new SceneDisplayModeBar(_session);
+        DisplayModeBar = new SceneDisplayModeBar(_session, shaded => SetShadedPreview(shaded));
         PrimitivePalette = new PrimitivePalette(_session);
         GeneratorTools = new GeneratorToolStrip(_session);
         MeshEditTools = new MeshEditToolStrip(_session);
@@ -119,9 +119,9 @@ public sealed class SceneEditorSurface : UserControl
     public SceneChromeShell? Chrome { get; private set; }
 
     /// <summary>Builds the shared two-row chrome (call once per surface — reparents tool strips).</summary>
-    public SceneChromeShell CreateChrome(string? dumpsDirectoryTooltip = null)
+    public SceneChromeShell CreateChrome(string? dumpsDirectoryTooltip = null, Control? hostTools = null)
     {
-        Chrome = new SceneChromeShell(this, dumpsDirectoryTooltip);
+        Chrome = new SceneChromeShell(this, dumpsDirectoryTooltip, hostTools);
         return Chrome;
     }
 
@@ -130,7 +130,8 @@ public sealed class SceneEditorSurface : UserControl
     public void SetShadedPreview(bool shaded)
     {
         Viewport.SetShadedPreview(shaded);
-        Chrome?.SetStagePreview(shaded);
+        StatusBar.SetShadedPreview(shaded);
+        MeshAttributes.SetShadedPreview(shaded);
     }
 
     /// <summary>Hosts that dock chrome themselves must call this (AttachedToVisualTree will not fire on an unused surface).</summary>
@@ -151,20 +152,20 @@ public sealed class SceneEditorSurface : UserControl
     {
         var right = new DockPanel
         {
-            Width = 300,
+            Width = 340,
             Children =
             {
                 new ScrollViewer
                 {
                     Content = new StackPanel
                     {
-                        Children = { MeshAttributes, ModifierStack, Properties },
+                        Children = { Properties, MeshAttributes, ModifierStack },
                     },
                 },
             },
         };
 
-        var split = new Grid { ColumnDefinitions = new ColumnDefinitions("260,*,300") };
+        var split = new Grid { ColumnDefinitions = new ColumnDefinitions("260,*,340") };
         Grid.SetColumn(ObjectManager, 0);
         Grid.SetColumn(Viewport, 1);
         Grid.SetColumn(right, 2);

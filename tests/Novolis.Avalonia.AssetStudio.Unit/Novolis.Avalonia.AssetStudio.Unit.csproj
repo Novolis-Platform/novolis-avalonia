@@ -9,5 +9,8 @@
     <ProjectReference Include="..\..\src\Novolis.Avalonia.AssetStudio\Novolis.Avalonia.AssetStudio.csproj" />
     <LibraryReference Include="Novolis.Visual.Definitions" />
     <LibraryReference Include="Novolis.Visual.Compile" />
+    <LibraryReference Include="Novolis.Visual.Materials" />
+    <LibraryReference Include="Novolis.AssetStudio.Authoring" />
+    <LibraryReference Include="Novolis.Raylib.Scene" />
   </ItemGroup>
 </Project>

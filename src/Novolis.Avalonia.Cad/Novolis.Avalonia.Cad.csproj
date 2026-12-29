@@ -31,6 +31,7 @@
     <LibraryReference Include="Novolis.Silk.Capture" />
   </ItemGroup>
   <ItemGroup>
+    <LibraryReference Include="Novolis.Avalonia.GraphicalProfile" />
     <ProjectReference Include="..\Novolis.Avalonia.Raylib\Novolis.Avalonia.Raylib.csproj" />
     <ProjectReference Include="..\Novolis.Avalonia.Studio\Novolis.Avalonia.Studio.csproj" />
   </ItemGroup>

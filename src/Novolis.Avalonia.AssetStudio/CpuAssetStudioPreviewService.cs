@@ -48,7 +48,7 @@ public sealed class CpuAssetStudioPreviewService : IAssetStudioPreviewService
             "cpu-pathtrace",
             width: 480,
             height: 360,
-            shape: document.Asset is null ? "Material Sphere" : "Selected Asset",
+            shape: "Material Sphere",
             camera: "default-camera",
             quality: "preview",
             slotMaterialFingerprints: document.Asset?.MaterialSlots

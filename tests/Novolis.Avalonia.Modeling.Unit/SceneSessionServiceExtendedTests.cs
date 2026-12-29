@@ -120,6 +120,49 @@ public sealed class SceneSessionServiceExtendedTests
     }
 
     [Test]
+    public async Task SetKeyframe_And_SetTime_EvaluatePosition()
+    {
+        var session = new SceneSessionService(SceneDocument.CreateEmpty());
+        var mesh = session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.AddMesh,
+            Primitive = "box",
+            Name = "Crate",
+        });
+        await Assert.That(mesh.Ok).IsTrue();
+        var node = session.Document.Nodes.OfType<MeshNode>().First(m => m.Name == "Crate");
+
+        await Assert.That(session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetKeyframe,
+            NodeId = node.Id.ToString(),
+            Distance = 0f,
+            X = 0f,
+            Y = 0f,
+            Z = 0f,
+        }.With("channel", "position")).Ok).IsTrue();
+        await Assert.That(session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetKeyframe,
+            NodeId = node.Id.ToString(),
+            Distance = 2f,
+            X = 4f,
+            Y = 0f,
+            Z = 0f,
+        }.With("channel", "position")).Ok).IsTrue();
+
+        await Assert.That(session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetTime,
+            Distance = 1f,
+        }).Ok).IsTrue();
+        await Assert.That(node.Transform.Position[0]).IsEqualTo(2f);
+        await Assert.That(session.Document.Duration).IsEqualTo(2f);
+        await Assert.That(session.Document.Tracks).IsNotNull();
+        await Assert.That(session.Document.Tracks!.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task DumpActions_RaiseHostEvents()
     {
         var session = new SceneSessionService(SceneDocument.CreateEmpty());

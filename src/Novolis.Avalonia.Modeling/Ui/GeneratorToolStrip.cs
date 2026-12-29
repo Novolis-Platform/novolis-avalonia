@@ -33,5 +33,27 @@ public sealed class GeneratorToolStrip : StackPanel
             ActionId = SceneSessionActionIds.AddBoole,
             BooleanKind = "difference",
         })));
+        Children.Add(Chrome.Btn("Effector", () => session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.AddEffector,
+        })));
+        Children.Add(Chrome.Btn("Random", () => session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.AddEffector,
+            Params = { ["effectorKind"] = "random" },
+        })));
+        Children.Add(Chrome.Btn("Step", () => session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.AddEffector,
+            Params = { ["effectorKind"] = "step" },
+        })));
+        Children.Add(Chrome.Btn("Spline", () => session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.AddSpline,
+        })));
+        Children.Add(Chrome.Btn("Follow", () => session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetFollow,
+        })));
     }
 }

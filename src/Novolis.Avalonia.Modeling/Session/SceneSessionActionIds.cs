@@ -15,6 +15,12 @@ public static class SceneSessionActionIds
     public const string SetSceneProps = "setsceneprops";
     public const string Select = "select";
     public const string Delete = "delete";
+    public const string SetVisible = "setvisible";
+    public const string Rename = "rename";
+    public const string Reparent = "reparent";
+    public const string Isolate = "isolate";
+    public const string ShowAll = "showall";
+    public const string AddGroup = "addgroup";
     public const string Fit = "fit";
     public const string AddLight = "addlight";
     public const string AddCamera = "addcamera";
@@ -26,6 +32,8 @@ public static class SceneSessionActionIds
     public const string AddModifier = "addmodifier";
     public const string SetLight = "setlight";
     public const string SetTransform = "settransform";
+    public const string SetKeyframe = "setkeyframe";
+    public const string SetTime = "settime";
     public const string SetActiveCamera = "setactivecamera";
     public const string MatchViewport = "matchviewport";
     public const string SetMeshMaterial = "setmeshmaterial";
@@ -44,4 +52,10 @@ public static class SceneSessionActionIds
     public const string DumpScene = "dumpscene";
     public const string DumpMesh = "dumpmesh";
     public const string DumpWindow = "dumpwindow";
+    public const string AddEffector = "addeffector";
+    public const string SetEffector = "seteffector";
+    public const string AddSpline = "addspline";
+    public const string SetSpline = "setspline";
+    public const string SetFollow = "setfollow";
+    public const string ExportVideo = "exportvideo";
 }

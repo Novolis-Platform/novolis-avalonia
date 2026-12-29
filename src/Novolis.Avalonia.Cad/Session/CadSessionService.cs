@@ -409,6 +409,8 @@ public sealed class CadSessionService : ICadSession
     private CadCommandResultDto Save(CadCommandDto command)
     {
         var path = string.IsNullOrWhiteSpace(command.Path) ? _document.DocumentPath : command.Path!;
+        if (string.IsNullOrWhiteSpace(path))
+            return Fail(CadSessionActionIds.Save, "path required / missing.", "badPath");
         _document.SaveTo(path);
         _settings.Save();
         return Ok(CadSessionActionIds.Save, $"Saved {Path.GetFileName(path)}.");
@@ -1106,7 +1108,7 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.Undo, "Undo", _bus.CanUndo, _bus.CanUndo ? null : "Nothing to undo"),
         A(CadSessionActionIds.Redo, "Redo", _bus.CanRedo, _bus.CanRedo ? null : "Nothing to redo"),
         A(CadSessionActionIds.DeleteSelection, "Delete selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.Select, "Select entity", true),
         A(CadSessionActionIds.Fit, "Fit", true),
         A(CadSessionActionIds.SetTool, "Set tool", true),
@@ -1169,7 +1171,7 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.AddMannequin, "Add mannequin", true),
         A(CadSessionActionIds.PoseMannequin, "Pose mannequin", true),
         A(CadSessionActionIds.RigMannequin, "Rig mannequin", true),
-        A(CadSessionActionIds.IsolateSubgraph, "Isolate subgraph", _document.SelectedId is not null, "Select a subgraph"),
+        A(CadSessionActionIds.IsolateSubgraph, "Isolate subgraph", _document.SelectedId is not null || _document.SelectedGroupIds.Count > 0, "Select a subgraph"),
         A(CadSessionActionIds.IsolateSpace, "Isolate space",
             !string.IsNullOrWhiteSpace(_document.SelectedSpaceName),
             "Select a space or a member of a named space"),
@@ -1183,21 +1185,21 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.LeaveWorkingSet, "Leave working set", _document.InWorkingSet, "No working set"),
         A(CadSessionActionIds.IncludeSupport, "Include support", _document.InWorkingSet, "No working set"),
         A(CadSessionActionIds.FrameSelection, "Frame selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.Rename, "Rename selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.Hide, "Hide selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.Show, "Show selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.SetLayer, "Set layer on selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.SetTags, "Set tags on selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.SetSpace, "Set space on selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.SetLevel, "Set level on selection",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.SetPose, "Set placement of selection",
             _document.SelectedId is not null, "Nothing selected"),
         A(CadSessionActionIds.SetCylinderNormal, "Set cylinder axis",
@@ -1205,7 +1207,7 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.SetStandardView, "Set standard view (iso|top|bottom|front|back|left|right)", true),
         A(CadSessionActionIds.SetDisplayMode, "Set Draft 3D display (wire|hidden|shaded|shadededges)", true),
         A(CadSessionActionIds.Measure, "Measure selection size or center distance",
-            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.ExportStl, "Export STL", true),
         A(CadSessionActionIds.ExportObj, "Export OBJ", true),
         A(CadSessionActionIds.ExportStep, "Export STEP", true),

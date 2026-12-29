@@ -35,36 +35,125 @@ public static class WireSceneLineBuilder
         foreach (var cam in session.Evaluator.Cache.Cameras)
             AppendCameraGizmo(dst, cam, session.Document.SelectionId == cam.Source.Id);
 
-        AppendSelectionAxes(dst, session);
+        AppendSplines(dst, session);
+        AppendSelectionAxes(dst, session, SelectionAxisLength(session));
     }
 
-    private static void AppendSelectionAxes(List<WireSegment> dst, SceneSessionService session)
+    /// <summary>Appends visible spline polylines.</summary>
+    public static void AppendSplines(List<WireSegment> dst, SceneSessionService session)
+    {
+        foreach (var spline in session.Document.Nodes.OfType<SplineNode>())
+        {
+            if (!session.Document.IsEffectivelyVisible(spline))
+                continue;
+            var world = SplineWorld(session.Document, spline);
+            var points = SceneSpline.WorldPoints(spline, world);
+            if (points.Count < 2)
+                continue;
+            var selected = session.Document.SelectionId == spline.Id;
+            byte r = selected ? (byte)255 : (byte)80;
+            byte g = selected ? (byte)210 : (byte)190;
+            byte b = selected ? (byte)70 : (byte)255;
+            var last = spline.Closed ? points.Count : points.Count - 1;
+            for (var i = 0; i < last; i++)
+                Add(dst, points[i], points[(i + 1) % points.Count], r, g, b);
+        }
+    }
+
+    private static Matrix4x4 SplineWorld(SceneDocument document, SceneNode node)
+    {
+        var world = node.Transform.ToMatrix();
+        var current = node.ParentId is { } parentId ? document.Find(parentId) : null;
+        while (current is not null)
+        {
+            world *= current.Transform.ToMatrix();
+            current = current.ParentId is { } nextId ? document.Find(nextId) : null;
+        }
+
+        return world;
+    }
+
+    private static float SelectionAxisLength(SceneSessionService session)
     {
         if (session.Document.SelectionId is not { } sid)
-            return;
+            return 1.6f;
 
-        Vector3? origin = null;
-        var mesh = session.Evaluator.Cache.EvaluatedMeshes.FirstOrDefault(m => m.SourceId == sid);
-        if (mesh is not null && mesh.Vertices.Length > 0)
+        var min = new Vector3(float.MaxValue);
+        var max = new Vector3(float.MinValue);
+        var any = false;
+        foreach (var mesh in session.Evaluator.Cache.EvaluatedMeshes)
         {
-            var sum = Vector3.Zero;
+            if (mesh.Vertices.Length == 0)
+                continue;
+            var under = mesh.SourceId == sid;
+            if (!under)
+            {
+                var current = session.Document.Find(mesh.SourceId);
+                while (current is not null)
+                {
+                    if (current.Id == sid)
+                    {
+                        under = true;
+                        break;
+                    }
+
+                    current = current.ParentId is { } parentId ? session.Document.Find(parentId) : null;
+                }
+            }
+
+            if (!under)
+                continue;
             foreach (var v in mesh.Vertices)
-                sum += Vector3.Transform(v, mesh.World);
-            origin = sum / mesh.Vertices.Length;
-        }
-        else if (session.Document.Find(sid) is { } node)
-        {
-            origin = node.Transform.PositionV;
+            {
+                var p = Vector3.Transform(v, mesh.World);
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+                any = true;
+            }
         }
 
-        if (origin is null)
+        return any ? MathF.Max(1.2f, Vector3.Distance(min, max) * 0.45f) : 1.6f;
+    }
+
+    /// <summary>Appends the RGB move axes for the current selection.</summary>
+    public static void AppendSelectionAxes(
+        List<WireSegment> dst,
+        SceneSessionService session,
+        float length = 1.6f,
+        SceneGizmoAxis highlight = SceneGizmoAxis.None)
+    {
+        if (!SceneGizmo.TryGetOrigin(session, out var origin))
             return;
 
-        var o = origin.Value;
-        const float len = 1.2f;
-        Add(dst, o, o + Vector3.UnitX * len, 220, 70, 70);
-        Add(dst, o, o + Vector3.UnitY * len, 70, 200, 90);
-        Add(dst, o, o + Vector3.UnitZ * len, 70, 120, 220);
+        AddAxis(dst, origin, Vector3.UnitX, length, highlight == SceneGizmoAxis.X, 220, 70, 70);
+        AddAxis(dst, origin, Vector3.UnitY, length, highlight == SceneGizmoAxis.Y, 70, 200, 90);
+        AddAxis(dst, origin, Vector3.UnitZ, length, highlight == SceneGizmoAxis.Z, 70, 120, 220);
+    }
+
+    private static void AddAxis(
+        List<WireSegment> dst,
+        Vector3 origin,
+        Vector3 axis,
+        float length,
+        bool highlight,
+        byte r,
+        byte g,
+        byte b)
+    {
+        if (highlight)
+        {
+            r = 255;
+            g = 230;
+            b = 80;
+        }
+
+        Add(dst, origin, origin + axis * length, r, g, b);
+        var tip = origin + axis * length;
+        var side = axis == Vector3.UnitY ? Vector3.UnitX : Vector3.UnitY;
+        var other = Vector3.Normalize(Vector3.Cross(axis, side));
+        var head = length * 0.12f;
+        Add(dst, tip, tip - axis * head + other * head * 0.45f, r, g, b);
+        Add(dst, tip, tip - axis * head - other * head * 0.45f, r, g, b);
     }
 
     private static void AppendMeshEdges(List<WireSegment> dst, EvaluatedMesh mesh, byte r, byte g, byte b)

@@ -178,9 +178,7 @@ public sealed class CadEditorSurface : Panel
 
     public void FrameSelection()
     {
-        var ids = Session.SelectedIds.Count > 0
-            ? Session.SelectedIds
-            : Session.SelectedId is { } id ? [id] : [];
+        var ids = Session.FrameIds;
         if (ids.Count == 0)
         {
             Fit();

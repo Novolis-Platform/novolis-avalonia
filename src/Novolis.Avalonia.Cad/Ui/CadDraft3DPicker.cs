@@ -17,6 +17,9 @@ internal sealed class CadDraft3DPicker
     private int _stamp = int.MinValue;
     private float? _clipY;
     private bool _includeVolumes;
+    private int _visibilityStamp;
+
+    internal int CachedMeshCount => _meshes.Count;
 
     internal CadEntity? Hit(
         CadDocument document,
@@ -36,9 +39,11 @@ internal sealed class CadDraft3DPicker
         if (size.Width < 1 || size.Height < 1)
             return null;
 
-        EnsureMeshes(document, clipY, includeVolumes);
+        bool Shown(CadEntity entity) => entity.Visible && visible(entity);
+        EnsureMeshes(document, Shown, clipY, includeVolumes);
+        var meshes = _meshes;
         var ray = BuildRay(eye, target, fieldOfViewDegrees, size, screen);
-        var face = MeshPicker.Pick(_meshes, ray, SceneEditMode.Object, maxDistance: 2000f);
+        var face = MeshPicker.Pick(meshes, ray, SceneEditMode.Object, maxDistance: 2000f);
         if (face is { } hit
             && _entities.TryGetValue(hit.SourceId, out var solid)
             && visible(solid))
@@ -49,6 +54,8 @@ internal sealed class CadDraft3DPicker
         foreach (var entity in document.Entities)
         {
             if (!visible(entity))
+                continue;
+            if (CadMeshPreview.SkipDefaultShade(document, entity, Shown))
                 continue;
             var dist = EdgeOrCurveDistance(entity, screen, vp, size, includeVolumes);
             if (dist < bestDist)
@@ -67,10 +74,26 @@ internal sealed class CadDraft3DPicker
         _evaluator.Invalidate();
     }
 
-    private void EnsureMeshes(CadDocument document, float? clipY, bool includeVolumes)
+    internal void Prepare(
+        CadDocument document,
+        Func<CadEntity, bool> visible,
+        float? clipY = null,
+        bool includeVolumes = false)
+    {
+        bool Shown(CadEntity entity) => entity.Visible && visible(entity);
+        EnsureMeshes(document, Shown, clipY, includeVolumes);
+    }
+
+    private void EnsureMeshes(
+        CadDocument document,
+        Func<CadEntity, bool> shown,
+        float? clipY,
+        bool includeVolumes)
     {
         var stamp = CadDocumentStamp.Compute(document);
+        var visibilityStamp = VisibilityStamp(document, shown);
         if (stamp == _stamp
+            && visibilityStamp == _visibilityStamp
             && Nullable.Equals(_clipY, clipY)
             && _includeVolumes == includeVolumes)
             return;
@@ -78,6 +101,7 @@ internal sealed class CadDraft3DPicker
         _meshes.Clear();
         _entities.Clear();
         _stamp = stamp;
+        _visibilityStamp = visibilityStamp;
         _clipY = clipY;
         _includeVolumes = includeVolumes;
 
@@ -85,9 +109,11 @@ internal sealed class CadDraft3DPicker
         var consumed = CadConsumedOperands.Collect(document);
         foreach (var entity in document.Entities)
         {
-            if (consumed.Contains(entity.Id))
+            if (!shown(entity) || consumed.Contains(entity.Id))
                 continue;
             if (!includeVolumes && SkipVolume(entity.Kind))
+                continue;
+            if (CadMeshPreview.SkipDefaultShade(document, entity, shown))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;
@@ -185,10 +211,19 @@ internal sealed class CadDraft3DPicker
         return mesh is not null;
     }
 
-    private static bool SkipVolume(string kind) =>
-        kind.Equals("space", StringComparison.OrdinalIgnoreCase)
-        || kind.Equals("reference", StringComparison.OrdinalIgnoreCase)
-        || kind.Equals("pressureVolume", StringComparison.OrdinalIgnoreCase);
+    private static bool SkipVolume(string kind) => CadMeshPreview.IsPreviewVolume(kind);
+
+    private static int VisibilityStamp(CadDocument document, Func<CadEntity, bool> shown)
+    {
+        var hash = new HashCode();
+        foreach (var entity in document.Entities)
+        {
+            hash.Add(entity.Id);
+            hash.Add(shown(entity));
+        }
+
+        return hash.ToHashCode();
+    }
 
     private static bool TryClip(EditableMesh mesh, float? clipY, out EditableMesh clipped)
     {

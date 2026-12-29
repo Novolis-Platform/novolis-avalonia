@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -26,7 +27,17 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
     private readonly ComboBox _target;
     private AssetRecipe? _asset;
     private AssetInstance? _assetInstance;
+    private VisualIR? _compilation;
     private int _renderVersion;
+    private float _yaw = 0.72f;
+    private float _pitch = 0.38f;
+    private float _distance = 2.55f;
+    private Point? _drag;
+    private Bitmap? _bitmap;
+    private string? _lastPreviewKey;
+    private bool _renderRunning;
+    private VisualIR? _pendingCompilation;
+    private string? _pendingKey;
 
     public AssetStudioMaterialPreviewPanel()
         : base(
@@ -38,9 +49,22 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
         _image = image;
         _shape = shape;
         _target = target;
+        _image.PointerPressed += OnPreviewPointerPressed;
+        _image.PointerMoved += OnPreviewPointerMoved;
+        _image.PointerReleased += OnPreviewPointerReleased;
+        _image.PointerWheelChanged += OnPreviewPointerWheel;
     }
 
     public ComboBox ShapeSelector => _shape;
+
+    public void PreferShape(string shape)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(shape);
+        if (_shape.Items.OfType<string>().Contains(shape))
+        {
+            _shape.SelectedItem = shape;
+        }
+    }
 
     public ComboBox TargetSelector => _target;
 
@@ -90,6 +114,7 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
             return;
         }
 
+        _compilation = compilation;
         if (compilation is null)
         {
             HidePreviewImage();
@@ -107,7 +132,7 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
 
     void ShowIdlePreviewPrompt()
     {
-        _summary.Text = "Select a material to preview it on a sphere, strip, or asset.";
+        _summary.Text = "Select a material to preview it on a sphere or coating-over-stock coupon.";
         HidePreviewImage();
     }
 
@@ -115,23 +140,19 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
     {
         _image.Source = null;
         _image.IsVisible = false;
+        _bitmap?.Dispose();
+        _bitmap = null;
+        _lastPreviewKey = null;
     }
 
     string BuildPreviewSummary(MaterialGraph? graph, VisualIR? compilation)
     {
-        var channels = graph is null || graph.Channels.Length == 0
-            ? "no bound channels"
-            : string.Join(", ", graph.Channels.Select(channel => channel.Channel.ToString()));
-        var target = _target.SelectedItem?.ToString() ?? "Path Trace";
+        var target = _target.SelectedItem?.ToString() ?? "Raylib";
         var compileStatus = DescribeCompileStatus(compilation);
+        var shape = _shape.SelectedItem?.ToString() ?? "Material Sphere";
         return _asset is { } asset
-            ? $"{asset.DisplayName} · {target} · {compileStatus}\n" +
-              $"Material slots: {asset.MaterialSlots.Length}\n" +
-              "Asset viewport: softbox path trace"
-            : $"{graph!.DisplayName} · {target} · {compileStatus}\n" +
-              $"Channels: {channels}\n" +
-              "Preview shape: " +
-              (_shape.SelectedItem?.ToString() ?? "Material Sphere");
+            ? $"{asset.DisplayName} · {shape} · {target} · {compileStatus}\nDrag to orbit · wheel to zoom"
+            : $"{graph!.DisplayName} · {shape} · {target} · {compileStatus}\nDrag to orbit · wheel to zoom";
     }
 
     static string DescribeCompileStatus(VisualIR? compilation) =>
@@ -145,8 +166,8 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
 
     bool IsSupportedPreviewTarget(out string target)
     {
-        target = _target.SelectedItem?.ToString() ?? "Path Trace";
-        return target is "CPU Reference" or "Path Trace" or "Deterministic Path Trace";
+        target = _target.SelectedItem?.ToString() ?? "Raylib";
+        return target is "Raylib" or "CPU Reference" or "Path Trace" or "Deterministic Path Trace";
     }
 
     void AppendUnsupportedTargetMessage() =>
@@ -170,23 +191,105 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
 
     void SchedulePreviewRender(VisualIR compilation)
     {
+        var key = PreviewKey(compilation);
+        if (key == _lastPreviewKey && _image.IsVisible && !_renderRunning)
+        {
+            return;
+        }
+
+        _pendingCompilation = compilation;
+        _pendingKey = key;
+        if (_renderRunning)
+        {
+            return;
+        }
+
+        StartPreviewRender();
+    }
+
+    void StartPreviewRender()
+    {
+        if (_pendingCompilation is not { } compilation)
+        {
+            return;
+        }
+
+        _renderRunning = true;
         var version = ++_renderVersion;
-        _summary.Text += "\nRendering path-trace preview…";
+        var target = _target.SelectedItem?.ToString() ?? "Raylib";
+        if (!(_summary.Text ?? string.Empty).Contains("Rendering ", StringComparison.Ordinal))
+        {
+            _summary.Text += target == "Raylib"
+                ? "\nRendering Raylib preview…"
+                : "\nRendering path-trace preview…";
+        }
+
         var shape = _shape.SelectedItem?.ToString() ?? "Material Sphere";
         var assetSnapshot = _asset;
         var instanceSnapshot = _assetInstance;
-        _ = Task.Run(() => RunPreviewRender(compilation, shape, assetSnapshot, instanceSnapshot))
+        var yaw = _yaw;
+        var pitch = _pitch;
+        var distance = _distance;
+        _pendingCompilation = null;
+        _ = Task.Run(() => RunPreviewRender(
+                compilation,
+                shape,
+                target,
+                assetSnapshot,
+                instanceSnapshot,
+                yaw,
+                pitch,
+                distance))
             .ContinueWith(task => ApplyPreviewRenderResult(task, version), TaskScheduler.Default);
+    }
+
+    string PreviewKey(VisualIR compilation)
+    {
+        var shape = _shape.SelectedItem?.ToString() ?? "Material Sphere";
+        var target = _target.SelectedItem?.ToString() ?? "Raylib";
+        return string.Join(
+            '|',
+            compilation.Success,
+            compilation.IsValid,
+            compilation.Fingerprint,
+            shape,
+            target,
+            _yaw.ToString("0.###"),
+            _pitch.ToString("0.###"),
+            _distance.ToString("0.###"),
+            _asset?.AssetId ?? string.Empty);
     }
 
     object RunPreviewRender(
         VisualIR compilation,
         string shape,
+        string target,
         AssetRecipe? assetSnapshot,
-        AssetInstance? instanceSnapshot)
+        AssetInstance? instanceSnapshot,
+        float yaw,
+        float pitch,
+        float distance)
     {
         try
         {
+            if (target == "Raylib")
+            {
+                return assetSnapshot is null
+                    ? AssetStudioRaylibPreviewRenderer.Render(
+                        compilation,
+                        shape,
+                        width: 720,
+                        height: 540,
+                        yaw: yaw,
+                        pitch: pitch,
+                        distance: distance)
+                    : AssetStudioRaylibPreviewRenderer.RenderAsset(
+                        compilation,
+                        assetSnapshot,
+                        width: 640,
+                        height: 480);
+            }
+
             return assetSnapshot is null
                 ? AssetStudioActualPreviewRenderer.Render(compilation, shape, width: 480, height: 360)
                 : AssetStudioActualPreviewRenderer.RenderAsset(
@@ -202,33 +305,110 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
         }
     }
 
-    void ApplyPreviewRenderResult(Task<object> task, int version)
-    {
-        if (version != _renderVersion)
-            return;
+    void ApplyPreviewRenderResult(Task<object> task, int version) =>
         Dispatcher.UIThread.Post(() => CompletePreviewRender(task, version));
-    }
 
     void CompletePreviewRender(Task<object> task, int version)
     {
+        _renderRunning = false;
         if (version != _renderVersion)
+        {
+            if (_pendingCompilation is not null)
+            {
+                StartPreviewRender();
+            }
+
             return;
+        }
+
         if (task.Result is Exception exception)
         {
             HidePreviewImage();
             _summary.Text += $"\nThumbnail unavailable · {exception.GetBaseException().Message}";
+            if (_pendingCompilation is not null)
+            {
+                StartPreviewRender();
+            }
+
             return;
         }
 
         var png = (byte[])task.Result;
         using var stream = new MemoryStream(png, writable: false);
-        _image.Source = new Bitmap(stream);
+        var next = new Bitmap(stream);
+        var previous = _bitmap;
+        _bitmap = next;
+        _image.Source = next;
         _image.IsVisible = true;
+        previous?.Dispose();
+        if (_compilation is { Success: true } compilation)
+        {
+            _lastPreviewKey = PreviewKey(compilation);
+        }
         var lines = (_summary.Text ?? string.Empty)
             .Split('\n')
-            .Where(line => !line.StartsWith("Rendering path-trace preview", StringComparison.Ordinal))
+            .Where(line =>
+                !line.StartsWith("Rendering path-trace preview", StringComparison.Ordinal) &&
+                !line.StartsWith("Rendering Raylib preview", StringComparison.Ordinal))
             .ToArray();
-        _summary.Text = string.Join('\n', lines) + $"\nPreview ready · {png.Length} byte PNG";
+        _summary.Text = string.Join('\n', lines);
+        if (_pendingCompilation is { } pending && PreviewKey(pending) != _lastPreviewKey)
+        {
+            StartPreviewRender();
+        }
+        else
+        {
+            _pendingCompilation = null;
+            _pendingKey = null;
+        }
+    }
+
+    void OnPreviewPointerPressed(object? sender, PointerPressedEventArgs args)
+    {
+        _drag = args.GetPosition(_image);
+        args.Pointer.Capture(_image);
+    }
+
+    void OnPreviewPointerMoved(object? sender, PointerEventArgs args)
+    {
+        if (_drag is not { } start || _compilation is null)
+        {
+            return;
+        }
+
+        var point = args.GetPosition(_image);
+        var dx = (float)(point.X - start.X);
+        var dy = (float)(point.Y - start.Y);
+        if (System.Math.Abs(dx) < 1f && System.Math.Abs(dy) < 1f)
+        {
+            return;
+        }
+
+        _yaw += dx * 0.01f;
+        _pitch = System.Math.Clamp(_pitch + dy * 0.01f, -1.2f, 1.2f);
+        _drag = point;
+        SchedulePreviewRender(_compilation);
+    }
+
+    void OnPreviewPointerReleased(object? sender, PointerReleasedEventArgs args)
+    {
+        _drag = null;
+        args.Pointer.Capture(null);
+    }
+
+    void OnPreviewPointerWheel(object? sender, PointerWheelEventArgs args)
+    {
+        if (_compilation is null)
+        {
+            return;
+        }
+
+        _distance = System.Math.Clamp(
+            _distance - (float)args.Delta.Y * 0.18f,
+            1.2f,
+            6f);
+        SchedulePreviewRender(_compilation);
+        args.Handled = true;
     }
 
     private static Control CreateContent(
@@ -242,8 +422,8 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
             ItemsSource = new[]
             {
                 "Material Sphere",
+                "Coating over Stock",
                 "Flat Strip",
-                "Selected Asset",
             },
             SelectedIndex = 0,
             MinWidth = 140,
@@ -252,6 +432,7 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
         {
             ItemsSource = new[]
             {
+                "Raylib",
                 "Path Trace",
                 "CPU Reference",
                 "Raster / HDR (Unsupported)",
@@ -263,7 +444,7 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
         summary = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
-            MinHeight = 100,
+            MinHeight = 36,
             VerticalAlignment = VerticalAlignment.Center,
         };
         ProfileBinding.Bind(
@@ -311,7 +492,7 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
 
         var viewport = new Border
         {
-            Height = 300,
+            Height = 480,
             Padding = new Thickness(8),
             Child = image,
         };

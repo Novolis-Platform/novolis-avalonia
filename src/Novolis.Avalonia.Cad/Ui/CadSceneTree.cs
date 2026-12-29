@@ -8,6 +8,8 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Session;
+using Novolis.Avalonia.GraphicalProfile;
+using Profile = Novolis.Avalonia.GraphicalProfile.GraphicalProfile;
 using Novolis.Cad.Primitives;
 
 namespace Novolis.Avalonia.Cad.Ui;
@@ -20,8 +22,7 @@ public sealed class CadSceneTree : UserControl
     private readonly CadDocumentSession _session;
     private readonly TreeView _tree = new()
     {
-        SelectionMode = SelectionMode.Single,
-        Foreground = new SolidColorBrush(Color.FromRgb(220, 226, 234)),
+        SelectionMode = SelectionMode.Multiple,
     };
     private readonly TextBox _filter = new()
     {
@@ -51,6 +52,7 @@ public sealed class CadSceneTree : UserControl
     private Dictionary<Guid, CadEntity> _byId = [];
     private readonly ObservableCollection<TreeViewItem> _roots = [];
     private readonly Dictionary<TreeViewItem, int> _shown = [];
+    private readonly Dictionary<TreeViewItem, int> _depth = [];
     private readonly Dictionary<CadHierarchyNode, bool> _visibleCache = [];
     private int? _structureKey;
     private string _activeFilter = "";
@@ -81,6 +83,7 @@ public sealed class CadSceneTree : UserControl
         Content = layout;
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
+        GraphicalProfileBinding.Bind(_tree, TreeView.ForegroundProperty, Profile.TextResourceKey);
         _tree.Name = "cad.studio.sceneTree";
         _tree.MinHeight = 160;
         _tree.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -164,6 +167,7 @@ public sealed class CadSceneTree : UserControl
             _expandMatches = _activeFilter.Length > 0 || _allowed is not null;
             _visibleCache.Clear();
             _shown.Clear();
+            _depth.Clear();
             _roots.Clear();
             if (ToItem(_model, depth: 0) is { } root)
             {
@@ -226,7 +230,7 @@ public sealed class CadSceneTree : UserControl
             {
                 if (sid is { } id)
                     SelectByEntity(id);
-                else
+                else if (_session.SelectedGroupName is null)
                     _tree.SelectedItem = null;
             }
             finally
@@ -342,8 +346,9 @@ public sealed class CadSceneTree : UserControl
             Header = BuildHeader(node, label, entity),
             Tag = node,
             Name = entity is null ? null : $"cad.studio.tree.{entity.Id:N}",
-            IsExpanded = depth == 0 || (_expandMatches && MatchingChildren(node).Count is > 0 and <= ChildPageSize),
+            IsExpanded = depth <= 1 || (_expandMatches && MatchingChildren(node).Count is > 0 and <= ChildPageSize),
         };
+        _depth[item] = depth;
         item.ContextRequested += (_, _) => item.ContextMenu ??= BuildContextMenu(node);
         if (MatchingChildren(node).Count > 0)
         {
@@ -371,16 +376,16 @@ public sealed class CadSceneTree : UserControl
         else if (_shown.ContainsKey(item))
             return;
 
-        LoadPage(item, node, 0);
+        LoadPage(item, node, 0, _depth.GetValueOrDefault(item));
     }
 
-    private void LoadPage(TreeViewItem parent, CadHierarchyNode node, int start)
+    private void LoadPage(TreeViewItem parent, CadHierarchyNode node, int start, int depth)
     {
         var children = MatchingChildren(node);
         var end = System.Math.Min(children.Count, start + ChildPageSize);
         for (var i = start; i < end; i++)
         {
-            if (ToItem(children[i], depth: 1) is { } child)
+            if (ToItem(children[i], depth + 1) is { } child)
                 parent.Items.Add(child);
         }
 
@@ -394,7 +399,7 @@ public sealed class CadSceneTree : UserControl
         if (more.Tag is not MoreMarker marker || more.Parent is not TreeViewItem parent)
             return;
         parent.Items.Remove(more);
-        LoadPage(parent, marker.Node, marker.Start);
+        LoadPage(parent, marker.Node, marker.Start, _depth.GetValueOrDefault(parent));
     }
 
     private List<CadHierarchyNode> MatchingChildren(CadHierarchyNode node) =>
@@ -481,11 +486,11 @@ public sealed class CadSceneTree : UserControl
                 Height = 9,
                 CornerRadius = new CornerRadius(5),
                 Background = mixed
-                    ? new SolidColorBrush(Color.FromRgb(180, 150, 70))
+                    ? Profile.WarningBrush
                     : visible
-                        ? new SolidColorBrush(Color.FromRgb(90, 190, 120))
-                        : new SolidColorBrush(Color.FromRgb(70, 74, 82)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(160, 168, 180)),
+                        ? Profile.AccentBrush
+                        : Profile.MutedBrush,
+                BorderBrush = Profile.BorderBrush,
                 BorderThickness = new Thickness(1),
             },
         };
@@ -500,7 +505,7 @@ public sealed class CadSceneTree : UserControl
         {
             Text = label,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = new SolidColorBrush(Color.FromRgb(220, 226, 234)),
+            Foreground = Profile.TextBrush,
             Opacity = !visible ? 0.45 : operand ? 0.62 : 1,
         };
         var row = new DockPanel();
@@ -521,7 +526,7 @@ public sealed class CadSceneTree : UserControl
         if (entity is null || node.Kind is not "entity" and not "part")
             return DisplayName(node);
         var consumed = _consumed.Contains(entity.Id);
-        var name = Readable(node.Name);
+        var name = DisplayName(node);
         return consumed
             ? $"{name}  ·  {entity.Kind}  ·  operand"
             : $"{name}  ·  {entity.Kind}";
@@ -631,13 +636,13 @@ public sealed class CadSceneTree : UserControl
         menu.Items.Add(Menu("Isolate", () => RunOnNode(node, CadSessionActionIds.IsolateSubgraph)));
         menu.Items.Add(Menu("Frame", () =>
         {
-            SelectNode(node);
+            SelectNode(node, members: node.EntityId is not null);
             SessionService?.Execute(new CadCommandDto { ActionId = CadSessionActionIds.FrameSelection });
         }));
         menu.Items.Add(Menu(NodeVisible(node) ? "Hide" : "Show", () => ToggleVisible(node)));
         menu.Items.Add(Menu("Render selection", () =>
         {
-            SelectNode(node);
+            SelectNode(node, members: true);
             SessionService?.Execute(new CadCommandDto
             {
                 ActionId = CadSessionActionIds.RenderStill,
@@ -650,7 +655,7 @@ public sealed class CadSceneTree : UserControl
         menu.Items.Add(Menu("Rename", () => BeginRename(node)));
         menu.Items.Add(Menu("Delete", () =>
         {
-            SelectNode(node);
+            SelectNode(node, members: true);
             SessionService?.Execute(new CadCommandDto { ActionId = CadSessionActionIds.DeleteSelection });
         }));
         return menu;
@@ -665,7 +670,7 @@ public sealed class CadSceneTree : UserControl
 
     private void RunOnNode(CadHierarchyNode node, string actionId)
     {
-        SelectNode(node);
+        SelectNode(node, members: node.EntityId is not null);
         SessionService?.Execute(new CadCommandDto { ActionId = actionId, Mode = "local" });
     }
 
@@ -684,13 +689,27 @@ public sealed class CadSceneTree : UserControl
 
     private void BeginRename(CadHierarchyNode node)
     {
-        SelectNode(node);
+        SelectNode(node, members: false);
         RenameRequested?.Invoke();
     }
 
-    private void SelectNode(CadHierarchyNode node)
+    private void SelectNode(CadHierarchyNode node, bool members)
     {
-        var ids = NodeIds(node);
+        if (!members && node.EntityId is null)
+        {
+            var groupIds = NodeIds(node);
+            if (groupIds.Count == 0)
+                return;
+            if (string.Equals(_session.SelectedGroupName, DisplayName(node), StringComparison.Ordinal)
+                && _session.SelectedGroupIds.Count == groupIds.Count)
+                return;
+            _session.SelectGroup(DisplayName(node), groupIds);
+            EntitiesSelected?.Invoke([]);
+            SessionService?.Execute(new CadCommandDto { ActionId = CadSessionActionIds.FrameSelection });
+            return;
+        }
+
+        var ids = members ? NodeIds(node) : ClickIds(node);
         if (ids.Count == 0)
             return;
         if (_session.SelectedIds.Count == ids.Count && ids.All(_session.IsSelected))
@@ -699,6 +718,9 @@ public sealed class CadSceneTree : UserControl
         EntitiesSelected?.Invoke(ids);
         _session.Notify();
     }
+
+    private static List<Guid> ClickIds(CadHierarchyNode node) =>
+        node.EntityId is { } id ? [id] : [];
 
     private bool NodeVisible(CadHierarchyNode node)
     {
@@ -749,9 +771,24 @@ public sealed class CadSceneTree : UserControl
             return;
         }
 
-        if (_tree.SelectedItem is not TreeViewItem { Tag: CadHierarchyNode node })
+        var nodes = _tree.SelectedItems?
+            .OfType<TreeViewItem>()
+            .Select(item => item.Tag)
+            .OfType<CadHierarchyNode>()
+            .ToList() ?? [];
+        if (nodes.Count == 0)
             return;
-        SelectNode(node);
+        if (nodes.Count == 1)
+        {
+            SelectNode(nodes[0], members: false);
+            return;
+        }
+
+        var ids = nodes.SelectMany(ClickIds).Distinct().ToList();
+        if (ids.Count == 0)
+            return;
+        _session.SelectEntities(ids);
+        EntitiesSelected?.Invoke(ids);
     }
 
     private void SelectByEntity(Guid id)
@@ -840,7 +877,9 @@ public sealed class CadSceneTree : UserControl
     }
 
     private static string DisplayName(CadHierarchyNode node) =>
-        Readable(node.Name);
+        node.Kind is "document" or "assembly" or "part" or "group"
+            ? node.Name
+            : Readable(node.Name);
 
     private static ComboBox AxisCombo(string allLabel) => new()
     {

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Novolis.Avalonia.Agent;
 using Novolis.Avalonia.GraphicalProfile;
 using Profile = Novolis.Avalonia.GraphicalProfile.GraphicalProfile;
 using ProfileBinding = Novolis.Avalonia.GraphicalProfile.GraphicalProfileBinding;
@@ -16,10 +17,9 @@ public sealed class AssetStudioActionBar : UserControl
     private static readonly (string Label, string Command)[] Actions =
     [
         ("New Material", "new material"),
-        ("New Asset", "new asset"),
+        ("Duplicate", "duplicate material"),
         ("Open", "open"),
         ("Save", "save"),
-        ("Templates", "open template lightsaber-blade"),
         ("Instance", "create instance"),
         ("Undo", "undo"),
         ("Redo", "redo"),
@@ -58,10 +58,12 @@ public sealed class AssetStudioActionBar : UserControl
             button.SetValue(
                 AutomationProperties.NameProperty,
                 action.Label);
+            var automationId = "assetstudio.action." + action.Command.Replace(' ', '-');
+            button.Name = automationId;
             button.SetValue(
                 AutomationProperties.AutomationIdProperty,
-                "assetstudio.action." +
-                action.Command.Replace(' ', '-'));
+                automationId);
+            AgentProperties.SetId(button, automationId);
             button.Click += (_, _) =>
             {
                 if (button.Tag is string command)

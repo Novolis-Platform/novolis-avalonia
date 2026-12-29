@@ -31,6 +31,7 @@ public sealed class SceneSessionService : ISceneSession
     public SceneDocument Document => _document;
     public SceneEvaluator Evaluator => _evaluator;
     public string? DocumentPath => _path;
+    public float CurrentTime { get; private set; }
 
     /// <summary>Maps the current evaluated document to a path-trace authoring scene.</summary>
     public RenderScene ToTraceScene() => SceneDocumentRenderingBridge.ToScene(Evaluator.Cache);
@@ -55,6 +56,8 @@ public sealed class SceneSessionService : ISceneSession
     public event Action? OpenShadeRenderRequested;
     /// <summary>Raised to save shaded render PNG; arg is optional path.</summary>
     public event Action<string?>? SaveRenderPngRequested;
+    /// <summary>Raised to export the timeline as MP4. Arg is path|fps.</summary>
+    public event Action<string>? ExportVideoRequested;
 
     public AgentHello Hello() => Definition.BuildHello(AppId);
 
@@ -102,6 +105,12 @@ public sealed class SceneSessionService : ISceneSession
                 SceneSessionActionIds.SetSceneProps => DoSetSceneProps(command),
                 SceneSessionActionIds.Select => DoSelect(command),
                 SceneSessionActionIds.Delete => DoDelete(),
+                SceneSessionActionIds.SetVisible => DoSetVisible(command),
+                SceneSessionActionIds.Rename => DoRename(command),
+                SceneSessionActionIds.Reparent => DoReparent(command),
+                SceneSessionActionIds.Isolate => DoIsolate(command),
+                SceneSessionActionIds.ShowAll => DoShowAll(),
+                SceneSessionActionIds.AddGroup => DoAddGroup(command),
                 SceneSessionActionIds.Fit => DoFit(),
                 SceneSessionActionIds.AddLight => DoAddLight(command),
                 SceneSessionActionIds.AddCamera => DoAddCamera(command),
@@ -113,6 +122,8 @@ public sealed class SceneSessionService : ISceneSession
                 SceneSessionActionIds.AddModifier => DoAddModifier(command),
                 SceneSessionActionIds.SetLight => DoSetLight(command),
                 SceneSessionActionIds.SetTransform => DoSetTransform(command),
+                SceneSessionActionIds.SetKeyframe => DoSetKeyframe(command),
+                SceneSessionActionIds.SetTime => DoSetTime(command),
                 SceneSessionActionIds.SetActiveCamera => DoSetActiveCamera(command),
                 SceneSessionActionIds.MatchViewport => DoMatchViewport(command),
                 SceneSessionActionIds.SetMeshMaterial => DoSetMeshMaterial(command),
@@ -130,6 +141,12 @@ public sealed class SceneSessionService : ISceneSession
                 SceneSessionActionIds.DumpScene => DoDump("scene", command),
                 SceneSessionActionIds.DumpMesh => DoDump("mesh", command),
                 SceneSessionActionIds.DumpWindow => DoDump("window", command),
+                SceneSessionActionIds.AddEffector => DoAddEffector(command),
+                SceneSessionActionIds.SetEffector => DoSetEffector(command),
+                SceneSessionActionIds.AddSpline => DoAddSpline(command),
+                SceneSessionActionIds.SetSpline => DoSetSpline(command),
+                SceneSessionActionIds.SetFollow => DoSetFollow(command),
+                SceneSessionActionIds.ExportVideo => DoExportVideo(command),
                 _ => Fail(id, $"Unknown action '{command.ActionId}'.", "unknownAction"),
             };
         }
@@ -164,6 +181,7 @@ public sealed class SceneSessionService : ISceneSession
     {
         _document = document ?? throw new ArgumentNullException(nameof(document));
         _path = path;
+        CurrentTime = 0;
         _evaluator.Bind(_document);
         RaiseChanged("replace");
     }
@@ -193,6 +211,7 @@ public sealed class SceneSessionService : ISceneSession
             return Fail(SceneSessionActionIds.Open, "path required.", "badPath");
         var doc = SceneSerializer.Load(command.Path);
         ReplaceDocument(doc, command.Path);
+        FitRequested?.Invoke();
         return Ok(SceneSessionActionIds.Open, $"Opened {Path.GetFileName(command.Path)}.");
     }
 
@@ -331,6 +350,8 @@ public sealed class SceneSessionService : ISceneSession
             name = _document.Name,
             unitScaleMeters = _document.UnitScaleMeters,
             nodeCount = _document.Nodes.Count,
+            duration = _document.Duration,
+            trackCount = _document.Tracks?.Count ?? 0,
             countsByKind = byKind,
             selectionId = _document.SelectionId?.ToString(),
             selectionName,
@@ -443,6 +464,161 @@ public sealed class SceneSessionService : ISceneSession
         _evaluator.InvalidateAll();
         RaiseChanged("delete");
         return Ok(SceneSessionActionIds.Delete, "Deleted.");
+    }
+
+    private AgentCommandResult DoSetVisible(AgentCommand command)
+    {
+        if (!TryResolveNode(command, out var node, out var fail))
+            return fail!;
+
+        var raw = Param(command, "visible");
+        var visible = string.IsNullOrWhiteSpace(raw) ? !node.Visible : ParseFlag(raw);
+        node.Visible = visible;
+        _evaluator.InvalidateAll();
+        RaiseChanged("setvisible");
+        return Ok(SceneSessionActionIds.SetVisible, visible ? $"Shown {node.Name}." : $"Hidden {node.Name}.", node.Id.ToString());
+    }
+
+    private AgentCommandResult DoRename(AgentCommand command)
+    {
+        if (!TryResolveNode(command, out var node, out var fail))
+            return fail!;
+        var name = command.Name ?? Param(command, "name");
+        if (string.IsNullOrWhiteSpace(name))
+            return Fail(SceneSessionActionIds.Rename, "name required.", "badName");
+        node.Name = name.Trim();
+        RaiseChanged("rename");
+        return Ok(SceneSessionActionIds.Rename, $"Renamed to {node.Name}.", node.Id.ToString());
+    }
+
+    private AgentCommandResult DoReparent(AgentCommand command)
+    {
+        if (!TryResolveNode(command, out var node, out var fail))
+            return fail!;
+
+        Guid? parentId = null;
+        var rawParent = command.ParentId ?? Param(command, "parentId");
+        if (!string.IsNullOrWhiteSpace(rawParent))
+        {
+            if (!Guid.TryParse(rawParent, out var parsed) || _document.Find(parsed) is null)
+                return Fail(SceneSessionActionIds.Reparent, "Unknown parent.", "badParent");
+            parentId = parsed;
+        }
+
+        if (parentId == node.Id || IsDescendant(parentId, node.Id))
+            return Fail(SceneSessionActionIds.Reparent, "Cannot parent a node under itself.", "cycle");
+
+        node.ParentId = parentId ?? _document.Roots().OfType<GroupNode>().FirstOrDefault()?.Id;
+        _evaluator.InvalidateAll();
+        RaiseChanged("reparent");
+        return Ok(SceneSessionActionIds.Reparent, $"Moved {node.Name}.", node.Id.ToString());
+    }
+
+    private AgentCommandResult DoIsolate(AgentCommand command)
+    {
+        if (!TryResolveNode(command, out var node, out var fail))
+            return fail!;
+
+        var keep = new HashSet<Guid> { node.Id };
+        CollectDescendants(node.Id, keep);
+        CollectAncestors(node, keep);
+        foreach (var candidate in _document.Nodes)
+        {
+            if (candidate is LightNode or CameraNode)
+                continue;
+            candidate.Visible = keep.Contains(candidate.Id);
+        }
+
+        _evaluator.InvalidateAll();
+        RaiseChanged("isolate");
+        return Ok(SceneSessionActionIds.Isolate, $"Isolated {node.Name}.", node.Id.ToString());
+    }
+
+    private AgentCommandResult DoShowAll()
+    {
+        foreach (var node in _document.Nodes)
+            node.Visible = true;
+        _evaluator.InvalidateAll();
+        RaiseChanged("showall");
+        return Ok(SceneSessionActionIds.ShowAll, "Shown all.");
+    }
+
+    private AgentCommandResult DoAddGroup(AgentCommand command)
+    {
+        var parent = ResolveParent(command.ParentId);
+        var group = new GroupNode
+        {
+            Name = string.IsNullOrWhiteSpace(command.Name) ? "Group" : command.Name.Trim(),
+            ParentId = parent,
+        };
+        _document.Nodes.Add(group);
+        if (_document.SelectionId is { } selected && _document.Find(selected) is { } node && node.Id != group.Id)
+            node.ParentId = group.Id;
+        _document.SelectionId = group.Id;
+        _evaluator.InvalidateAll();
+        RaiseChanged("addgroup");
+        return Ok(SceneSessionActionIds.AddGroup, $"Added {group.Name}.", group.Id.ToString());
+    }
+
+    private bool TryResolveNode(AgentCommand command, out SceneNode node, out AgentCommandResult? fail)
+    {
+        node = null!;
+        fail = null;
+        Guid? id = null;
+        if (!string.IsNullOrWhiteSpace(command.NodeId) && Guid.TryParse(command.NodeId, out var parsed))
+            id = parsed;
+        else
+            id = _document.SelectionId;
+
+        if (id is not { } nodeId || _document.Find(nodeId) is not { } found)
+        {
+            fail = Fail(command.ActionId ?? "", "Unknown node.", "badNode");
+            return false;
+        }
+
+        node = found;
+        return true;
+    }
+
+    private static string? Param(AgentCommand command, string key) =>
+        command.Params.TryGetValue(key, out var value) ? value : null;
+
+    private static bool ParseFlag(string raw) =>
+        raw.Equals("1", StringComparison.OrdinalIgnoreCase)
+        || raw.Equals("true", StringComparison.OrdinalIgnoreCase)
+        || raw.Equals("yes", StringComparison.OrdinalIgnoreCase)
+        || raw.Equals("on", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsDescendant(Guid? candidate, Guid ancestor)
+    {
+        var current = candidate;
+        for (var guard = 0; current is { } id && guard < 64; guard++)
+        {
+            if (id == ancestor)
+                return true;
+            current = _document.Find(id)?.ParentId;
+        }
+
+        return false;
+    }
+
+    private void CollectDescendants(Guid id, HashSet<Guid> into)
+    {
+        foreach (var child in _document.ChildrenOf(id))
+        {
+            if (into.Add(child.Id))
+                CollectDescendants(child.Id, into);
+        }
+    }
+
+    private void CollectAncestors(SceneNode node, HashSet<Guid> into)
+    {
+        var current = node.ParentId;
+        for (var guard = 0; current is { } id && guard < 64; guard++)
+        {
+            into.Add(id);
+            current = _document.Find(id)?.ParentId;
+        }
     }
 
     private AgentCommandResult DoAddLight(AgentCommand command)
@@ -680,6 +856,123 @@ public sealed class SceneSessionService : ISceneSession
         return Ok(SceneSessionActionIds.SetTransform, "Transform updated.", node.Id.ToString());
     }
 
+    private AgentCommandResult DoSetKeyframe(AgentCommand command)
+    {
+        if (!TryGetSelectedOrNode(command.NodeId, out var node) || node is null)
+            return Fail(SceneSessionActionIds.SetKeyframe, "Select a node.", "badNode");
+        if (!TryReadTime(command, out var time))
+            return Fail(SceneSessionActionIds.SetKeyframe, "time required.", "badArgs");
+
+        var channel = (command.Get("channel") ?? command.Key ?? "position").Trim().ToLowerInvariant();
+        var key = new SceneKeyframe { Time = time };
+        switch (channel)
+        {
+            case "position":
+            case "rotation":
+                key.Vector =
+                [
+                    command.X ?? ReadFloat(command, "x") ?? node.Transform.Position[0],
+                    command.Y ?? ReadFloat(command, "y") ?? node.Transform.Position[1],
+                    command.Z ?? ReadFloat(command, "z") ?? node.Transform.Position[2],
+                ];
+                if (channel == "rotation")
+                {
+                    key.Vector =
+                    [
+                        command.Rx ?? ReadFloat(command, "rx") ?? node.Transform.RotationDeg[0],
+                        command.Ry ?? ReadFloat(command, "ry") ?? node.Transform.RotationDeg[1],
+                        command.Rz ?? ReadFloat(command, "rz") ?? node.Transform.RotationDeg[2],
+                    ];
+                }
+                break;
+            case "visible":
+            case "intensity":
+            case "fov":
+            case "roughness":
+            case "follow":
+                if (!TryReadScalar(command, out var scalar))
+                    return Fail(SceneSessionActionIds.SetKeyframe, "value required.", "badArgs");
+                key.Scalar = scalar;
+                break;
+            default:
+                return Fail(SceneSessionActionIds.SetKeyframe, $"Unknown channel '{channel}'.", "badArgs");
+        }
+
+        _document.Tracks ??= [];
+        var track = _document.Tracks.FirstOrDefault(candidate =>
+            candidate.NodeId == node.Id
+            && string.Equals(candidate.Channel, channel, StringComparison.OrdinalIgnoreCase));
+        if (track is null)
+        {
+            track = new SceneTrack { NodeId = node.Id, Channel = channel };
+            _document.Tracks.Add(track);
+        }
+
+        var existing = track.Keys.FindIndex(candidate => System.Math.Abs(candidate.Time - time) < 0.0001f);
+        if (existing >= 0)
+            track.Keys[existing] = key;
+        else
+            track.Keys.Add(key);
+
+        _document.Duration = System.Math.Max(_document.Duration, SceneTimeEvaluator.Duration(_document));
+        RaiseChanged("setkeyframe");
+        return Ok(SceneSessionActionIds.SetKeyframe, $"Keyed {node.Name} {channel} at {time:0.###}s.", node.Id.ToString());
+    }
+
+    private AgentCommandResult DoSetTime(AgentCommand command)
+    {
+        if (!TryReadTime(command, out var time))
+            return Fail(SceneSessionActionIds.SetTime, "time required.", "badArgs");
+        SceneTimeEvaluator.Evaluate(_document, time);
+        CurrentTime = time;
+        _evaluator.InvalidateAll();
+        RaiseChanged("settime");
+        return Ok(SceneSessionActionIds.SetTime, $"t = {time:0.###}s");
+    }
+
+    private static bool TryReadTime(AgentCommand command, out float time)
+    {
+        time = 0f;
+        if (command.TryGetDouble("time", out var parsed))
+        {
+            time = (float)parsed;
+            return true;
+        }
+
+        if (command.Distance is { } distance)
+        {
+            time = distance;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static float? ReadFloat(AgentCommand command, string key) =>
+        command.TryGetDouble(key, out var value) ? (float)value : null;
+
+    private static bool TryReadScalar(AgentCommand command, out float scalar)
+    {
+        scalar = 0f;
+        if (command.Intensity is { } intensity)
+        {
+            scalar = intensity;
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(command.Value)
+            && float.TryParse(command.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out scalar))
+            return true;
+
+        if (command.TryGetDouble("value", out var parsed))
+        {
+            scalar = (float)parsed;
+            return true;
+        }
+
+        return false;
+    }
+
 
     private AgentCommandResult DoMatchViewport(AgentCommand command)
     {
@@ -715,7 +1008,6 @@ public sealed class SceneSessionService : ISceneSession
         _document.SelectionId = cam.Id;
         _evaluator.NotifyNodeChanged(cam);
         RaiseChanged("matchviewport");
-        DocumentChanged?.Invoke();
         return Ok(SceneSessionActionIds.MatchViewport, "Camera matched viewport.", cam.Id.ToString());
     }
 
@@ -730,7 +1022,6 @@ public sealed class SceneSessionService : ISceneSession
         mesh.MaterialId = matId;
         _evaluator.NotifyNodeChanged(mesh);
         RaiseChanged("setmeshmaterial");
-        DocumentChanged?.Invoke();
         return Ok(SceneSessionActionIds.SetMeshMaterial, "Material bound.", mesh.Id.ToString());
     }
 
@@ -762,7 +1053,6 @@ public sealed class SceneSessionService : ISceneSession
         Add("Fill", LightKind.Omni, key * 0.45f, center.X - span * 1.2f, center.Y + lift * 0.6f, center.Z - span, 0f, 0f, 0f);
         Add("Rim", LightKind.Infinite, 1.2f, 0f, 0f, 0f, -55f, 30f, 0f);
         RaiseChanged("ensurestudiolights");
-        DocumentChanged?.Invoke();
         return Ok(SceneSessionActionIds.EnsureStudioLights, "Studio lights ensured.");
     }
 
@@ -803,13 +1093,149 @@ public sealed class SceneSessionService : ISceneSession
         return Ok(SceneSessionActionIds.SaveRenderPng, command.Path ?? "Save render PNG requested.");
     }
 
+    private AgentCommandResult DoAddEffector(AgentCommand command)
+    {
+        var kind = Enum.TryParse<EffectorKind>(command.Get("effectorKind") ?? command.ModifierKind, ignoreCase: true, out var parsed)
+            ? parsed
+            : EffectorKind.Plain;
+        Guid? parentId = ParseGuid(command.ParentId);
+        if (parentId is null && _document.SelectionId is { } sel)
+        {
+            var selected = _document.Find(sel);
+            parentId = selected is GeneratorNode { Generator: GeneratorKind.Cloner }
+                ? selected.Id
+                : selected?.ParentId;
+        }
+
+        parentId ??= ResolveParent(command.ParentId);
+        var effector = new EffectorNode
+        {
+            Name = string.IsNullOrWhiteSpace(command.Name) ? $"{kind} Effector" : command.Name!,
+            ParentId = parentId,
+            Effector = kind,
+            Position = kind == EffectorKind.Random ? [0.6f, 0.3f, 0.6f] : [0f, 0.4f, 0f],
+            RotationDeg = kind == EffectorKind.Step ? [0f, 45f, 0f] : [0f, 0f, 0f],
+            Scale = kind == EffectorKind.Step ? [1.4f, 1.4f, 1.4f] : [1f, 1f, 1f],
+        };
+        _document.Nodes.Add(effector);
+        _document.SelectionId = effector.Id;
+        _evaluator.InvalidateAll();
+        RaiseChanged("addeffector");
+        return Ok(SceneSessionActionIds.AddEffector, $"Added {kind} effector.", effector.Id.ToString());
+    }
+
+    private AgentCommandResult DoSetEffector(AgentCommand command)
+    {
+        if (!TryGetSelectedOrNode(command.NodeId, out var node) || node is not EffectorNode effector)
+            return Fail(SceneSessionActionIds.SetEffector, "Select an effector.", "badNode");
+        if (Enum.TryParse<EffectorKind>(command.Get("effectorKind") ?? command.ModifierKind, ignoreCase: true, out var kind))
+            effector.Effector = kind;
+        if (command.Distance is { } strength)
+            effector.Strength = strength;
+        if (command.X is { } x) effector.Position[0] = x;
+        if (command.Y is { } y) effector.Position[1] = y;
+        if (command.Z is { } z) effector.Position[2] = z;
+        if (command.Rx is { } rx) effector.RotationDeg[0] = rx;
+        if (command.Ry is { } ry) effector.RotationDeg[1] = ry;
+        if (command.Rz is { } rz) effector.RotationDeg[2] = rz;
+        if (command.Count is { } seed)
+            effector.Seed = seed;
+        _evaluator.InvalidateAll();
+        RaiseChanged("seteffector");
+        return Ok(SceneSessionActionIds.SetEffector, "Effector updated.", effector.Id.ToString());
+    }
+
+    private AgentCommandResult DoAddSpline(AgentCommand command)
+    {
+        var spline = new SplineNode
+        {
+            Name = string.IsNullOrWhiteSpace(command.Name) ? "Spline" : command.Name!,
+            ParentId = ResolveParent(command.ParentId),
+            Points = [[-4f, 0f, 0f], [0f, 0f, 3f], [4f, 0f, 0f]],
+        };
+        _document.Nodes.Add(spline);
+        _document.SelectionId = spline.Id;
+        _evaluator.InvalidateAll();
+        RaiseChanged("addspline");
+        return Ok(SceneSessionActionIds.AddSpline, "Added spline.", spline.Id.ToString());
+    }
+
+    private AgentCommandResult DoSetSpline(AgentCommand command)
+    {
+        if (!TryGetSelectedOrNode(command.NodeId, out var node) || node is not SplineNode spline)
+            return Fail(SceneSessionActionIds.SetSpline, "Select a spline.", "badNode");
+        if (command.Get("points") is { Length: > 0 } raw)
+        {
+            var parsed = ParsePoints(raw);
+            if (parsed.Count >= 2)
+                spline.Points = parsed;
+        }
+
+        if (command.TryGetBool("visible", out var closed) || command.TryGetBool("closed", out closed))
+            spline.Closed = closed;
+        _evaluator.InvalidateAll();
+        RaiseChanged("setspline");
+        return Ok(SceneSessionActionIds.SetSpline, "Spline updated.", spline.Id.ToString());
+    }
+
+    private AgentCommandResult DoSetFollow(AgentCommand command)
+    {
+        if (!TryGetSelectedOrNode(command.NodeId, out var node) || node is null)
+            return Fail(SceneSessionActionIds.SetFollow, "Select a node.", "badNode");
+        if (ParseGuid(command.TargetId) is { } splineId && _document.Find(splineId) is SplineNode)
+            node.FollowSplineId = splineId;
+        else if (node.FollowSplineId is null)
+        {
+            var spline = _document.Nodes.OfType<SplineNode>().FirstOrDefault();
+            if (spline is null)
+                return Fail(SceneSessionActionIds.SetFollow, "Add a spline first.", "noSpline");
+            node.FollowSplineId = spline.Id;
+        }
+
+        if (command.Distance is { } offset)
+            node.FollowOffset = System.Math.Clamp(offset, 0f, 1f);
+        if (command.TryGetBool("visible", out var align) || command.TryGetBool("align", out align))
+            node.FollowAlign = align;
+        _evaluator.InvalidateAll();
+        RaiseChanged("setfollow");
+        return Ok(SceneSessionActionIds.SetFollow, "Follow updated.", node.Id.ToString());
+    }
+
+    private AgentCommandResult DoExportVideo(AgentCommand command)
+    {
+        var fps = command.Count is > 0 ? command.Count.Value : 24;
+        var path = command.Path ?? "";
+        var spec = $"{path}|{fps}";
+        if (global::Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            ExportVideoRequested?.Invoke(spec);
+        else
+            global::Avalonia.Threading.Dispatcher.UIThread.Post(() => ExportVideoRequested?.Invoke(spec));
+        return Ok(SceneSessionActionIds.ExportVideo, "Video export requested.");
+    }
+
+    private static List<float[]> ParsePoints(string raw)
+    {
+        var values = raw.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var points = new List<float[]>();
+        for (var i = 0; i + 2 < values.Length; i += 3)
+        {
+            if (float.TryParse(values[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x)
+                && float.TryParse(values[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var y)
+                && float.TryParse(values[i + 2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var z))
+            {
+                points.Add([x, y, z]);
+            }
+        }
+
+        return points;
+    }
+
     private AgentCommandResult DoSetActiveCamera(AgentCommand command)
     {
         if (!Guid.TryParse(command.NodeId, out var id) || _document.Find(id) is not CameraNode)
             return Fail(SceneSessionActionIds.SetActiveCamera, "Camera node required.", "badNode");
         _document.ActiveCameraId = id;
         RaiseChanged("setactivecamera");
-        DocumentChanged?.Invoke();
         LookThroughRequested?.Invoke();
         return Ok(SceneSessionActionIds.SetActiveCamera, "Active camera set.", id.ToString());
     }
@@ -1052,6 +1478,8 @@ public sealed class SceneSessionService : ISceneSession
         LightNode => "light",
         CameraNode => "camera",
         NullNode => "null",
+        EffectorNode => "effector",
+        SplineNode => "spline",
         _ => "node",
     };
 
