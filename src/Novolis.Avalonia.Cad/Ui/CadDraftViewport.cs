@@ -109,8 +109,20 @@ public sealed class CadDraftViewport : Control
             return;
         }
 
-        var bounds = EntityBounds.Compute(_session.Document);
-        FramePlan(bounds.Center, bounds.Radius, invalidate);
+        if (TryVisiblePlanBounds(out var min, out var max))
+        {
+            var center = (min + max) * 0.5f;
+            var dx = max.X - min.X;
+            var dz = max.Z - min.Z;
+            var radius = System.Math.Max(0.5f, MathF.Sqrt(dx * dx + dz * dz) * 0.5f);
+            FramePlan(center, radius, invalidate);
+        }
+        else
+        {
+            var bounds = EntityBounds.Compute(_session.Document);
+            FramePlan(new Vector3(bounds.Center.X, 0f, bounds.Center.Z), PlanRadius(bounds), invalidate);
+        }
+
         _fittedDocument = _session.Document;
         _pendingFit = false;
     }
@@ -124,7 +136,7 @@ public sealed class CadDraftViewport : Control
         }
 
         var center = (min + max) * 0.5f;
-        var radius = System.Math.Max(1.2f, (max - min).Length() * 0.65f);
+        var radius = PlanRadius(min, max);
         FramePlan(center, radius, invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
@@ -139,7 +151,7 @@ public sealed class CadDraftViewport : Control
         }
 
         var center = (min + max) * 0.5f;
-        var radius = System.Math.Max(1.2f, (max - min).Length() * 0.65f);
+        var radius = PlanRadius(min, max);
         FramePlan(center, radius, invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
@@ -197,6 +209,37 @@ public sealed class CadDraftViewport : Control
 
         return any;
     }
+
+    private bool TryVisiblePlanBounds(out Vector3 min, out Vector3 max)
+    {
+        min = new Vector3(float.MaxValue);
+        max = new Vector3(float.MinValue);
+        var any = false;
+        foreach (var entity in _session.Document.Entities)
+        {
+            if (!entity.Visible || !IsEntityVisible(entity))
+                continue;
+            if (_settings.Settings.IsolateLevel && !IsOnLevel(entity))
+                continue;
+            if (!TryFramePoints(entity, out var emin, out var emax))
+                continue;
+            min = Vector3.Min(min, emin);
+            max = Vector3.Max(max, emax);
+            any = true;
+        }
+
+        return any;
+    }
+
+    private static float PlanRadius(Vector3 min, Vector3 max)
+    {
+        var dx = max.X - min.X;
+        var dz = max.Z - min.Z;
+        return System.Math.Max(1.2f, MathF.Sqrt(dx * dx + dz * dz) * 0.65f);
+    }
+
+    private static float PlanRadius((Vector3 Center, float Radius) bounds) =>
+        System.Math.Max(1.2f, bounds.Radius);
 
     private void FramePlan(Vector3 center, float radius, bool invalidate)
     {

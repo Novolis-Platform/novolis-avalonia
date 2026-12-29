@@ -164,14 +164,12 @@ public sealed class CadSceneTree : UserControl
             _expandMatches = _activeFilter.Length > 0 || _allowed is not null;
             _visibleCache.Clear();
             _shown.Clear();
-            var items = _model.Children
-                .Select(child => ToItem(child, depth: 0))
-                .Where(item => item is not null)
-                .Cast<TreeViewItem>()
-                .ToList();
             _roots.Clear();
-            foreach (var item in items)
-                _roots.Add(item);
+            if (ToItem(_model, depth: 0) is { } root)
+            {
+                root.IsExpanded = true;
+                _roots.Add(root);
+            }
             _structureKey = key;
             QueueSelect();
         }

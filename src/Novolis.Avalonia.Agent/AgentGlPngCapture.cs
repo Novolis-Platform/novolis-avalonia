@@ -121,31 +121,7 @@ internal static class AgentGlPngCapture
                 return true;
         }
 
-        if (!control.GetType().Name.Contains("Viewport", StringComparison.Ordinal))
-            return false;
-        png = RenderControlPng(control);
-        return png is { Length: > 0 };
-    }
-
-    static byte[]? RenderControlPng(Control control)
-    {
-        try
-        {
-            control.UpdateLayout();
-            var w = Math.Max(1, (int)Math.Ceiling(control.Bounds.Width));
-            var h = Math.Max(1, (int)Math.Ceiling(control.Bounds.Height));
-            if (w < 2 || h < 2)
-                return null;
-            using var bitmap = new RenderTargetBitmap(new PixelSize(w, h), new Vector(96, 96));
-            bitmap.Render(control);
-            using var stream = new MemoryStream();
-            bitmap.Save(stream, PngBitmapEncoderOptions.Default);
-            return stream.ToArray();
-        }
-        catch
-        {
-            return null;
-        }
+        return false;
     }
 
     static (int W, int H) ScaledBounds(Control control, int? maxWidth)

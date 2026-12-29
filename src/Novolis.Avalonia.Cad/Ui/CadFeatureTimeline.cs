@@ -55,7 +55,6 @@ public sealed class CadFeatureTimeline : UserControl
             _list.ItemsSource = items;
             var selected = items.FindIndex(item => _session.IsSelected(item.Id));
             _list.SelectedIndex = selected;
-            IsVisible = items.Count > 0;
         }
         finally
         {

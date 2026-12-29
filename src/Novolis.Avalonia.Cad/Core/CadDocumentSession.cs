@@ -390,7 +390,7 @@ public sealed class CadDocumentSession
             && CadDocumentHierarchy.LevelFloorElevation(Document) is { } floor)
         {
             _settings.Settings.DrawElevation = floor;
-            _settings.Settings.IsolateLevel = true;
+            _settings.Settings.IsolateLevel = false;
             return;
         }
 

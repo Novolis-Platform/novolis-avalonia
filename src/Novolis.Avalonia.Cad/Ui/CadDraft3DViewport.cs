@@ -1,10 +1,8 @@
-using System.IO;
 using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
@@ -695,30 +693,6 @@ public sealed class CadDraft3DViewport : Panel
         base.OnPointerWheelChanged(e);
         Zoom((float)e.Delta.Y);
         e.Handled = true;
-    }
-
-    /// <summary>Last Draft 3D frame as PNG, for agent window screenshots.</summary>
-    public byte[]? TryGetLastFramePng()
-    {
-        try
-        {
-            UpdateLayout();
-            var w = System.Math.Max(1, (int)System.Math.Ceiling(Bounds.Width));
-            var h = System.Math.Max(1, (int)System.Math.Ceiling(Bounds.Height));
-            if (w < 2 || h < 2)
-                return null;
-
-            UpdateShade();
-            using var bitmap = new RenderTargetBitmap(new PixelSize(w, h), new global::Avalonia.Vector(96, 96));
-            bitmap.Render(this);
-            using var stream = new MemoryStream();
-            bitmap.Save(stream, PngBitmapEncoderOptions.Default);
-            return stream.ToArray();
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private void PaintBack(DrawingContext context)

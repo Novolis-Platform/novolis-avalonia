@@ -5,6 +5,10 @@ internal static class CadSessionHttpPath
     internal static string Normalize(string? absolutePath)
     {
         var path = (absolutePath ?? "/").TrimEnd('/');
-        return path.Length == 0 ? "/" : path;
+        if (path.Length == 0)
+            return "/";
+        if (path.StartsWith("/agent/", StringComparison.OrdinalIgnoreCase))
+            return "/session/" + path["/agent/".Length..];
+        return path;
     }
 }
