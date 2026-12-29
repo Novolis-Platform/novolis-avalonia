@@ -63,6 +63,7 @@ public sealed class CadDraft3DViewport : Panel
     private readonly List<Guid> _moveRootIds = [];
     private readonly HashSet<Guid> _findingIds = [];
     private readonly CadDraft3DShadePainter _shade = new();
+    private readonly CadDraft3DPicker _picker = new();
     private readonly Image _shadeView = new()
     {
         IsHitTestVisible = false,
@@ -118,6 +119,7 @@ public sealed class CadDraft3DViewport : Panel
         _session.Changed += () =>
         {
             _shade.Invalidate();
+            _picker.Invalidate();
             RefreshView();
         };
         _tools.Changed += () => RefreshView();
@@ -1383,29 +1385,19 @@ public sealed class CadDraft3DViewport : Panel
     private static void ResizeBoxAxisZ(CadEntity entity, Vector3 world, bool min) =>
         CadBoxAxisResizer.ResizeZ(entity, world, min);
 
-    private CadEntity? HitTestScreen(Point screen, Matrix4x4 vp)
-    {
-        var size = Bounds.Size;
-        CadEntity? best = null;
-        var bestDist = PickPixels;
-        foreach (var entity in _session.Document.Entities)
-        {
-            if (!entity.Visible || !IsEntityVisible(entity))
-                continue;
-
-            var d = ScreenDistanceToEntity(entity, screen, vp, size);
-            if (d < bestDist)
-            {
-                bestDist = d;
-                best = entity;
-            }
-        }
-
-        return best;
-    }
-
-    private static float ScreenDistanceToEntity(CadEntity entity, Point screen, Matrix4x4 vp, Size size) =>
-        CadDraft3DEntityScreenDistance.Measure(entity, screen, vp, size);
+    private CadEntity? HitTestScreen(Point screen, Matrix4x4 vp) =>
+        _picker.Hit(
+            _session.Document,
+            entity => entity.Visible && IsEntityVisible(entity),
+            _orbit.BuildEyePosition(),
+            _orbit.Target,
+            _orbit.FieldOfViewDegrees,
+            Bounds.Size,
+            screen,
+            vp,
+            PickPixels,
+            _session.SliceTopY,
+            includeVolumes: CurrentDisplayMode() == CadDraftDisplayMode.Wire);
 
     private static IEnumerable<(GripKind Kind, Vector3 World)> EnumerateGrips(CadEntity entity)
     {

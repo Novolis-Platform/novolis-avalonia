@@ -50,7 +50,9 @@ internal static class AgentTreeWalker
         var bestArea = double.MaxValue;
         foreach (var control in window.GetVisualDescendants().OfType<Control>())
         {
-            if (!control.IsVisible || AgentProperties.GetIgnore(control))
+            if (!control.IsVisible || !control.IsHitTestVisible || AgentProperties.GetIgnore(control))
+                continue;
+            if (!AncestorsVisible(control))
                 continue;
             var bounds = GetWindowBounds(window, control);
             if (x < bounds.X || y < bounds.Y || x > bounds.X + bounds.Width || y > bounds.Y + bounds.Height)
@@ -222,6 +224,17 @@ internal static class AgentTreeWalker
             return control.Name!;
 
         return path;
+    }
+
+    private static bool AncestorsVisible(Control control)
+    {
+        for (var current = control.Parent as Control; current is not null; current = current.Parent as Control)
+        {
+            if (!current.IsVisible)
+                return false;
+        }
+
+        return true;
     }
 
     internal static UiBoundsDto GetWindowBounds(Window window, Control control)

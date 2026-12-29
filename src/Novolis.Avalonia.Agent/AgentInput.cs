@@ -24,6 +24,31 @@ internal static class AgentInput
         var button = NormalizeButton(request.Button);
         var clickCount = request.ClickCount <= 0 ? 1 : request.ClickCount;
 
+        if (request.X is double x && request.Y is double y && button == "left")
+        {
+            target.Focus();
+            AgentPointerClick.Click(window, target, x, y, clickCount);
+            return new UiClickResponseDto(request.RequestId, true, null, clickedId);
+        }
+
+        if (string.IsNullOrWhiteSpace(request.ControlId) == false
+            && button == "left"
+            && target is not Button
+            && target is not CheckBox
+            && target is not ToggleButton
+            && target is not MenuItem)
+        {
+            var bounds = AgentTreeWalker.GetWindowBounds(window, target);
+            target.Focus();
+            AgentPointerClick.Click(
+                window,
+                target,
+                bounds.X + bounds.Width * 0.5,
+                bounds.Y + bounds.Height * 0.5,
+                clickCount);
+            return new UiClickResponseDto(request.RequestId, true, null, clickedId);
+        }
+
         if (button == "right")
         {
             target.Focus();
