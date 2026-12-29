@@ -220,7 +220,7 @@ public sealed class CadEditorSurface : Panel
         {
             ModelHost.SetHostActive(false);
             if (workspace == CadWorkspace.Modeling)
-                Draft3DViewport.InvalidateVisual();
+                Draft3DViewport.Refresh();
         }
     }
 

@@ -187,11 +187,13 @@ public sealed class CadDraft3DViewport : Panel
         RefreshView();
     }
 
-    public void RefreshAfterVisibilityChange()
+    public void Refresh()
     {
         _shade.Invalidate();
         RefreshView();
     }
+
+    public void RefreshAfterVisibilityChange() => Refresh();
 
     private bool CameraInteracting => _orbiting || _panning;
 
