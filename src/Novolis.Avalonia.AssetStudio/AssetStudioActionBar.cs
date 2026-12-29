@@ -16,10 +16,8 @@ public sealed class AssetStudioActionBar : UserControl
     private static readonly (string Label, string Command)[] Actions =
     [
         ("New Material", "new material"),
-        ("New Asset", "new asset"),
         ("Open", "open"),
         ("Save", "save"),
-        ("Templates", "open template lightsaber-blade"),
         ("Instance", "create instance"),
         ("Undo", "undo"),
         ("Redo", "redo"),

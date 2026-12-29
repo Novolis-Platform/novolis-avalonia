@@ -32,7 +32,7 @@ public sealed class AssetStudioMaterialBrowserPanel : AssetStudioPanel
 
     public AssetStudioMaterialBrowserPanel()
         : base(
-            "Material and Asset Browser",
+            "Material Browser",
             CreateContent(out var search, out var scope, out var items),
             "assetstudio.panel.browser")
     {
@@ -171,7 +171,7 @@ public sealed class AssetStudioMaterialBrowserPanel : AssetStudioPanel
     {
         search = new TextBox
         {
-            PlaceholderText = "Search materials, templates, nodes…",
+            PlaceholderText = "Search materials and nodes…",
             Margin = new Thickness(0, 0, 0, 8),
         };
         ProfileBinding.Bind(

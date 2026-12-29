@@ -107,7 +107,7 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
 
     void ShowIdlePreviewPrompt()
     {
-        _summary.Text = "Select a material to preview it on a sphere, strip, or asset.";
+        _summary.Text = "Select a material to preview it on a sphere or coating-over-stock coupon.";
         HidePreviewImage();
     }
 
@@ -242,8 +242,8 @@ public sealed class AssetStudioMaterialPreviewPanel : AssetStudioPanel
             ItemsSource = new[]
             {
                 "Material Sphere",
+                "Coating over Stock",
                 "Flat Strip",
-                "Selected Asset",
             },
             SelectedIndex = 0,
             MinWidth = 140,

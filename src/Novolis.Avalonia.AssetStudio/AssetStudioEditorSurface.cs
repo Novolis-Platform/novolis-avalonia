@@ -59,11 +59,11 @@ public sealed class AssetStudioEditorSurface : UserControl
         _registry = registry ?? VisualCompiler.CreateDefaultRegistry();
         _presets = presets ?? new VisualPresetCatalog([]);
         _materials = catalog?.Materials ?? new MaterialCatalog(
-            _presets.Templates.SelectMany(template => template.Materials));
+            CadLookCatalog.CreateDefault());
         _catalog = catalog ?? new AssetStudioCatalog(
             VisualNodeCatalog.FromRegistry(_registry),
             _materials,
-            _presets.Templates.Select(template => template.Asset));
+            []);
         _browser = new AssetStudioMaterialBrowserPanel();
         _templates = new AssetStudioAssetTemplatePanel();
         _graph = new AssetStudioGraphPanel();
@@ -91,13 +91,15 @@ public sealed class AssetStudioEditorSurface : UserControl
             _catalog.Nodes,
             _catalog.Materials,
             _presets,
-            _catalog.Assets);
-        _templates.SetCatalog(_presets);
+            []);
+        _templates.SetCatalog(new VisualPresetCatalog([]));
+        _templates.IsVisible = false;
         _browser.EntrySelected += OnBrowserEntrySelected;
         _graph.NodeActionRequested += OnGraphNodeActionRequested;
         _graph.ConnectionRequested += OnGraphConnectionRequested;
-        _templates.TemplateSelected += (_, template) =>
-            SetAssetTemplate(template);
+        _templates.TemplateSelected += (_, _) =>
+            _feedback.SetStatus(
+                "Asset Studio authors materials and coatings. Scene assembly belongs in 4D Studio.");
         _materialInspector.ParameterChanged += OnMaterialParameterChanged;
         _materialInspector.ResetRequested += OnMaterialResetRequested;
         _assetInspector.ParameterChanged += OnAssetParameterChanged;
@@ -117,7 +119,6 @@ public sealed class AssetStudioEditorSurface : UserControl
             Children =
             {
                 _browser,
-                _templates,
             },
         };
 
@@ -148,7 +149,6 @@ public sealed class AssetStudioEditorSurface : UserControl
                 Header = "Controls",
                 Content = CreateContextPage(
                     _materialInspector,
-                    _assetInspector,
                     _nodeInspector,
                     _instance),
             });
@@ -585,15 +585,11 @@ public sealed class AssetStudioEditorSurface : UserControl
         object? sender,
         AssetStudioBrowserEntry entry)
     {
-        if (string.Equals(entry.Kind, "Template", StringComparison.Ordinal) &&
-            _presets.Find(entry.Id) is { } template)
+        if (string.Equals(entry.Kind, "Template", StringComparison.Ordinal) ||
+            string.Equals(entry.Kind, "Asset", StringComparison.Ordinal))
         {
-            SetAssetTemplate(template);
-        }
-        else if (string.Equals(entry.Kind, "Asset", StringComparison.Ordinal) &&
-                 _catalog.FindAsset(entry.Id) is { } asset)
-        {
-            SetAsset(asset);
+            _feedback.SetStatus(
+                "Asset Studio authors materials and coatings. Scene assembly belongs in 4D Studio.");
         }
         else if (string.Equals(entry.Kind, "Material", StringComparison.Ordinal) &&
                  _materials.Search(entry.Id).FirstOrDefault() is { } material)

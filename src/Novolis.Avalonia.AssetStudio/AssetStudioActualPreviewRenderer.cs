@@ -37,7 +37,28 @@ internal static class AssetStudioActualPreviewRenderer
     {
         var material = ResolveRenderMaterial(compilation);
         var useStrip = shape.Contains("Strip", StringComparison.OrdinalIgnoreCase);
-        var scene = useStrip
+        var useCoupon = shape.Contains("Coating", StringComparison.OrdinalIgnoreCase);
+        var scene = useCoupon
+            ? BuildMaterialStudioScene(
+                material,
+                subject: static (builder, mat) =>
+                {
+                    builder.AddBox(
+                        new Vector3(0f, 0.08f, 0f),
+                        new Vector3(1.35f, 0.08f, 0.9f),
+                        new StandardMaterial
+                        {
+                            BaseColor = new Vector3(0.42f, 0.43f, 0.45f),
+                            Roughness = 0.48f,
+                            Metallic = 0.72f,
+                        });
+                    builder.AddBox(
+                        new Vector3(0f, 0.175f, 0f),
+                        new Vector3(1.15f, 0.015f, 0.72f),
+                        mat);
+                },
+                subjectHalfHeight: 0.2f)
+            : useStrip
             ? BuildMaterialStudioScene(
                 material,
                 subject: static (builder, mat) => builder.AddBox(
