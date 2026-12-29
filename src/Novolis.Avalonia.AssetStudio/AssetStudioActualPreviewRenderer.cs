@@ -13,7 +13,7 @@ using Novolis.Visual.Assets;
 using Novolis.Visual.Baking;
 using Novolis.Visual.Compile;
 using Novolis.Visual.Definitions;
-using Novolis.Visual.Evaluation;
+using Novolis.Visual.Materials;
 
 namespace Novolis.Avalonia.AssetStudio;
 
@@ -41,17 +41,13 @@ internal static class AssetStudioActualPreviewRenderer
         var scene = useCoupon
             ? BuildMaterialStudioScene(
                 material,
-                subject: static (builder, mat) =>
+                subject: (builder, mat) =>
                 {
+                    var stock = ResolveStockMaterial();
                     builder.AddBox(
                         new Vector3(0f, 0.08f, 0f),
                         new Vector3(1.35f, 0.08f, 0.9f),
-                        new StandardMaterial
-                        {
-                            BaseColor = new Vector3(0.42f, 0.43f, 0.45f),
-                            Roughness = 0.48f,
-                            Metallic = 0.72f,
-                        });
+                        stock);
                     builder.AddBox(
                         new Vector3(0f, 0.175f, 0f),
                         new Vector3(1.15f, 0.015f, 0.72f),
@@ -149,42 +145,23 @@ internal static class AssetStudioActualPreviewRenderer
 
     private static IMaterial ResolveRenderMaterial(VisualIR compilation)
     {
-        var material = EvaluateMaterial(compilation) ??
-                       new MaterialValue(
-                           "preview.default",
-                           VisualMaterialModel.StandardPbr,
-                           new ColorValue(0.55, 0.58, 0.64),
-                           roughness: 0.35);
+        var material = AssetStudioMaterialEvaluation.Evaluate(compilation);
         var lowered = RenderingMaterialAdapter.LowerMaterial(material);
-        return lowered.Material ??
-               new StandardMaterial
-               {
-                   BaseColor = new Vector3(0.55f, 0.58f, 0.64f),
-                   Roughness = 0.35f,
-               };
+        return lowered.Material
+            ?? throw new InvalidOperationException(
+                "The evaluated look could not be lowered for path-trace preview.");
     }
 
-    private static MaterialValue? EvaluateMaterial(VisualIR compilation)
+    private static IMaterial ResolveStockMaterial()
     {
-        ArgumentNullException.ThrowIfNull(compilation);
-        if (!compilation.Success)
-        {
-            return null;
-        }
-
-        var output = compilation.Outputs.FirstOrDefault(
-            candidate => candidate.Contract.ValueKind == VisualValueKind.Material);
-        if (output is null)
-        {
-            return null;
-        }
-
-        var result = VisualEvaluator.Evaluate(
-            compilation,
-            options: new VisualEvaluationOptions());
-        return result.TryGetOutput(output.Id, out var value)
-            ? value as MaterialValue
-            : null;
+        var stock = AssetStudioMaterialEvaluation.EvaluateGraph(
+            CadLookCatalog.Find("cad.stock.hull-steel")
+            ?? throw new InvalidOperationException(
+                "Hull-steel stock is required for the coating coupon."));
+        var lowered = RenderingMaterialAdapter.LowerMaterial(stock);
+        return lowered.Material
+            ?? throw new InvalidOperationException(
+                "Hull-steel stock could not be lowered for path-trace preview.");
     }
 
     /// <summary>

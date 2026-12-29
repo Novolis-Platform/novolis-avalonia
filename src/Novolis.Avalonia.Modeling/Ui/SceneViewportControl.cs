@@ -24,6 +24,7 @@ public sealed class SceneViewportControl : Panel
     private readonly SceneWireCpuControl? _cpu;
     private readonly SceneWireVulkanControl? _vulkan;
     private SceneShadedGlControl? _shaded;
+    private SceneGizmoOverlay? _gizmoOverlay;
     private bool _shadedPreview;
     private Point? _last;
     private bool _orbiting;
@@ -88,6 +89,8 @@ public sealed class SceneViewportControl : Panel
             _camera.Zoom((float)e.Delta.Y);
             e.Handled = true;
         };
+        _gizmoOverlay = new SceneGizmoOverlay(session, _camera);
+        Children.Add(_gizmoOverlay);
         RefreshGizmoOrigin();
     }
 
@@ -162,6 +165,13 @@ public sealed class SceneViewportControl : Panel
         return Task.FromResult(SceneViewportExporter.TryExportControlPng(this, path));
     }
 
+    public Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync()
+    {
+        if (_shadedPreview && _shaded is not null)
+            return _shaded.CaptureRgbaAsync();
+        return Task.FromResult<(byte[] Rgba, int Width, int Height)?>(null);
+    }
+
     private void SyncRaylibResolution()
     {
         if (_raylibHost is null)
@@ -217,16 +227,20 @@ public sealed class SceneViewportControl : Panel
 
         RefreshGizmoOrigin();
         _potentialPick = true;
-        _draggingGizmo = _camera.GizmoOrigin is not null && NearGizmo(_last.Value);
+        _draggingGizmo = TryBeginGizmoDrag(_last.Value);
         e.Pointer.Capture(this);
         e.Handled = true;
     }
 
     private void OnMoved(object? sender, PointerEventArgs e)
     {
-        if (_last is null)
-            return;
         var p = e.GetPosition(this);
+        if (_last is null)
+        {
+            HoverGizmo(p);
+            return;
+        }
+
         var dx = (float)(p.X - _last.Value.X);
         var dy = (float)(p.Y - _last.Value.Y);
 
@@ -247,16 +261,32 @@ public sealed class SceneViewportControl : Panel
         if (_draggingGizmo && (MathF.Abs(dx) + MathF.Abs(dy) > 0.5f))
         {
             _potentialPick = false;
-            var scale = _camera.Orbit.Distance * 0.0025f;
-            _session.Execute(new AgentCommand
+            if (_camera.GizmoOrigin is { } origin && _camera.GizmoAxis != SceneGizmoAxis.None)
             {
-                ActionId = SceneSessionActionIds.MoveSelection,
-                X = dx * scale,
-                Y = -dy * scale,
-                Z = 0,
-            });
+                var length = SceneGizmo.AxisLength(_session, _camera);
+                var delta = SceneGizmo.DragDelta(
+                    _camera,
+                    _camera.GizmoAxis,
+                    origin,
+                    length,
+                    (float)_last.Value.X,
+                    (float)_last.Value.Y,
+                    (float)p.X,
+                    (float)p.Y,
+                    (float)Bounds.Width,
+                    (float)Bounds.Height);
+                _session.Execute(new AgentCommand
+                {
+                    ActionId = SceneSessionActionIds.MoveSelection,
+                    X = delta.X,
+                    Y = delta.Y,
+                    Z = delta.Z,
+                });
+            }
+
             RefreshGizmoOrigin();
             _last = p;
+            RequestPresent();
             return;
         }
 
@@ -277,6 +307,8 @@ public sealed class SceneViewportControl : Panel
         _draggingGizmo = false;
         _potentialPick = false;
         _last = null;
+        _camera.GizmoAxis = SceneGizmoAxis.None;
+        RequestPresent();
         e.Pointer.Capture(null);
         e.Handled = true;
     }
@@ -330,20 +362,9 @@ public sealed class SceneViewportControl : Panel
     {
         var edit = _session.Document.Edit;
         Vector3? origin = null;
-        if (edit.Mode == SceneEditMode.Object && _session.Document.SelectionId is { } sid)
+        if (edit.Mode == SceneEditMode.Object && SceneGizmo.TryGetOrigin(_session, out var gizmoOrigin))
         {
-            var mesh = _session.Evaluator.Cache.EvaluatedMeshes.FirstOrDefault(m => m.SourceId == sid);
-            if (mesh is not null && mesh.Vertices.Length > 0)
-            {
-                var sum = Vector3.Zero;
-                foreach (var v in mesh.Vertices)
-                    sum += Vector3.Transform(v, mesh.World);
-                origin = sum / mesh.Vertices.Length;
-            }
-            else if (_session.Document.Find(sid) is { } node)
-            {
-                origin = node.Transform.PositionV;
-            }
+            origin = gizmoOrigin;
         }
         else if (edit.Mode != SceneEditMode.Object && edit.EditMeshId is { } mid)
         {
@@ -353,6 +374,48 @@ public sealed class SceneViewportControl : Panel
         }
 
         _camera.GizmoOrigin = origin;
+        if (origin is null)
+            _camera.GizmoAxis = SceneGizmoAxis.None;
+        _gizmoOverlay?.InvalidateVisual();
+    }
+
+    private bool TryBeginGizmoDrag(Point local)
+    {
+        if (_camera.GizmoOrigin is not { } origin)
+            return false;
+        var axis = SceneGizmo.PickAxis(
+            _camera,
+            origin,
+            SceneGizmo.AxisLength(_session, _camera),
+            (float)local.X,
+            (float)local.Y,
+            (float)Bounds.Width,
+            (float)Bounds.Height);
+        _camera.GizmoAxis = axis;
+        return axis != SceneGizmoAxis.None;
+    }
+
+    private void HoverGizmo(Point local)
+    {
+        RefreshGizmoOrigin();
+        var next = SceneGizmoAxis.None;
+        if (_camera.GizmoOrigin is { } origin)
+        {
+            next = SceneGizmo.PickAxis(
+                _camera,
+                origin,
+                SceneGizmo.AxisLength(_session, _camera),
+                (float)local.X,
+                (float)local.Y,
+                (float)Bounds.Width,
+                (float)Bounds.Height);
+        }
+
+        if (_camera.GizmoAxis == next)
+            return;
+        _camera.GizmoAxis = next;
+        RequestPresent();
+        _gizmoOverlay?.InvalidateVisual();
     }
 
     private static Vector3? ComponentCentroid(EvaluatedMesh mesh, MeshEditState edit)
@@ -396,16 +459,4 @@ public sealed class SceneViewportControl : Panel
         return sum / pts.Count;
     }
 
-    private bool NearGizmo(Point local)
-    {
-        if (_camera.GizmoOrigin is not { } origin)
-            return false;
-        var ray = _camera.BuildScreenRay((float)local.X, (float)local.Y, (float)Bounds.Width, (float)Bounds.Height);
-        var w = origin - ray.Position;
-        var proj = Vector3.Dot(w, ray.Direction);
-        if (proj < 0)
-            return false;
-        var closest = ray.Position + ray.Direction * proj;
-        return Vector3.Distance(closest, origin) < MathF.Max(0.25f, _camera.Orbit.Distance * 0.04f);
-    }
 }

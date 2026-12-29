@@ -86,21 +86,32 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         void main() { FragColor = vec4(vColor, 0.55); }
         """;
 
+    private const string GizmoFs = """
+        #version 330 core
+        in vec3 vColor;
+        out vec4 FragColor;
+        void main() { FragColor = vec4(vColor, 1.0); }
+        """;
+
     private readonly GlCommands _gl;
     private readonly uint _meshProgram;
     private readonly uint _wireProgram;
+    private readonly uint _gizmoProgram;
     private readonly uint _meshVao;
     private readonly uint _meshVbo;
     private readonly uint _glassVao;
     private readonly uint _glassVbo;
     private readonly uint _wireVao;
     private readonly uint _wireVbo;
+    private readonly uint _gizmoVao;
+    private readonly uint _gizmoVbo;
     private readonly int _uMvpMesh;
     private readonly int _uAmbient;
     private readonly int _uExposure;
     private readonly int _uEye;
     private readonly int _uLightCount;
     private readonly int _uMvpWire;
+    private readonly int _uMvpGizmo;
     private readonly int[] _uLightPosLoc = new int[MaxLights];
     private readonly int[] _uLightColorLoc = new int[MaxLights];
     private readonly int[] _uLightIntensityLoc = new int[MaxLights];
@@ -108,10 +119,13 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     private readonly List<float> _meshFloats = new(65536);
     private readonly List<float> _glassFloats = new(8192);
     private readonly List<float> _wireFloats = new(8192);
+    private readonly List<float> _gizmoFloats = new(64);
     private readonly List<WireSegment> _segments = new(4096);
+    private readonly List<WireSegment> _gizmoSegments = new(16);
     private int _meshVertexCount;
     private int _glassVertexCount;
     private int _wireVertexCount;
+    private int _gizmoVertexCount;
     private bool _disposed;
 
     public SceneShadedGlGpu(GlInterface glInterface)
@@ -119,6 +133,7 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _gl = GlCommands.FromProcAddress(glInterface.GetProcAddress);
         _meshProgram = _gl.CompileProgram(MeshVs, MeshFs);
         _wireProgram = _gl.CompileProgram(WireVs, WireFs);
+        _gizmoProgram = _gl.CompileProgram(WireVs, GizmoFs);
         _uMvpMesh = _gl.GetUniformLocation(_meshProgram, "uMvp");
         _uAmbient = _gl.GetUniformLocation(_meshProgram, "uAmbient");
         _uExposure = _gl.GetUniformLocation(_meshProgram, "uExposure");
@@ -133,6 +148,7 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         }
 
         _uMvpWire = _gl.GetUniformLocation(_wireProgram, "uMvp");
+        _uMvpGizmo = _gl.GetUniformLocation(_gizmoProgram, "uMvp");
 
         _meshVao = _gl.GenVertexArray();
         _meshVbo = _gl.GenBuffer();
@@ -156,6 +172,13 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _gl.BindVertexArray(_wireVao);
         _gl.BindArrayBuffer(_wireVbo);
         const uint wireStride = 6 * sizeof(float);
+        _gl.VertexAttribFloat(0, 3, wireStride, 0);
+        _gl.VertexAttribFloat(1, 3, wireStride, 3 * sizeof(float));
+
+        _gizmoVao = _gl.GenVertexArray();
+        _gizmoVbo = _gl.GenBuffer();
+        _gl.BindVertexArray(_gizmoVao);
+        _gl.BindArrayBuffer(_gizmoVbo);
         _gl.VertexAttribFloat(0, 3, wireStride, 0);
         _gl.VertexAttribFloat(1, 3, wireStride, 3 * sizeof(float));
 
@@ -231,6 +254,8 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
                 _gl.DisableBlend();
             }
         }
+
+        DrawGizmo(session, camera, mvp);
     }
 
     public void ReadRgba(Span<byte> rgba, int w, int h)
@@ -250,8 +275,11 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _gl.DeleteVertexArray(_glassVao);
         _gl.DeleteBuffer(_wireVbo);
         _gl.DeleteVertexArray(_wireVao);
+        _gl.DeleteBuffer(_gizmoVbo);
+        _gl.DeleteVertexArray(_gizmoVao);
         _gl.DeleteProgram(_meshProgram);
         _gl.DeleteProgram(_wireProgram);
+        _gl.DeleteProgram(_gizmoProgram);
     }
 
     private void UploadLights(SceneSessionService session, float lightScale)
@@ -353,6 +381,37 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
             Upload(_meshVbo, CollectionsMarshal.AsSpan(_meshFloats));
         if (_glassVertexCount >= 3)
             Upload(_glassVbo, CollectionsMarshal.AsSpan(_glassFloats));
+    }
+
+    private void DrawGizmo(SceneSessionService session, SceneViewportCamera camera, System.Numerics.Matrix4x4 mvp)
+    {
+        _gizmoSegments.Clear();
+        var length = SceneGizmo.AxisLength(session, camera);
+        WireSceneLineBuilder.AppendSplines(_gizmoSegments, session);
+        WireSceneLineBuilder.AppendSelectionAxes(_gizmoSegments, session, length, camera.GizmoAxis);
+        _gizmoFloats.Clear();
+        foreach (var seg in _gizmoSegments)
+        {
+            var r = seg.R / 255f;
+            var g = seg.G / 255f;
+            var b = seg.Blue / 255f;
+            _gizmoFloats.Add(seg.A.X); _gizmoFloats.Add(seg.A.Y); _gizmoFloats.Add(seg.A.Z);
+            _gizmoFloats.Add(r); _gizmoFloats.Add(g); _gizmoFloats.Add(b);
+            _gizmoFloats.Add(seg.B.X); _gizmoFloats.Add(seg.B.Y); _gizmoFloats.Add(seg.B.Z);
+            _gizmoFloats.Add(r); _gizmoFloats.Add(g); _gizmoFloats.Add(b);
+        }
+
+        _gizmoVertexCount = _gizmoFloats.Count / 6;
+        if (_gizmoVertexCount < 2)
+            return;
+
+        Upload(_gizmoVbo, CollectionsMarshal.AsSpan(_gizmoFloats));
+        _gl.DisableDepth();
+        _gl.UseProgram(_gizmoProgram);
+        _gl.UniformMatrix4(_uMvpGizmo, mvp);
+        _gl.BindVertexArray(_gizmoVao);
+        _gl.DrawLines(_gizmoVertexCount);
+        _gl.EnableDepthLequal();
     }
 
     private void RebuildWire(SceneSessionService session)

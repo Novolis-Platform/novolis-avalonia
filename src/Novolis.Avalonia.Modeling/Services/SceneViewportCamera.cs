@@ -29,6 +29,9 @@ public sealed class SceneViewportCamera
     public OrbitCameraRig Orbit => _orbit;
     public Vector3? GizmoOrigin { get; set; }
 
+    /// <summary>Axis currently hovered or dragged on the move gizmo.</summary>
+    public SceneGizmoAxis GizmoAxis { get; set; }
+
     /// <summary>
     /// When true, <see cref="ApplyActiveCameraFromDocument"/> may pull the orbit from the document camera.
     /// User orbit/zoom/fit always own the view afterward (CAD navigation is not locked to the camera node).

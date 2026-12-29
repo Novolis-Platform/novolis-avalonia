@@ -30,6 +30,133 @@ public sealed class CadDraft3DShadePainterTests
         await Assert.That(painter.SceneRebuilds).IsEqualTo(2);
     }
 
+    [Test]
+    public async Task PrepareScene_KeepsHullMeshAndSkipsShellPlates()
+    {
+        var document = new CadDocument { Name = "mesh-preview" };
+        var layer = CadVec.EnsureDefaultLayer(document);
+        document.Entities.Add(new CadEntity
+        {
+            Kind = "mesh",
+            Name = "ext-oml-hull",
+            LayerId = layer,
+            MeshVertices =
+            [
+                CadVec.Xyz(-0.5f, 0f, -0.5f),
+                CadVec.Xyz(0.5f, 0f, -0.5f),
+                CadVec.Xyz(0f, 0.8f, 0.5f),
+            ],
+            MeshIndices = [0, 1, 2],
+            Properties = new Dictionary<string, System.Text.Json.JsonElement>
+            {
+                ["role"] = System.Text.Json.JsonSerializer.SerializeToElement("outer hull (manufacturer OML)"),
+            },
+        });
+        document.Entities.Add(new CadEntity
+        {
+            Kind = "box",
+            Name = "shell-panel-s0-e0",
+            Center = [0f, 0.4f, 0f],
+            HalfExtents = [0.45f, 0.4f, 0.45f],
+            LayerId = layer,
+            Properties = new Dictionary<string, System.Text.Json.JsonElement>
+            {
+                ["cadPartKind"] = System.Text.Json.JsonSerializer.SerializeToElement("ShellPanel"),
+            },
+        });
+
+        var painter = new CadDraft3DShadePainter();
+        painter.PrepareScene(document, static _ => true);
+        await Assert.That(painter.ShadedPartCount).IsEqualTo(1);
+
+        painter.Invalidate();
+        painter.PrepareScene(document, entity => entity.Name == "shell-panel-s0-e0");
+        await Assert.That(painter.ShadedPartCount).IsEqualTo(1);
+
+        document.Entities.Add(new CadEntity
+        {
+            Kind = "box",
+            Name = "FRAME-F0",
+            Center = [0f, 0.4f, 0f],
+            HalfExtents = [0.05f, 0.4f, 0.4f],
+            LayerId = document.Entities[0].LayerId,
+        });
+        document.Entities[0].Visible = false;
+        painter.Invalidate();
+        painter.PrepareScene(document, static _ => true);
+        await Assert.That(painter.ShadedPartCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task PrepareScene_HidesOverlayWhenHullIsHidden()
+    {
+        var document = MeshPreviewDocument(out var hull, out var panel, out var frame);
+        hull.Visible = false;
+
+        var painter = new CadDraft3DShadePainter();
+        painter.PrepareScene(document, static _ => true);
+        await Assert.That(painter.ShadedPartCount).IsEqualTo(1);
+
+        var picker = new CadDraft3DPicker();
+        picker.Prepare(document, static _ => true);
+        await Assert.That(picker.CachedMeshCount).IsEqualTo(1);
+
+        frame.Visible = false;
+        picker.Invalidate();
+        picker.Prepare(document, static _ => true);
+        await Assert.That(picker.CachedMeshCount).IsEqualTo(1);
+        painter.Invalidate();
+        painter.PrepareScene(document, static _ => true);
+        await Assert.That(painter.ShadedPartCount).IsEqualTo(1);
+    }
+
+    private static CadDocument MeshPreviewDocument(out CadEntity hull, out CadEntity panel, out CadEntity frame)
+    {
+        var document = new CadDocument { Name = "mesh-preview-hidden" };
+        var layer = CadVec.EnsureDefaultLayer(document);
+        hull = new CadEntity
+        {
+            Kind = "mesh",
+            Name = "ext-oml-hull",
+            LayerId = layer,
+            MeshVertices =
+            [
+                CadVec.Xyz(-0.5f, 0f, -0.5f),
+                CadVec.Xyz(0.5f, 0f, -0.5f),
+                CadVec.Xyz(0f, 0.8f, 0.5f),
+            ],
+            MeshIndices = [0, 1, 2],
+            Properties = new Dictionary<string, System.Text.Json.JsonElement>
+            {
+                ["role"] = System.Text.Json.JsonSerializer.SerializeToElement("outer hull (manufacturer OML)"),
+            },
+        };
+        panel = new CadEntity
+        {
+            Kind = "box",
+            Name = "shell-panel-s0-e0",
+            Center = [0f, 0.4f, 0f],
+            HalfExtents = [0.45f, 0.4f, 0.45f],
+            LayerId = layer,
+            Properties = new Dictionary<string, System.Text.Json.JsonElement>
+            {
+                ["cadPartKind"] = System.Text.Json.JsonSerializer.SerializeToElement("ShellPanel"),
+            },
+        };
+        frame = new CadEntity
+        {
+            Kind = "box",
+            Name = "FRAME-F0",
+            Center = [0f, 0.4f, 0f],
+            HalfExtents = [0.05f, 0.4f, 0.4f],
+            LayerId = layer,
+        };
+        document.Entities.Add(hull);
+        document.Entities.Add(panel);
+        document.Entities.Add(frame);
+        return document;
+    }
+
     private static CadDocument Boxes(int count)
     {
         var document = new CadDocument { Name = "shade-cache" };

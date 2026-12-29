@@ -28,7 +28,7 @@ public sealed class CadDocumentSession
                 return;
             }
 
-            if (_selectedLookup.Contains(value.Value))
+            if (SelectedGroupName is null && _selectedLookup.Contains(value.Value))
                 return;
 
             ClearSelectionIds();
@@ -39,9 +39,22 @@ public sealed class CadDocumentSession
     /// <summary>Ordered multi-selection (Connect, Bridge). First entry mirrors <see cref="SelectedId"/> when set.</summary>
     public List<Guid> SelectedIds { get; } = [];
 
+    /// <summary>Group row selected in Objects. Members highlight in the viewport.</summary>
+    public string? SelectedGroupName { get; private set; }
+
+    /// <summary>Member ids of <see cref="SelectedGroupName"/>.</summary>
+    public List<Guid> SelectedGroupIds { get; } = [];
+
     private readonly HashSet<Guid> _selectedLookup = [];
 
     public bool IsSelected(Guid id) => _selectedLookup.Contains(id);
+
+    public IReadOnlyList<Guid> FrameIds =>
+        SelectedGroupIds.Count > 0
+            ? SelectedGroupIds
+            : SelectedIds.Count > 0
+                ? SelectedIds
+                : SelectedId is { } id ? [id] : [];
 
     /// <summary>Optional semantic assembly/part hierarchy for the active document.</summary>
     public CadHierarchyRegistry? Hierarchy { get; private set; }
@@ -130,6 +143,22 @@ public sealed class CadDocumentSession
         Notify();
     }
 
+    /// <summary>Starts an unsaved empty document without restoring the last file.</summary>
+    public void OpenEmpty()
+    {
+        _settings.Load();
+        LeaveWorkingSet(saveIfDirty: false);
+        Document = CreateStarter();
+        CadMaterialLibrary.Bind(Document, null);
+        BindDocumentHierarchy();
+        ApplyStackedPlanElevation();
+        DocumentPath = string.Empty;
+        SelectedId = null;
+        ClearSelectionIds();
+        IsDirty = false;
+        Notify();
+    }
+
     public void OpenFromPath(string path)
     {
         LeaveWorkingSet(saveIfDirty: true);
@@ -173,9 +202,11 @@ public sealed class CadDocumentSession
 
     public void IsolateSelection(bool local = true)
     {
-        if (SelectedIds.Count == 0 && SelectedId is null)
+        if (SelectedGroupIds.Count == 0 && SelectedIds.Count == 0 && SelectedId is null)
             throw new InvalidOperationException("Select an assembly, part, or space member first.");
-        var seeds = SelectedIds.Count > 0 ? SelectedIds.ToArray() : [SelectedId!.Value];
+        var seeds = SelectedGroupIds.Count > 0
+            ? SelectedGroupIds.ToArray()
+            : SelectedIds.Count > 0 ? SelectedIds.ToArray() : [SelectedId!.Value];
         EnterWorkingSet(seeds, local, spaceName: null, related: true);
     }
 
@@ -421,9 +452,27 @@ public sealed class CadDocumentSession
         Notify();
     }
 
+    public void SelectGroup(string name, IEnumerable<Guid> ids)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(ids);
+        ClearSelectionIds();
+        SelectedGroupName = name;
+        foreach (var id in ids)
+        {
+            if (_selectedLookup.Add(id))
+                SelectedGroupIds.Add(id);
+        }
+
+        _selectedId = null;
+        Notify();
+    }
+
     private void ClearSelectionIds()
     {
         SelectedIds.Clear();
+        SelectedGroupIds.Clear();
+        SelectedGroupName = null;
         _selectedLookup.Clear();
     }
 

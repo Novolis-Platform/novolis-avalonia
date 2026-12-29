@@ -133,15 +133,15 @@ public sealed class AssetStudioPreviewPanel : AssetStudioPanel
             return;
         }
 
-        var png = AssetStudioActualPreviewRenderer.Render(
+        var png = AssetStudioRaylibPreviewRenderer.Render(
             compilation,
             "Material Sphere",
-            width: 480,
-            height: 360);
+            width: 640,
+            height: 480);
         _lastResult = new AssetStudioPreviewResult(
-            "CPU material viewport",
+            "Raylib material viewport",
             "Ready",
-            Details: $"{materialName} · lit reference sphere",
+            Details: $"{materialName} · Raylib look sphere",
             PngBytes: png);
         _status.Text = _lastResult.DisplayText;
         SetImage(png);

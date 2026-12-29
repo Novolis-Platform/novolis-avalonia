@@ -13,6 +13,7 @@ public sealed class MeshAttributePanel : UserControl
 {
     private readonly SceneSessionService _session;
     private readonly StackPanel _body = new() { Margin = new Thickness(8), Spacing = 4 };
+    private bool _shadedPreview;
 
     public MeshAttributePanel(SceneSessionService session)
     {
@@ -35,11 +36,18 @@ public sealed class MeshAttributePanel : UserControl
         Refresh();
     }
 
+    public void SetShadedPreview(bool shaded)
+    {
+        _shadedPreview = shaded;
+        Refresh();
+    }
+
     public void Refresh()
     {
         _body.Children.Clear();
         var edit = _session.Document.Edit;
-        _body.Children.Add(Chrome.Label($"Mode: {edit.Mode}  Display: {edit.DisplayMode}"));
+        var display = _shadedPreview ? "Shaded" : edit.DisplayMode.ToString();
+        _body.Children.Add(Chrome.Label($"Mode: {edit.Mode}  Display: {display}"));
         _body.Children.Add(Chrome.Label($"Component selection: {edit.SelectionCount}"));
 
         var id = edit.EditMeshId ?? _session.Document.SelectionId;

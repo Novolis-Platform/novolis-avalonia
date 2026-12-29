@@ -152,33 +152,12 @@ public static class CadExchangeActions
         if (meshes.Count == 0)
             return Fail(actionId, "File has no mesh.", "empty");
 
-        var layerId = CadVec.EnsureDefaultLayer(document.Document);
-        var added = 0;
-        foreach (var mesh in meshes)
-        {
-            document.Document.Entities.Add(new CadEntity
-            {
-                Name = UniqueName(document.Document, mesh.Name),
-                Kind = "mesh",
-                MeshVertices = mesh.Vertices.Select(CadVec.From).ToList(),
-                MeshIndices = mesh.Indices.ToList(),
-                LayerId = layerId,
-            });
-            added++;
-        }
-
+        var modelName = Path.GetFileNameWithoutExtension(command.Path);
+        var added = CadMeshImport.Add(document.Document, meshes, modelName);
         document.MarkDirty();
-        return Ok(actionId, added == 1 ? "Imported 1 mesh." : $"Imported {added} meshes.");
-    }
-
-    private static string UniqueName(CadDocument document, string name)
-    {
-        var stem = string.IsNullOrWhiteSpace(name) ? "mesh" : name;
-        var candidate = stem;
-        var n = 2;
-        while (document.Entities.Any(entity => string.Equals(entity.Name, candidate, StringComparison.OrdinalIgnoreCase)))
-            candidate = stem + "-" + n++;
-        return candidate;
+        return Ok(actionId, added.Count == 1 && meshes.Count == 1
+            ? "Imported 1 model."
+            : $"Imported model {added[0]}.");
     }
 
     public static CadCommandResultDto Measure(CadDocumentSession document)
@@ -226,7 +205,11 @@ public static class CadExchangeActions
         var entity = document.Document.Entities.FirstOrDefault(e => e.Id == entityId);
         if (entity is null)
             return false;
-        var points = CadVec.EnumerateWorldPoints(entity).ToArray();
+        var points = CadImportedModel.Is(entity)
+            ? CadImportedModel.Children(document.Document, entity.Id)
+                .SelectMany(child => CadVec.EnumerateWorldPoints(child))
+                .ToArray()
+            : CadVec.EnumerateWorldPoints(entity).ToArray();
         if (points.Length == 0)
             return false;
         var min = points[0];

@@ -14,6 +14,7 @@ internal static class AgentTypeHandler
         return target switch
         {
             TextBox textBox => ApplyTextBox(textBox, request),
+            NumericUpDown numeric => ApplyNumeric(numeric, request),
             TextBlock => new UiTypeResponseDto(request.RequestId, false, "Cannot type into TextBlock."),
             ContentControl { Content: string } contentControl => ApplyContentString(contentControl, request),
             _ => null
@@ -31,6 +32,21 @@ internal static class AgentTypeHandler
     static UiTypeResponseDto? ApplyContentString(ContentControl contentControl, UiTypeRequestDto request)
     {
         contentControl.Content = request.Text;
+        return null;
+    }
+
+    static UiTypeResponseDto? ApplyNumeric(NumericUpDown numeric, UiTypeRequestDto request)
+    {
+        var text = request.Clear
+            ? request.Text
+            : (numeric.Text ?? string.Empty) + request.Text;
+        if (!decimal.TryParse(text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            && !decimal.TryParse(text, out value))
+        {
+            return new UiTypeResponseDto(request.RequestId, false, "Numeric value required.");
+        }
+
+        numeric.Value = value;
         return null;
     }
 

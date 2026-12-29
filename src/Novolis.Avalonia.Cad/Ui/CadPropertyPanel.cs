@@ -96,6 +96,16 @@ public sealed class CadPropertyPanel : UserControl
         _body.Children.Clear();
         _nameBox = null;
         var selected = SelectedEntities();
+        if (_document.SelectedGroupName is { } groupName)
+        {
+            _title.IsVisible = true;
+            _title.Text = groupName;
+            _body.Children.Add(Hint($"{_document.SelectedGroupIds.Count} members"));
+            AddGroupMaterialReadout();
+            AddWorkingSetInfo();
+            return;
+        }
+
         if (selected.Count == 0)
         {
             _title.Text = "";
@@ -221,11 +231,19 @@ public sealed class CadPropertyPanel : UserControl
         tagBox.PlaceholderText = tags is null ? "Mixed tags" : "tag, tag";
         BindApply(tagBox, text => Execute(CadSessionActionIds.SetTags, prompt: text));
 
-        var level = Shared(selected, entity => entity.Level.ToString(CultureInfo.InvariantCulture));
-        var levelBox = Field(level ?? "");
-        levelBox.PlaceholderText = level is null ? "Mixed" : "Level";
-        BindApply(levelBox, text => Execute(CadSessionActionIds.SetLevel, kind: text));
-        _body.Children.Add(PairRow(("Tags", tagBox), ("Level", levelBox)));
+        if (_workspace == CadWorkspace.Modeling)
+        {
+            _body.Children.Add(new TextBlock { Text = "Tags", FontSize = 11, Opacity = 0.7 });
+            _body.Children.Add(tagBox);
+        }
+        else
+        {
+            var level = Shared(selected, entity => entity.Level.ToString(CultureInfo.InvariantCulture));
+            var levelBox = Field(level ?? "");
+            levelBox.PlaceholderText = level is null ? "Mixed" : "Level";
+            BindApply(levelBox, text => Execute(CadSessionActionIds.SetLevel, kind: text));
+            _body.Children.Add(PairRow(("Tags", tagBox), ("Level", levelBox)));
+        }
 
         var visible = selected.All(entity => entity.Visible);
         var hidden = selected.All(entity => !entity.Visible);
@@ -279,169 +297,26 @@ public sealed class CadPropertyPanel : UserControl
     private void AddMaterialEditor(IReadOnlyList<CadEntity> selected)
     {
         var material = Shared(selected, entity => entity.Material ?? "");
-        var names = CadMaterialLibrary.For(_document.Document).Names().ToList();
-        if (!string.IsNullOrWhiteSpace(material) && !names.Contains(material, StringComparer.OrdinalIgnoreCase))
-            names.Insert(0, material);
-        var picker = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = names,
-            SelectedItem = material,
-            PlaceholderText = material is null ? "Mixed materials" : "Material",
-            IsEditable = true,
-        };
-        picker.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<string>((name, _) =>
-        {
-            if (string.IsNullOrWhiteSpace(name))
-                return new TextBlock { Text = name };
-            return new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children =
-                {
-                    new CadMaterialSphere
-                    {
-                        Width = 22,
-                        Height = 22,
-                        Material = CadMaterialSphere.Resolve(_document.Document, name),
-                    },
-                    new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 },
-                },
-            };
-        });
-        picker.SelectionChanged += (_, _) =>
-        {
-            if (_editing || _binding || picker.SelectedItem is not string name || string.IsNullOrWhiteSpace(name))
-                return;
-            Execute(CadSessionActionIds.SetMaterial, kind: name);
-        };
-        picker.LostFocus += (_, _) =>
-        {
-            if (_editing || _binding)
-                return;
-            var typed = picker.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(typed) || string.Equals(typed, material, StringComparison.OrdinalIgnoreCase))
-                return;
-            Execute(CadSessionActionIds.SetMaterial, kind: typed);
-        };
-        var resolved = selected
-            .Select(entity => CadMaterialLibrary.For(_document.Document).Resolve(entity))
-            .ToArray();
-        var swatch = new CadMaterialSphere
-        {
-            Width = 28,
-            Height = 28,
-            Material = resolved.Length > 0 ? resolved[0] : new CadResolvedMaterial(),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
-        };
-        var materialRow = new DockPanel();
-        DockPanel.SetDock(swatch, Dock.Left);
-        materialRow.Children.Add(swatch);
-        materialRow.Children.Add(picker);
         _body.Children.Add(Label("Material"));
-        _body.Children.Add(materialRow);
+        _body.Children.Add(Hint(string.IsNullOrWhiteSpace(material) ? (material is null ? "Mixed" : "—") : material));
         var coating = selected.Select(entity => entity.Coating ?? (CadCoatingPresets.IsCoating(entity.Material) ? entity.Material : null))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var coatingNames = CadCoatingPresets.Names.ToList();
-        foreach (var catalog in CadMaterialLibrary.For(_document.Document).Shapes.Coatings)
-        {
-            if (!string.IsNullOrWhiteSpace(catalog.Name) && !coatingNames.Contains(catalog.Name, StringComparer.OrdinalIgnoreCase))
-                coatingNames.Add(catalog.Name);
-        }
-
-        coatingNames.Insert(0, "none");
-        var coatingValue = coating.Length == 1 ? coating[0] ?? "none" : null;
-        var coatingPicker = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = coatingNames,
-            SelectedItem = coatingValue,
-            PlaceholderText = coatingValue is null ? "Mixed coatings" : "Coating",
-            IsEditable = true,
-        };
-        coatingPicker.SelectionChanged += (_, _) =>
-        {
-            if (_editing || _binding || coatingPicker.SelectedItem is not string name || string.IsNullOrWhiteSpace(name))
-                return;
-            Execute(CadSessionActionIds.Paint, kind: name);
-        };
-        coatingPicker.LostFocus += (_, _) =>
-        {
-            if (_editing || _binding)
-                return;
-            var typed = coatingPicker.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(typed) || string.Equals(typed, coatingValue, StringComparison.OrdinalIgnoreCase))
-                return;
-            Execute(CadSessionActionIds.Paint, kind: typed);
-        };
+        var coatingValue = coating.Length == 1 ? coating[0] : null;
         _body.Children.Add(Label("Coating"));
-        _body.Children.Add(coatingPicker);
-
-        var finish = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("*,*"),
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"),
-        };
-        AddFinishCell(finish, 0, 0, "Albedo R", "albedoR", resolved, item => CadMaterialShade.Normalize(item.Albedo)[0]);
-        AddFinishCell(finish, 0, 1, "Albedo G", "albedoG", resolved, item => CadMaterialShade.Normalize(item.Albedo)[1]);
-        AddFinishCell(finish, 1, 0, "Albedo B", "albedoB", resolved, item => CadMaterialShade.Normalize(item.Albedo)[2]);
-        AddFinishCell(finish, 1, 1, "Roughness", "roughness", resolved, item => item.Roughness);
-        AddFinishCell(finish, 2, 0, "Metalness", "metalness", resolved, item => item.Metalness);
-        AddFinishCell(finish, 2, 1, "Coat", "coat", resolved, item => item.Coat);
-        AddFinishCell(finish, 3, 0, "Sheen", "sheen", resolved, item => item.Sheen);
-        AddFinishCell(finish, 3, 1, "Emission", "emission", resolved, item => item.Emission);
-        AddFinishCell(finish, 4, 0, "Grain mm", "grainMm", resolved, item => item.GrainMm);
-        AddFinishCell(finish, 4, 1, "Relief mm", "reliefMm", resolved, item => item.ReliefMm);
-        AddFinishCell(finish, 5, 0, "Transmission", "transmission", resolved, item => item.Transmission);
-        AddFinishCell(finish, 5, 1, "IOR", "ior", resolved, item => item.Ior);
-        AddFinishCell(finish, 6, 0, "Alpha", "alpha", resolved, item => item.Alpha);
-        AddFinishCell(finish, 6, 1, "Anisotropy", "anisotropy", resolved, item => item.Anisotropy);
-        AddFinishCell(finish, 7, 0, "Density", "density", resolved, item => item.Density);
-        _body.Children.Add(finish);
+        _body.Children.Add(Hint(coating.Length > 1 ? "Mixed" : string.IsNullOrWhiteSpace(coatingValue) ? "none" : coatingValue));
     }
 
-    private void AddFinishCell(
-        Grid grid,
-        int row,
-        int column,
-        string label,
-        string key,
-        IReadOnlyList<CadResolvedMaterial> resolved,
-        Func<CadResolvedMaterial, float> read)
+    private void AddGroupMaterialReadout()
     {
-        var shared = resolved.Count == 0
-            ? ""
-            : resolved.All(item => System.Math.Abs(read(item) - read(resolved[0])) < 0.0005f)
-                ? read(resolved[0]).ToString("0.###", CultureInfo.InvariantCulture)
-                : "";
-        var box = Field(shared);
-        box.PlaceholderText = string.IsNullOrEmpty(shared) && resolved.Count > 1 ? "Mixed" : label;
-        BindApply(box, text => Execute(
-            CadSessionActionIds.SetMaterialFinish,
-            properties: new Dictionary<string, string> { [key] = text }));
-        var cell = new StackPanel
-        {
-            Spacing = 2,
-            Margin = new Thickness(column == 0 ? 0 : 6, 0, column == 0 ? 6 : 0, 6),
-            Children = { Label(label), box },
-        };
-        Grid.SetRow(cell, row);
-        Grid.SetColumn(cell, column);
-        grid.Children.Add(cell);
-    }
-
-    private static IBrush SwatchBrush(IReadOnlyList<CadResolvedMaterial> resolved)
-    {
-        if (resolved.Count == 0)
-            return new SolidColorBrush(Color.FromRgb(118, 148, 168));
-        var albedo = CadMaterialShade.Normalize(resolved[0].Albedo);
-        return new SolidColorBrush(Color.FromRgb(
-            (byte)System.Math.Clamp((int)MathF.Round(albedo[0] * 255f), 0, 255),
-            (byte)System.Math.Clamp((int)MathF.Round(albedo[1] * 255f), 0, 255),
-            (byte)System.Math.Clamp((int)MathF.Round(albedo[2] * 255f), 0, 255)));
+        var selected = _document.SelectedGroupIds
+            .Select(id => _document.Document.Entities.FirstOrDefault(entity => entity.Id == id))
+            .Where(entity => entity is not null)
+            .Cast<CadEntity>()
+            .ToList();
+        if (selected.Count == 0)
+            return;
+        AddMaterialEditor(selected);
     }
 
     private void AddSizeEditors(CadEntity entity)

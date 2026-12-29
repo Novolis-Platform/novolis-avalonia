@@ -1,6 +1,7 @@
 using Novolis.AssetStudio.Authoring;
 using Novolis.Avalonia.AssetStudio;
 using Novolis.Visual.Compile;
+using Novolis.Visual.Materials;
 using Novolis.Visual.Presets;
 
 namespace Novolis.Avalonia.AssetStudio.Unit;
@@ -63,6 +64,79 @@ public sealed class MaterialAssetStudioPanelTests
         await Assert.That(result.Status).IsEqualTo("Ready");
         await Assert.That(result.PngBytes).IsNotNull();
         await Assert.That(result.PngBytes!.Length).IsGreaterThan(100);
+    }
+
+    [Test]
+    public async Task Cabin_white_look_exposes_finish_controls_and_compiles()
+    {
+        var cabin = CadLookCatalog.Find("cad.coating.cabin-white")!;
+        var inspector = new AssetStudioMaterialInspectorPanel();
+        inspector.SetMaterial(cabin);
+        var compilation = VisualMaterialCompiler.CompileMaterial(
+            cabin,
+            options: new VisualCompileOptions(
+                registry: VisualCompiler.CreateDefaultRegistry(),
+                strict: true));
+
+        await Assert.That(inspector.Graph!.Parameters.Length).IsGreaterThan(8);
+        await Assert.That(inspector.TryRefresh(cabin)).IsTrue();
+        await Assert.That(cabin.FindParameter("roughness")).IsNotNull();
+        await Assert.That(cabin.FindParameter("roughness")!.Editor.Group).IsEqualTo("Surface");
+        await Assert.That(compilation.IsValid).IsTrue();
+
+        var evaluated = AssetStudioMaterialEvaluation.Evaluate(compilation);
+        var scene = AssetStudioRaylibPreviewRenderer.ToSceneMaterial(evaluated);
+        await Assert.That(evaluated.Roughness).IsEqualTo(0.48);
+        await Assert.That(scene.Roughness).IsEqualTo((float)evaluated.Roughness);
+        await Assert.That(scene.Coat).IsEqualTo((float)evaluated.Clearcoat);
+        await Assert.That(scene.GrainMm).IsEqualTo((float)evaluated.GrainMm);
+        await Assert.That(scene.ReliefMm).IsEqualTo((float)evaluated.ReliefMm);
+        await Assert.That(scene.Sheen).IsEqualTo((float)evaluated.Sheen);
+        await Assert.That(scene.Transmission).IsEqualTo((float)evaluated.Transmission);
+        await Assert.That(scene.Ior).IsEqualTo((float)evaluated.Ior);
+        await Assert.That(scene.Anisotropy).IsEqualTo((float)evaluated.Anisotropy);
+        await Assert.That(scene.Absorption).IsEqualTo((float)evaluated.Absorption);
+
+        var granite = CadLookCatalog.Find("cad.stock.granite")!;
+        var graniteCompilation = VisualMaterialCompiler.CompileMaterial(
+            granite,
+            options: new VisualCompileOptions(
+                registry: VisualCompiler.CreateDefaultRegistry(),
+                strict: true));
+        var graniteValue = AssetStudioMaterialEvaluation.Evaluate(graniteCompilation);
+        await Assert.That(graniteValue.Pattern).IsEqualTo(1);
+        await Assert.That(graniteValue.PatternContrast).IsEqualTo(0.55);
+        await Assert.That(AssetStudioRaylibPreviewRenderer.ToSceneMaterial(graniteValue).Texture).IsNotNull();
+
+        var glass = AssetStudioMaterialEvaluation.EvaluateGraph(CadLookCatalog.Find("cad.stock.glass")!);
+        var alon = AssetStudioMaterialEvaluation.EvaluateGraph(CadLookCatalog.Find("cad.stock.alon")!);
+        await Assert.That(glass.Transmission).IsGreaterThan(0.9);
+        await Assert.That(alon.Transmission).IsGreaterThan(0.9);
+        await Assert.That(AssetStudioRaylibPreviewRenderer.ToSceneMaterial(glass).Transmission).IsEqualTo((float)glass.Transmission);
+        await Assert.That(AssetStudioRaylibPreviewRenderer.ToSceneMaterial(alon).Transmission).IsEqualTo((float)alon.Transmission);
+        await Assert.That(AssetStudioRaylibPreviewRenderer.ToSceneMaterial(alon).Ior).IsEqualTo(1.79f);
+    }
+
+    [Test]
+    public async Task Edited_roughness_changes_evaluated_raylib_finish()
+    {
+        var cabin = CadLookCatalog.Find("cad.coating.cabin-white")!;
+        var session = AssetStudioAuthoringSession.Create(
+            AssetStudioDocument.CreateMaterial(cabin));
+        var result = session.SetMaterialControl(
+            "roughness",
+            new Novolis.Visual.Definitions.ScalarValue(0.19));
+        await Assert.That(result.Succeeded).IsTrue();
+        var compilation = VisualMaterialCompiler.CompileMaterial(
+            result.Session.Document.Material!,
+            options: new VisualCompileOptions(
+                registry: VisualCompiler.CreateDefaultRegistry(),
+                strict: true));
+        var evaluated = AssetStudioMaterialEvaluation.Evaluate(compilation);
+        await Assert.That(evaluated.Roughness).IsEqualTo(0.19);
+        await Assert.That(
+                AssetStudioRaylibPreviewRenderer.ToSceneMaterial(evaluated).Roughness)
+            .IsEqualTo(0.19f);
     }
 
     [Test]

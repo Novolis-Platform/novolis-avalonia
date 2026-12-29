@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -15,6 +16,7 @@ public sealed class PropertyInspectorControl : UserControl
 {
     private readonly SceneSessionService _session;
     private readonly StackPanel _body = new() { Margin = new Thickness(8), Spacing = 6 };
+    private bool _suppress;
 
     public PropertyInspectorControl(SceneSessionService session)
     {
@@ -39,6 +41,18 @@ public sealed class PropertyInspectorControl : UserControl
 
     /// <summary>Main viewport camera — used by Match Viewport.</summary>
     public SceneViewportCamera? ViewportCamera { get; set; }
+
+    /// <summary>Look catalog shown on mesh and material selections.</summary>
+    public IReadOnlyList<SceneLookChoice>? LookChoices { get; set; }
+
+    /// <summary>Binds a recipe id to a mesh. Hosts supply the Visual catalog.</summary>
+    public Action<Guid, string>? BindLookHandler { get; set; }
+
+    /// <summary>Opens Asset Studio for graph surgery on a recipe id.</summary>
+    public Action<string>? OpenLookEditorHandler { get; set; }
+
+    /// <summary>Writes an exposed override onto a material instance.</summary>
+    public Action<Guid, string, float>? SetOverrideHandler { get; set; }
 
     private void MatchViewport(CameraNode cam)
     {
@@ -73,17 +87,25 @@ public sealed class PropertyInspectorControl : UserControl
 
     public void Refresh()
     {
+        _suppress = true;
         _body.Children.Clear();
         if (_session.Document.SelectionId is not { } id || _session.Document.Find(id) is not { } node)
         {
             _body.Children.Add(new TextBlock { Text = "Nothing selected.", Opacity = 0.7 });
+            _suppress = false;
             return;
         }
 
         _body.Children.Add(Label($"Name: {node.Name}"));
         _body.Children.Add(Label($"Kind: {node.GetType().Name}"));
-        _body.Children.Add(Label(
-            $"Pos: {node.Transform.Position[0]:0.###}, {node.Transform.Position[1]:0.###}, {node.Transform.Position[2]:0.###}"));
+        _body.Children.Add(Label("Position"));
+        _body.Children.Add(NumericRow("X", (decimal)node.Transform.Position[0], v => SetPos(node, 0, (float)v), "scene.pos.x"));
+        _body.Children.Add(NumericRow("Y", (decimal)node.Transform.Position[1], v => SetPos(node, 1, (float)v), "scene.pos.y"));
+        _body.Children.Add(NumericRow("Z", (decimal)node.Transform.Position[2], v => SetPos(node, 2, (float)v), "scene.pos.z"));
+        _body.Children.Add(Label("Rotation °"));
+        _body.Children.Add(NumericRow("X", (decimal)node.Transform.RotationDeg[0], v => SetRot(node, 0, (float)v), "scene.rot.x"));
+        _body.Children.Add(NumericRow("Y", (decimal)node.Transform.RotationDeg[1], v => SetRot(node, 1, (float)v), "scene.rot.y"));
+        _body.Children.Add(NumericRow("Z", (decimal)node.Transform.RotationDeg[2], v => SetRot(node, 2, (float)v), "scene.rot.z"));
 
         if (node is LightNode light)
         {
@@ -185,41 +207,271 @@ public sealed class PropertyInspectorControl : UserControl
                 ActionId = SceneSessionActionIds.MakeEditable,
                 NodeId = mesh.Id.ToString(),
             })));
+
+            var bound = mesh.MaterialId is Guid materialId
+                ? _session.Document.Find(materialId) as MaterialNode
+                : null;
+            AddLookAssignment(mesh, bound);
         }
 
-        _body.Children.Add(NumericRow("X", (decimal)node.Transform.Position[0], v => SetPos(0, (float)v)));
-        _body.Children.Add(NumericRow("Y", (decimal)node.Transform.Position[1], v => SetPos(1, (float)v)));
-        _body.Children.Add(NumericRow("Z", (decimal)node.Transform.Position[2], v => SetPos(2, (float)v)));
-
-        void SetPos(int axis, float value)
-        {
-            var cmd = new AgentCommand
-            {
-                ActionId = SceneSessionActionIds.SetTransform,
-                NodeId = node.Id.ToString(),
-            };
-            if (axis == 0) cmd.X = value;
-            if (axis == 1) cmd.Y = value;
-            if (axis == 2) cmd.Z = value;
-            // preserve other axes
-            cmd.X ??= node.Transform.Position[0];
-            cmd.Y ??= node.Transform.Position[1];
-            cmd.Z ??= node.Transform.Position[2];
-            _session.Execute(cmd);
-        }
 
         if (node is MaterialNode mat)
+        {
             _body.Children.Add(Label($"Color RGB ({mat.Color[0]:0.##},{mat.Color[1]:0.##},{mat.Color[2]:0.##})  rough {mat.Roughness:0.##}"));
+            AddMaterialLookFields(mat);
+        }
 
         if (node is GeneratorNode gen)
         {
-            _body.Children.Add(Label($"{gen.Generator} count={gen.Count} axis={gen.Axis}"));
+            _body.Children.Add(Label($"{gen.Generator}"));
+            if (gen.Generator == GeneratorKind.Cloner)
+            {
+                _body.Children.Add(NumericRow("Count", gen.Count, v =>
+                {
+                    gen.Count = System.Math.Max(1, (int)v);
+                    _session.Evaluator.InvalidateAll();
+                    _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.Select, NodeId = gen.Id.ToString() });
+                }));
+                _body.Children.Add(NumericRow("Ox", gen.Offset.Length > 0 ? (decimal)gen.Offset[0] : 0, v => SetClonerOffset(gen, 0, (float)v)));
+                _body.Children.Add(NumericRow("Oy", gen.Offset.Length > 1 ? (decimal)gen.Offset[1] : 0, v => SetClonerOffset(gen, 1, (float)v)));
+                _body.Children.Add(NumericRow("Oz", gen.Offset.Length > 2 ? (decimal)gen.Offset[2] : 0, v => SetClonerOffset(gen, 2, (float)v)));
+            }
+            else
+            {
+                _body.Children.Add(Label($"count={gen.Count} axis={gen.Axis}"));
+            }
+
             if (gen.Generator == GeneratorKind.Boole)
                 _body.Children.Add(Label($"Boolean {gen.BooleanKind} target={gen.TargetId} cutter={gen.CutterId}"));
         }
 
+        if (node is EffectorNode effector)
+        {
+            _body.Children.Add(Label($"Effector {effector.Effector}"));
+            _body.Children.Add(NumericRow("Strength", (decimal)effector.Strength, v => SetEffector(effector, strength: (float)v)));
+            _body.Children.Add(NumericRow("Px", (decimal)effector.Position[0], v => SetEffector(effector, x: (float)v)));
+            _body.Children.Add(NumericRow("Py", (decimal)effector.Position[1], v => SetEffector(effector, y: (float)v)));
+            _body.Children.Add(NumericRow("Pz", (decimal)effector.Position[2], v => SetEffector(effector, z: (float)v)));
+            _body.Children.Add(NumericRow("Rx", (decimal)effector.RotationDeg[0], v => SetEffector(effector, rx: (float)v)));
+            _body.Children.Add(NumericRow("Ry", (decimal)effector.RotationDeg[1], v => SetEffector(effector, ry: (float)v)));
+            _body.Children.Add(NumericRow("Rz", (decimal)effector.RotationDeg[2], v => SetEffector(effector, rz: (float)v)));
+            _body.Children.Add(NumericRow("Seed", effector.Seed, v => SetEffector(effector, seed: (int)v)));
+        }
+
+        if (node is SplineNode spline)
+        {
+            _body.Children.Add(Label($"Spline points: {spline.Points.Count}"));
+            _body.Children.Add(NumericRow("Closed", spline.Closed ? 1 : 0, v =>
+            {
+                _session.Execute(new AgentCommand
+                {
+                    ActionId = SceneSessionActionIds.SetSpline,
+                    NodeId = spline.Id.ToString(),
+                    Params = { ["closed"] = v >= 0.5m ? "true" : "false" },
+                });
+            }));
+        }
+
+        AddFollowFields(node);
+
         if (node is ModifierNode mod)
             _body.Children.Add(Label($"{mod.Modifier} tol={mod.Tolerance:0.####} levels={mod.Levels} dist={mod.Distance:0.##}"));
+
+        _suppress = false;
+    }
+
+    private void AddLookAssignment(MeshNode mesh, MaterialNode? material)
+    {
+        if (material?.RecipeId is { Length: > 0 } recipeId)
+            _body.Children.Add(Label("Look: " + recipeId));
+        else
+            _body.Children.Add(Label("Look: none"));
+
+        if (LookChoices is { Count: > 0 } choices && BindLookHandler is not null)
+        {
+            _body.Children.Add(Label("Assign look"));
+            var combo = new ComboBox
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                ItemsSource = choices.Select(choice => choice.DisplayName).ToList(),
+                SelectedItem = choices.FirstOrDefault(choice =>
+                    string.Equals(choice.RecipeId, material?.RecipeId, StringComparison.OrdinalIgnoreCase))?.DisplayName,
+            };
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (combo.SelectedIndex < 0 || combo.SelectedIndex >= choices.Count)
+                    return;
+                BindLookHandler(mesh.Id, choices[combo.SelectedIndex].RecipeId);
+            };
+            _body.Children.Add(combo);
+        }
+
+        if (material is not null)
+            AddMaterialLookFields(material);
+    }
+
+    private void AddMaterialLookFields(MaterialNode material)
+    {
+        if (!string.IsNullOrWhiteSpace(material.RecipeId))
+            _body.Children.Add(Label("Recipe: " + material.RecipeId));
+
+        if (OpenLookEditorHandler is not null && !string.IsNullOrWhiteSpace(material.RecipeId))
+        {
+            _body.Children.Add(Chrome.Btn("Open Asset Studio", () => OpenLookEditorHandler(material.RecipeId!)));
+        }
+
+        AddOverrideRow(material, "roughness", material.Roughness);
+        AddOverrideRow(material, "metallic", material.Metallic);
+        AddOverrideRow(material, "coat", material.Coat);
+        AddOverrideRow(material, "sheen", material.Sheen);
+        AddOverrideRow(material, "transmission", material.Transmission);
+        AddOverrideRow(material, "alpha", material.Alpha);
+        AddOverrideRow(material, "reliefMm", material.ReliefMm);
+    }
+
+    private void AddOverrideRow(MaterialNode material, string key, float fallback)
+    {
+        var value = material.Overrides is not null && material.Overrides.TryGetValue(key, out var stored)
+            ? stored
+            : fallback;
+        _body.Children.Add(NumericRow(key, (decimal)value, next =>
+        {
+            if (SetOverrideHandler is not null)
+            {
+                SetOverrideHandler(material.Id, key, (float)next);
+                return;
+            }
+
+            material.Overrides ??= new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            material.Overrides[key] = (float)next;
+            ApplyOverrideScalar(material, key, (float)next);
+            _session.Evaluator.NotifyNodeChanged(material);
+            _session.Execute(new AgentCommand
+            {
+                ActionId = SceneSessionActionIds.Select,
+                NodeId = material.Id.ToString(),
+            });
+        }));
+    }
+
+    private static void ApplyOverrideScalar(MaterialNode material, string key, float value)
+    {
+        switch (key)
+        {
+            case "roughness":
+                material.Roughness = value;
+                break;
+            case "metallic":
+                material.Metallic = value;
+                break;
+            case "coat":
+                material.Coat = value;
+                break;
+            case "sheen":
+                material.Sheen = value;
+                break;
+            case "transmission":
+                material.Transmission = value;
+                break;
+            case "alpha":
+                material.Alpha = value;
+                break;
+            case "reliefMm":
+                material.ReliefMm = value;
+                break;
+        }
+    }
+
+    private void SetClonerOffset(GeneratorNode gen, int axis, float value)
+    {
+        if (gen.Offset.Length < 3)
+            gen.Offset = [0, 0, 0];
+        gen.Offset[axis] = value;
+        _session.Evaluator.InvalidateAll();
+        _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.Select, NodeId = gen.Id.ToString() });
+    }
+
+    private void SetEffector(
+        EffectorNode effector,
+        float? strength = null,
+        float? x = null,
+        float? y = null,
+        float? z = null,
+        float? rx = null,
+        float? ry = null,
+        float? rz = null,
+        int? seed = null)
+    {
+        _session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetEffector,
+            NodeId = effector.Id.ToString(),
+            Distance = strength,
+            X = x,
+            Y = y,
+            Z = z,
+            Rx = rx,
+            Ry = ry,
+            Rz = rz,
+            Count = seed,
+        });
+    }
+
+    private void AddFollowFields(SceneNode node)
+    {
+        if (node is SplineNode or EffectorNode or MaterialNode)
+            return;
+
+        var splines = _session.Document.Nodes.OfType<SplineNode>().ToList();
+        if (splines.Count == 0 && node.FollowSplineId is null)
+            return;
+
+        _body.Children.Add(Label("Follow spline"));
+        var names = new List<string> { "(none)" };
+        names.AddRange(splines.Select(spline => spline.Name));
+        var selected = node.FollowSplineId is { } id
+            ? splines.FirstOrDefault(spline => spline.Id == id)?.Name ?? "(none)"
+            : "(none)";
+        var combo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = names,
+            SelectedItem = selected,
+        };
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is not string name)
+                return;
+            if (name == "(none)")
+            {
+                node.FollowSplineId = null;
+                _session.Evaluator.InvalidateAll();
+                _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.Select, NodeId = node.Id.ToString() });
+                return;
+            }
+
+            var spline = splines.FirstOrDefault(candidate => candidate.Name == name);
+            if (spline is null)
+                return;
+            _session.Execute(new AgentCommand
+            {
+                ActionId = SceneSessionActionIds.SetFollow,
+                NodeId = node.Id.ToString(),
+                TargetId = spline.Id.ToString(),
+                Distance = node.FollowOffset,
+            });
+        };
+        _body.Children.Add(combo);
+        _body.Children.Add(NumericRow("Offset", (decimal)node.FollowOffset, v =>
+        {
+            _session.Execute(new AgentCommand
+            {
+                ActionId = SceneSessionActionIds.SetFollow,
+                NodeId = node.Id.ToString(),
+                TargetId = node.FollowSplineId?.ToString(),
+                Distance = (float)v,
+            });
+        }));
     }
 
     private Control IntensitySlider(LightNode light)
@@ -261,29 +513,78 @@ public sealed class PropertyInspectorControl : UserControl
         TextWrapping = TextWrapping.Wrap,
     };
 
-    private static Control NumericRow(string label, decimal value, Action<decimal> onChanged)
+    private void SetPos(SceneNode node, int axis, float value)
+    {
+        if (_suppress)
+            return;
+        var cmd = new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetTransform,
+            NodeId = node.Id.ToString(),
+            X = node.Transform.Position[0],
+            Y = node.Transform.Position[1],
+            Z = node.Transform.Position[2],
+        };
+        if (axis == 0) cmd.X = value;
+        if (axis == 1) cmd.Y = value;
+        if (axis == 2) cmd.Z = value;
+        _session.Execute(cmd);
+    }
+
+    private void SetRot(SceneNode node, int axis, float value)
+    {
+        if (_suppress)
+            return;
+        var cmd = new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetTransform,
+            NodeId = node.Id.ToString(),
+            Rx = node.Transform.RotationDeg[0],
+            Ry = node.Transform.RotationDeg[1],
+            Rz = node.Transform.RotationDeg[2],
+        };
+        if (axis == 0) cmd.Rx = value;
+        if (axis == 1) cmd.Ry = value;
+        if (axis == 2) cmd.Rz = value;
+        _session.Execute(cmd);
+    }
+
+    private Control NumericRow(string label, decimal value, Action<decimal> onChanged, string? agentId = null)
     {
         var box = new NumericUpDown
         {
-            Width = 100,
+            MinWidth = 148,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Value = value,
+            Minimum = decimal.MinValue,
+            Maximum = decimal.MaxValue,
             Increment = 0.1m,
             FormatString = "0.###",
+            AllowSpin = true,
+            ShowButtonSpinner = true,
         };
+        if (agentId is not null)
+        {
+            box.Name = agentId;
+            AutomationProperties.SetName(box, agentId);
+        }
         box.ValueChanged += (_, _) =>
         {
+            if (_suppress)
+                return;
             if (box.Value is { } v)
                 onChanged(v);
         };
-        return new StackPanel
+        var row = new DockPanel { LastChildFill = true };
+        var caption = new TextBlock
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children =
-            {
-                new TextBlock { Text = label, Width = 40, VerticalAlignment = VerticalAlignment.Center },
-                box,
-            },
+            Text = label,
+            Width = 28,
+            VerticalAlignment = VerticalAlignment.Center,
+            [DockPanel.DockProperty] = Dock.Left,
         };
+        row.Children.Add(caption);
+        row.Children.Add(box);
+        return row;
     }
 }

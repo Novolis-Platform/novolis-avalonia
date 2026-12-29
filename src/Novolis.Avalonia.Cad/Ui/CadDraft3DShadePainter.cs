@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -9,7 +8,6 @@ using Novolis.Cad.Primitives;
 using Novolis.Cad.Query;
 using Novolis.Cad.SceneBridge;
 using Novolis.Math.Geometry;
-using SkiaSharp;
 
 namespace Novolis.Avalonia.Cad.Ui;
 
@@ -34,6 +32,8 @@ internal sealed class CadDraft3DShadePainter
     private static readonly Color Canvas = Color.FromRgb(18, 22, 28);
 
     internal int SceneRebuilds => _sceneRebuilds;
+
+    internal int ShadedPartCount => _parts.Count;
 
     public void Invalidate()
     {
@@ -91,11 +91,13 @@ internal sealed class CadDraft3DShadePainter
 
         var cache = _evaluator.Evaluate(document);
         var consumed = CadConsumedOperands.Collect(document);
+        bool Shown(CadEntity entity) =>
+            entity.Visible && visible(entity) && !consumed.Contains(entity.Id) && !SkipShade(entity.Kind);
         foreach (var entity in document.Entities)
         {
-            if (!entity.Visible || !visible(entity) || consumed.Contains(entity.Id))
+            if (!Shown(entity))
                 continue;
-            if (SkipShade(entity.Kind))
+            if (CadMeshPreview.SkipDefaultShade(document, entity, Shown))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;
@@ -114,31 +116,13 @@ internal sealed class CadDraft3DShadePainter
             if (mesh.TriangleCount == 0)
                 continue;
 
-            var look = CadLook.Resolve(document, entity, mesh.Vertices, mesh.Indices);
-            AtlasPixels? atlas = null;
-            float[][]? uv = null;
-            if (CadLookAtlas.TryBake(document, mesh.Vertices, mesh.Indices, entity, out var texture, out uv))
-            {
-                using var decoded = SKBitmap.Decode(texture);
-                if (decoded is not null)
-                    atlas = AtlasPixels.FromBitmap(decoded);
-            }
-
-            var frames = new CadFaceInfo[look.Faces.Count];
-            var shades = new CadResolvedMaterial[look.Faces.Count];
-            for (var i = 0; i < look.Faces.Count; i++)
-            {
-                frames[i] = look.Faces[i].Frame;
-                shades[i] = look.Faces[i].Shade;
-            }
-
+            var stock = CadLook.Stock(document, entity);
             _parts.Add(new ShadePart(
                 entity.Id,
-                BuildTriangles(mesh, look.Material, frames, shades, uv),
-                atlas,
+                BuildTriangles(mesh),
                 BuildEdges(mesh),
-                GlassAlpha(look.Material),
-                AlbedoOf(look.Material)));
+                MeshAlpha(stock),
+                stock));
         }
     }
 
@@ -215,9 +199,8 @@ internal sealed class CadDraft3DShadePainter
         }
         else
         {
-            var view = Vector3.Normalize(toEye);
-            CadMaterialShade.EvaluateRgb(tri.Material, tri.Normal, Light, view, out var kr, out var kg, out var kb);
-            CadMaterialShade.EvaluateRgb(tri.Material, tri.Normal, FillLight, view, out var fr, out var fg, out var fb);
+            CadMaterialShade.EvaluateMeshRgb(part.Stock, tri.Normal, Light, out var kr, out var kg, out var kb);
+            CadMaterialShade.EvaluateMeshRgb(part.Stock, tri.Normal, FillLight, out var fr, out var fg, out var fb);
             cr = Chan(kr * 0.78f + fr * 0.22f);
             cg = Chan(kg * 0.78f + fg * 0.22f);
             cb = Chan(kb * 0.78f + fb * 0.22f);
@@ -230,19 +213,11 @@ internal sealed class CadDraft3DShadePainter
             wa, wb, wc,
             cr, cg, cb,
             fillCanvas ? null : highlight,
-            fillCanvas ? (byte)255 : part.Alpha,
-            fillCanvas ? null : part.Atlas,
-            tri.Ua, tri.Va, tri.Ub, tri.Vb, tri.Uc, tri.Vc,
-            part.Albedo);
+            fillCanvas ? (byte)255 : part.Alpha);
         return true;
     }
 
-    private static CachedTri[] BuildTriangles(
-        EditableMesh mesh,
-        CadResolvedMaterial stock,
-        CadFaceInfo[] frames,
-        CadResolvedMaterial[] shades,
-        float[][]? uv)
+    private static CachedTri[] BuildTriangles(EditableMesh mesh)
     {
         var verts = mesh.Vertices;
         var inds = mesh.Indices;
@@ -255,42 +230,10 @@ internal sealed class CadDraft3DShadePainter
             var normal = Vector3.Cross(b - a, c - a);
             if (normal.LengthSquared() < 1e-12f)
                 continue;
-            normal = Vector3.Normalize(normal);
-            var material = stock;
-            if (frames.Length > 0)
-            {
-                var hit = CadLookFaces.Match(frames, normal);
-                if (hit is { } frame)
-                {
-                    for (var f = 0; f < frames.Length; f++)
-                    {
-                        if (!string.Equals(frames[f].Name, frame.Name, StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        material = shades[f];
-                        break;
-                    }
-                }
-            }
-
-            triangles.Add(new CachedTri(
-                a, b, c, normal, material,
-                Uv(uv, inds, verts, i, 0),
-                Uv(uv, inds, verts, i, 1),
-                Uv(uv, inds, verts, i + 1, 0),
-                Uv(uv, inds, verts, i + 1, 1),
-                Uv(uv, inds, verts, i + 2, 0),
-                Uv(uv, inds, verts, i + 2, 1)));
+            triangles.Add(new CachedTri(a, b, c, Vector3.Normalize(normal)));
         }
 
         return [.. triangles];
-    }
-
-    private static float Uv(float[][]? uv, IReadOnlyList<int> indices, IReadOnlyList<Vector3> vertices, int corner, int axis)
-    {
-        if (uv is null)
-            return 0f;
-        var pair = CadLookAtlas.CornerUv(uv, indices, vertices, corner);
-        return pair.Length > axis ? pair[axis] : 0f;
     }
 
     private void EnsureBitmap(int width, int height)
@@ -394,14 +337,6 @@ internal sealed class CadDraft3DShadePainter
                 var r = face.R;
                 var g = face.G;
                 var b = face.B;
-                if (face.Atlas is { } atlas)
-                {
-                    var u = (wA * face.Ua * invZa + wB * face.Ub * invZb + wC * face.Uc * invZc) / invZ;
-                    var v = (wA * face.Va * invZa + wB * face.Vb * invZb + wC * face.Vc * invZc) / invZ;
-                    atlas.Sample(u, v, out var ir, out var ig, out var ib);
-                    Tint(ir, ig, ib, r, g, b, face.Albedo, out r, out g, out b);
-                }
-
                 if (face.Highlight is { } tint)
                     Mix(r, g, b, tint, 0.28f, out r, out g, out b);
 
@@ -582,39 +517,11 @@ internal sealed class CadDraft3DShadePainter
         return null;
     }
 
-    private static Color AlbedoOf(CadResolvedMaterial material) =>
-        Color.FromRgb(
-            (byte)System.Math.Clamp((int)System.Math.Round(material.Albedo[0] * 255f), 0, 255),
-            (byte)System.Math.Clamp((int)System.Math.Round(material.Albedo[1] * 255f), 0, 255),
-            (byte)System.Math.Clamp((int)System.Math.Round(material.Albedo[2] * 255f), 0, 255));
-
     private static byte Chan(float value) =>
         (byte)System.Math.Clamp((int)MathF.Round(value * 255f), 0, 255);
 
-    private static byte GlassAlpha(CadResolvedMaterial material)
-    {
-        var alpha = System.Math.Clamp(material.Alpha, 0f, 1f);
-        if (material.Transmission > 0.01f)
-            alpha = System.Math.Min(alpha, 1f - 0.75f * System.Math.Clamp(material.Transmission, 0f, 1f));
-        return (byte)System.Math.Clamp((int)MathF.Round(alpha * 255f), 0, 255);
-    }
-
-    private static void Tint(
-        byte inkR, byte inkG, byte inkB,
-        byte litR, byte litG, byte litB,
-        Color albedo,
-        out byte r, out byte g, out byte b)
-    {
-        r = ChanTint(inkR, litR, albedo.R);
-        g = ChanTint(inkG, litG, albedo.G);
-        b = ChanTint(inkB, litB, albedo.B);
-    }
-
-    private static byte ChanTint(byte ink, byte lit, byte stock) =>
-        (byte)System.Math.Clamp(
-            (int)System.Math.Round(ink * (stock <= 1 ? lit / 255f : lit / (float)stock)),
-            0,
-            255);
+    private static byte MeshAlpha(CadResolvedMaterial material) =>
+        (byte)System.Math.Clamp((int)MathF.Round(System.Math.Clamp(material.Alpha, 0f, 1f) * 255f), 0, 255);
 
     private static void Mix(byte r, byte g, byte b, Color to, float amount, out byte or, out byte og, out byte ob)
     {
@@ -631,78 +538,29 @@ internal sealed class CadDraft3DShadePainter
         Vector3 A,
         Vector3 B,
         Vector3 C,
-        Vector3 Normal,
-        CadResolvedMaterial Material,
-        float Ua,
-        float Va,
-        float Ub,
-        float Vb,
-        float Uc,
-        float Vc);
+        Vector3 Normal);
 
     private readonly record struct Face(
         float Ax, float Ay, float Bx, float By, float Cx, float Cy,
         float ClipWA, float ClipWB, float ClipWC,
         byte R, byte G, byte B,
         Color? Highlight,
-        byte Alpha,
-        AtlasPixels? Atlas,
-        float Ua, float Va, float Ub, float Vb, float Uc, float Vc,
-        Color Albedo);
+        byte Alpha);
 
     private readonly record struct FeatureEdge(Vector3 A, Vector3 B, Vector3 NormalA, Vector3 NormalB, bool HasB);
 
     private sealed class ShadePart(
         Guid id,
         CachedTri[] triangles,
-        AtlasPixels? atlas,
         FeatureEdge[] edges,
         byte alpha,
-        Color albedo)
+        CadResolvedMaterial stock)
     {
         public Guid Id { get; } = id;
         public CachedTri[] Triangles { get; } = triangles;
-        public AtlasPixels? Atlas { get; } = atlas;
         public FeatureEdge[] Edges { get; } = edges;
         public byte Alpha { get; } = alpha;
-        public Color Albedo { get; } = albedo;
-    }
-
-    private sealed class AtlasPixels
-    {
-        public required int Width { get; init; }
-        public required int Height { get; init; }
-        public required byte[] Rgba { get; init; }
-
-        public static AtlasPixels FromBitmap(SKBitmap bitmap)
-        {
-            var rgba = new byte[bitmap.Width * bitmap.Height * 4];
-            var i = 0;
-            for (var y = 0; y < bitmap.Height; y++)
-            {
-                for (var x = 0; x < bitmap.Width; x++)
-                {
-                    var pixel = bitmap.GetPixel(x, y);
-                    rgba[i++] = pixel.Red;
-                    rgba[i++] = pixel.Green;
-                    rgba[i++] = pixel.Blue;
-                    rgba[i++] = pixel.Alpha;
-                }
-            }
-
-            return new AtlasPixels { Width = bitmap.Width, Height = bitmap.Height, Rgba = rgba };
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Sample(float u, float v, out byte r, out byte g, out byte b)
-        {
-            var x = (int)System.Math.Clamp(MathF.Round(u * (Width - 1)), 0, Width - 1);
-            var y = (int)System.Math.Clamp(MathF.Round(v * (Height - 1)), 0, Height - 1);
-            var offset = (y * Width + x) * 4;
-            r = Rgba[offset];
-            g = Rgba[offset + 1];
-            b = Rgba[offset + 2];
-        }
+        public CadResolvedMaterial Stock { get; } = stock;
     }
 
     private readonly record struct EdgeKey(int Ax, int Ay, int Az, int Bx, int By, int Bz)

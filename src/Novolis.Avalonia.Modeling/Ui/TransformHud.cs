@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -12,31 +13,33 @@ namespace Novolis.Avalonia.Modeling.Ui;
 public sealed class TransformHud : UserControl
 {
     private readonly SceneSessionService _session;
-    private readonly NumericUpDown _x = Num();
-    private readonly NumericUpDown _y = Num();
-    private readonly NumericUpDown _z = Num();
+    private readonly NumericUpDown _px = Num("transform.pos.x");
+    private readonly NumericUpDown _py = Num("transform.pos.y");
+    private readonly NumericUpDown _pz = Num("transform.pos.z");
+    private readonly NumericUpDown _rx = Num("transform.rot.x");
+    private readonly NumericUpDown _ry = Num("transform.rot.y");
+    private readonly NumericUpDown _rz = Num("transform.rot.z");
     private bool _suppress;
 
     public TransformHud(SceneSessionService session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
-        var apply = Chrome.Btn("Apply Δ", Apply);
         Content = new StackPanel
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Margin = new Thickness(8, 4),
+            Spacing = 2,
+            Margin = new Thickness(8, 2),
             Children =
             {
-                new TextBlock { Text = "ΔX", VerticalAlignment = VerticalAlignment.Center },
-                _x,
-                new TextBlock { Text = "ΔY", VerticalAlignment = VerticalAlignment.Center },
-                _y,
-                new TextBlock { Text = "ΔZ", VerticalAlignment = VerticalAlignment.Center },
-                _z,
-                apply,
+                Row("P", _px, _py, _pz),
+                Row("R", _rx, _ry, _rz),
             },
         };
+        Wire(_px, ApplyPosition);
+        Wire(_py, ApplyPosition);
+        Wire(_pz, ApplyPosition);
+        Wire(_rx, ApplyRotation);
+        Wire(_ry, ApplyRotation);
+        Wire(_rz, ApplyRotation);
         _session.DocumentChanged += SyncFromSelection;
         SyncFromSelection();
     }
@@ -44,31 +47,102 @@ public sealed class TransformHud : UserControl
     private void SyncFromSelection()
     {
         _suppress = true;
-        _x.Value = 0;
-        _y.Value = 0;
-        _z.Value = 0;
+        if (_session.Document.SelectionId is { } id && _session.Document.Find(id) is { } node)
+        {
+            _px.Value = (decimal)node.Transform.Position[0];
+            _py.Value = (decimal)node.Transform.Position[1];
+            _pz.Value = (decimal)node.Transform.Position[2];
+            _rx.Value = (decimal)node.Transform.RotationDeg[0];
+            _ry.Value = (decimal)node.Transform.RotationDeg[1];
+            _rz.Value = (decimal)node.Transform.RotationDeg[2];
+            IsEnabled = true;
+        }
+        else
+        {
+            _px.Value = 0;
+            _py.Value = 0;
+            _pz.Value = 0;
+            _rx.Value = 0;
+            _ry.Value = 0;
+            _rz.Value = 0;
+            IsEnabled = false;
+        }
+
         _suppress = false;
     }
 
-    private void Apply()
+    private void ApplyPosition()
     {
-        if (_suppress)
+        if (_suppress || _session.Document.SelectionId is not { } id)
             return;
         _session.Execute(new AgentCommand
         {
-            ActionId = SceneSessionActionIds.MoveSelection,
-            X = (float)(_x.Value ?? 0),
-            Y = (float)(_y.Value ?? 0),
-            Z = (float)(_z.Value ?? 0),
+            ActionId = SceneSessionActionIds.SetTransform,
+            NodeId = id.ToString(),
+            X = (float)(_px.Value ?? 0),
+            Y = (float)(_py.Value ?? 0),
+            Z = (float)(_pz.Value ?? 0),
         });
-        SyncFromSelection();
     }
 
-    private static NumericUpDown Num() => new()
+    private void ApplyRotation()
     {
-        Width = 72,
-        Increment = 0.1m,
-        FormatString = "0.###",
-        Value = 0,
-    };
+        if (_suppress || _session.Document.SelectionId is not { } id)
+            return;
+        _session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetTransform,
+            NodeId = id.ToString(),
+            Rx = (float)(_rx.Value ?? 0),
+            Ry = (float)(_ry.Value ?? 0),
+            Rz = (float)(_rz.Value ?? 0),
+        });
+    }
+
+    private static void Wire(NumericUpDown box, Action apply) =>
+        box.ValueChanged += (_, _) => apply();
+
+    private static Control Row(string prefix, NumericUpDown x, NumericUpDown y, NumericUpDown z) =>
+        new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock { Text = prefix, Width = 14, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold },
+                Axis("X", x),
+                Axis("Y", y),
+                Axis("Z", z),
+            },
+        };
+
+    private static Control Axis(string label, NumericUpDown box) =>
+        new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            Children =
+            {
+                new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center },
+                box,
+            },
+        };
+
+    private static NumericUpDown Num(string agentId)
+    {
+        var box = new NumericUpDown
+        {
+            Width = 92,
+            Increment = 0.1m,
+            FormatString = "0.###",
+            Minimum = decimal.MinValue,
+            Maximum = decimal.MaxValue,
+            Value = 0,
+            AllowSpin = true,
+            ShowButtonSpinner = true,
+        };
+        box.Name = agentId;
+        AutomationProperties.SetName(box, agentId);
+        return box;
+    }
 }

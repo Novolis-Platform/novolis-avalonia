@@ -66,6 +66,29 @@ public sealed class AssetStudioMaterialBrowserPanel : AssetStudioPanel
         Refresh();
     }
 
+    public void SetScope(string scope)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope);
+        _scope.SelectedItem = scope;
+        Refresh();
+    }
+
+    public bool SelectEntry(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var index = Array.FindIndex(
+            _entries.ToArray(),
+            entry => string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        _items.SelectedIndex = index;
+        _items.ScrollIntoView(index);
+        return true;
+    }
+
     public void SetCatalogs(
         VisualNodeCatalog? nodes = null,
         MaterialCatalog? materials = null,
@@ -116,13 +139,7 @@ public sealed class AssetStudioMaterialBrowserPanel : AssetStudioPanel
                                 string.Join(", ", asset.Tags))))
             .Concat(
                 _materials.Search(query)
-                    .Select(
-                        material =>
-                            new AssetStudioBrowserEntry(
-                                "Material",
-                                material.MaterialId,
-                                material.DisplayName,
-                                string.Join(", ", material.Tags))))
+                    .Select(CreateMaterialEntry))
             .Concat(
                 _nodes.Search(query)
                     .Select(
@@ -134,22 +151,28 @@ public sealed class AssetStudioMaterialBrowserPanel : AssetStudioPanel
                                 node.Editor.Description ?? node.Category.ToString())))
             .OrderBy(entry => entry.Kind switch
             {
-                "Template" => 0,
-                "Asset" => 1,
-                "Material" => 2,
-                "Node" => 3,
-                _ => 4,
+                "Material" => 0,
+                "Coating" => 1,
+                "Stock" => 2,
+                "Template" => 3,
+                "Asset" => 4,
+                "Node" => 5,
+                _ => 6,
             })
             .ThenBy(entry => entry.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var scope = _scope.SelectedItem as string ?? "All";
+        var selectedId = (_items.SelectedItem as AssetStudioBrowserEntry)?.Id;
         _entries = entries
             .Where(entry => scope switch
             {
+                "Looks" => entry.Kind is "Stock" or "Coating" or "Material",
+                "Stocks" => entry.Kind == "Stock",
+                "Coatings" => entry.Kind == "Coating",
                 "Nodes" => entry.Kind == "Node",
-                "Materials" => entry.Kind == "Material",
+                "Materials" => entry.Kind is "Material" or "Stock" or "Coating",
                 "Assets" => entry.Kind == "Asset",
-                "Modules" => entry.Kind is "Material" or "Asset",
+                "Modules" => entry.Kind is "Material" or "Stock" or "Coating" or "Asset",
                 "Presets" => entry.Kind == "Template",
                 "Recent" => _recent.Contains(entry),
                 _ => true,
@@ -161,7 +184,38 @@ public sealed class AssetStudioMaterialBrowserPanel : AssetStudioPanel
             .DistinctBy(entry => (entry.Kind, entry.Id))
             .ToArray();
         _items.ItemsSource = _entries;
-        _items.SelectedIndex = _entries.Count == 0 ? -1 : 0;
+        var restore = selectedId is null
+            ? -1
+            : Array.FindIndex(
+                _entries.ToArray(),
+                entry => string.Equals(
+                    entry.Id,
+                    selectedId,
+                    StringComparison.OrdinalIgnoreCase));
+        _items.SelectedIndex = restore >= 0
+            ? restore
+            : _entries.Count == 0 ? -1 : 0;
+        if (_items.SelectedIndex >= 0)
+        {
+            _items.ScrollIntoView(_items.SelectedIndex);
+        }
+    }
+
+    private static AssetStudioBrowserEntry CreateMaterialEntry(MaterialGraph material)
+    {
+        var kind = material.Tags.Contains("coating", StringComparer.OrdinalIgnoreCase)
+            ? "Coating"
+            : material.Tags.Contains("stock", StringComparer.OrdinalIgnoreCase)
+                ? "Stock"
+                : "Material";
+        var surface = material.Layers
+            .Select(layer => layer.Finish?.Surface)
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        return new AssetStudioBrowserEntry(
+            kind,
+            material.MaterialId,
+            material.DisplayName,
+            surface ?? string.Join(", ", material.Tags));
     }
 
     private static Control CreateContent(
@@ -171,7 +225,7 @@ public sealed class AssetStudioMaterialBrowserPanel : AssetStudioPanel
     {
         search = new TextBox
         {
-            PlaceholderText = "Search materials and nodes…",
+            PlaceholderText = "Search stocks, coatings, and nodes…",
             Margin = new Thickness(0, 0, 0, 8),
         };
         ProfileBinding.Bind(
@@ -198,12 +252,12 @@ public sealed class AssetStudioMaterialBrowserPanel : AssetStudioPanel
             ItemsSource = new[]
             {
                 "All",
-                "Nodes",
+                "Looks",
+                "Stocks",
+                "Coatings",
                 "Materials",
-                "Assets",
-                "Modules",
+                "Nodes",
                 "Recent",
-                "Presets",
             },
             SelectedIndex = 0,
             Margin = new Thickness(0, 0, 0, 8),
