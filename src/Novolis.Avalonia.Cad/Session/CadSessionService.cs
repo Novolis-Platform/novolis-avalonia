@@ -611,7 +611,7 @@ public sealed class CadSessionService : ICadSession
     private CadCommandResultDto RenderStill(CadCommandDto command)
     {
         var engine = (command.Kind ?? command.Tool ?? "software").Trim().ToLowerInvariant();
-        if (engine is "raylib" or "model" or "scene" or "opengl" or "cpu" or "vulkan" or "scene-raylib")
+        if (engine is "raylib" or "model" or "scene" or "opengl" or "cpu" or "ilgpu" or "vulkan" or "scene-raylib" or "cycles")
         {
             if (RenderStillHook is not null)
                 return RenderStillHook(command);
@@ -623,6 +623,9 @@ public sealed class CadSessionService : ICadSession
                     ? Ok(CadSessionActionIds.RenderStill, result.Message, result.Paths)
                     : Fail(CadSessionActionIds.RenderStill, result.Message ?? "Raylib still failed.", result.ErrorCode ?? "raylib");
             }
+
+            if (engine is "cycles")
+                return CadExchangeActions.RenderStill(_document, command);
 
             return Fail(CadSessionActionIds.RenderStill, "Stage host required for Scene stills.", "noHost");
         }
