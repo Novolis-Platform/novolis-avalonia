@@ -503,9 +503,11 @@ public sealed class CadDocumentSession
 
     private void EnterWorkingSet(IEnumerable<Guid> seeds, bool local, string? spaceName, bool related)
     {
+        var parentLibrary = CadMaterialLibrary.For(Document);
         var isolated = CadWorkFrame.Isolate(Document, seeds, spaceName ?? SelectedEntity?.Name, local, origin: null, spaceName, related);
         _workingSets.Push(new WorkingSetFrame(Document, DocumentPath, IsDirty));
         Document = isolated;
+        BindWorkingSetLooks(parentLibrary);
         CadVec.EnsureDefaultLayer(Document);
         SelectedId = null;
         ClearSelectionIds();
@@ -524,6 +526,19 @@ public sealed class CadDocumentSession
             else
                 DiscardWorkingSet();
         }
+    }
+
+    private void BindWorkingSetLooks(CadMaterialLibrary parentLibrary)
+    {
+        if (!string.IsNullOrWhiteSpace(DocumentPath))
+        {
+            CadMaterialLibrary.BindFromFile(Document, DocumentPath);
+            CadLayersSidecar.BindFromFile(Document, DocumentPath);
+            return;
+        }
+
+        var library = CadMaterialLibrary.Bind(Document, parentLibrary.Shapes);
+        library.SidecarPath = parentLibrary.SidecarPath;
     }
 
     private WorkingSetFrame RootFrame()

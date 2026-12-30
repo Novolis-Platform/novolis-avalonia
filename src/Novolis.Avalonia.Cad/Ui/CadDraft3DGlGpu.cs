@@ -435,15 +435,16 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         _lineFloats.Clear();
         _parts.Clear();
         _batches.Clear();
-        ReleaseTextures();
+        var liveTextures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cache = _evaluator.Evaluate(document);
         var consumed = CadConsumedOperands.Collect(document);
         bool Shown(CadEntity entity) =>
             entity.Visible && visible(entity) && !consumed.Contains(entity.Id) && !CadMeshPreview.IsPreviewVolume(entity.Kind);
         var overlaysOnly = CadMeshPreview.ShowsOnlyOverlays(document, Shown);
+        var showsLookOverlays = CadMeshPreview.ShowsLookOverlays(document);
         foreach (var entity in document.Entities)
         {
-            if (!Shown(entity) || CadMeshPreview.SkipDefaultShade(document, entity, overlaysOnly))
+            if (!Shown(entity) || CadMeshPreview.SkipDefaultShade(document, entity, overlaysOnly, showsLookOverlays))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;
@@ -476,7 +477,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             float[][]? uv = null;
             uint texture = 0;
             if (!fillCanvas)
-                TryBakeLook(document, entity, mesh, out uv, out texture);
+                TryBakeLook(document, entity, mesh, liveTextures, out uv, out texture);
 
             var start = _meshFloats.Count / 12;
             AppendMesh(mesh, uv, ar, ag, ab, alpha, _meshFloats);
@@ -491,6 +492,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
                 AppendEdges(mesh, lightEdges, _lineFloats);
         }
 
+        DropUnusedTextures(liveTextures);
         _meshVertexCount = _meshFloats.Count / 12;
         _lineVertexCount = _lineFloats.Count / 7;
         Upload(_meshVao, _meshVbo, _meshFloats);
@@ -649,6 +651,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         CadDocument document,
         CadEntity entity,
         EditableMesh mesh,
+        HashSet<string> liveTextures,
         out float[][]? uv,
         out uint texture)
     {
@@ -660,6 +663,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             return;
         if (!CadLookAtlas.TryBake(document, vertices, indices, entity, out var path, out var baked))
             return;
+        liveTextures.Add(path);
         if (!_textures.TryGetValue(path, out texture))
         {
             using var decoded = SKBitmap.Decode(path);
@@ -682,6 +686,18 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         foreach (var texture in _textures.Values)
             _gl.DeleteTexture(texture);
         _textures.Clear();
+    }
+
+    private void DropUnusedTextures(HashSet<string> liveTextures)
+    {
+        if (_textures.Count == 0)
+            return;
+        var stale = _textures.Keys.Where(path => !liveTextures.Contains(path)).ToArray();
+        foreach (var path in stale)
+        {
+            _gl.DeleteTexture(_textures[path]);
+            _textures.Remove(path);
+        }
     }
 
     private static byte[] PackedRgba(SKBitmap rgba)

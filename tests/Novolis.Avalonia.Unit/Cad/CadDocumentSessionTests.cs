@@ -375,6 +375,9 @@ public sealed class CadDocumentSessionTests
             await Assert.That(CadWorkFrame.SpaceOf(session.Document)).IsEqualTo("ROOM");
             await Assert.That(session.Document.Entities.First(entity => entity.Name == "ROOM").Points![0][1]).IsEqualTo(0f);
             await Assert.That(settings.Settings.DrawElevation).IsEqualTo(0f);
+            await Assert.That(session.DocumentPath).IsNotEmpty();
+            await Assert.That(CadMaterialLibrary.For(session.Document).DocumentDirectory)
+                .IsEqualTo(Path.GetDirectoryName(session.DocumentPath));
         }
         finally
         {

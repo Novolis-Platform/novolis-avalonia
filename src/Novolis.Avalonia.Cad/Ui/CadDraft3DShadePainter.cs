@@ -128,11 +128,12 @@ internal sealed class CadDraft3DShadePainter
         bool Shown(CadEntity entity) =>
             entity.Visible && visible(entity) && !consumed.Contains(entity.Id) && !SkipShade(entity.Kind);
         var overlaysOnly = CadMeshPreview.ShowsOnlyOverlays(document, Shown);
+        var showsLookOverlays = CadMeshPreview.ShowsLookOverlays(document);
         foreach (var entity in document.Entities)
         {
             if (!Shown(entity))
                 continue;
-            if (CadMeshPreview.SkipDefaultShade(document, entity, overlaysOnly))
+            if (CadMeshPreview.SkipDefaultShade(document, entity, overlaysOnly, showsLookOverlays))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;

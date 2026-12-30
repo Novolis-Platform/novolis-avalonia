@@ -22,6 +22,7 @@ internal sealed class CadDraft3DPicker
     private bool _includeVolumes;
     private int _visibilityStamp;
     private bool _overlaysOnly;
+    private bool _showsLookOverlays;
 
     internal int CachedMeshCount => _meshes.Count;
 
@@ -59,7 +60,7 @@ internal sealed class CadDraft3DPicker
         {
             if (!visible(entity))
                 continue;
-            if (CadMeshPreview.SkipDefaultShade(document, entity, _overlaysOnly))
+            if (CadMeshPreview.SkipDefaultShade(document, entity, _overlaysOnly, _showsLookOverlays))
                 continue;
             var dist = EdgeOrCurveDistance(entity, screen, vp, size, includeVolumes, pickPixels);
             if (dist < bestDist)
@@ -113,6 +114,7 @@ internal sealed class CadDraft3DPicker
         _clipY = clipY;
         _includeVolumes = includeVolumes;
         _overlaysOnly = CadMeshPreview.ShowsOnlyOverlays(document, shown);
+        _showsLookOverlays = CadMeshPreview.ShowsLookOverlays(document);
 
         var cache = _evaluator.Evaluate(document);
         var consumed = CadConsumedOperands.Collect(document);
@@ -122,7 +124,7 @@ internal sealed class CadDraft3DPicker
                 continue;
             if (!includeVolumes && SkipVolume(entity.Kind))
                 continue;
-            if (CadMeshPreview.SkipDefaultShade(document, entity, _overlaysOnly))
+            if (CadMeshPreview.SkipDefaultShade(document, entity, _overlaysOnly, _showsLookOverlays))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;
