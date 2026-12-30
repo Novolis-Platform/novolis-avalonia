@@ -378,6 +378,10 @@ public sealed class CadDocumentSessionTests
             await Assert.That(session.DocumentPath).IsNotEmpty();
             await Assert.That(CadMaterialLibrary.For(session.Document).DocumentDirectory)
                 .IsEqualTo(Path.GetDirectoryName(session.DocumentPath));
+            await Assert.That(session.SliceTopY).IsNotNull();
+            await Assert.That(session.SliceTopY!.Value).IsEqualTo(2.8f).Within(1e-4f);
+            session.DiscardWorkingSet();
+            await Assert.That(session.SliceTopY).IsNull();
         }
         finally
         {

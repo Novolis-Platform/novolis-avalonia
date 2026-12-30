@@ -224,6 +224,8 @@ public sealed class CadDocumentSession
 
         var ids = CadClassification.ContentsOfSpace(Document, spaces[0]);
         EnterWorkingSet(ids, local, name, related: false);
+        BoundIsolatedSpaceOverhead();
+        Notify();
     }
 
     /// <summary>Leave the working set without writing it back to the parent document.</summary>
@@ -239,8 +241,12 @@ public sealed class CadDocumentSession
         SelectedId = null;
         ClearSelectionIds();
         BindDocumentHierarchy();
+        _settings.Settings.SliceTopY = frame.SliceTopY;
         if (InWorkingSet)
+        {
             ApplyWorkingSetElevation();
+            BoundIsolatedSpaceOverhead();
+        }
         else
             ApplyStackedPlanElevation();
         IsDirty = frame.Dirty;
@@ -268,8 +274,12 @@ public sealed class CadDocumentSession
         SelectedId = null;
         ClearSelectionIds();
         BindDocumentHierarchy();
+        _settings.Settings.SliceTopY = frame.SliceTopY;
         if (InWorkingSet)
+        {
             ApplyWorkingSetElevation();
+            BoundIsolatedSpaceOverhead();
+        }
         else
             ApplyStackedPlanElevation();
         IsDirty = true;
@@ -282,6 +292,7 @@ public sealed class CadDocumentSession
             throw new InvalidOperationException("Local and document space apply to an isolated working set.");
         CadWorkFrame.SetMode(Document, local);
         ApplyWorkingSetElevation();
+        BoundIsolatedSpaceOverhead();
         IsDirty = true;
         Notify();
     }
@@ -505,7 +516,7 @@ public sealed class CadDocumentSession
     {
         var parentLibrary = CadMaterialLibrary.For(Document);
         var isolated = CadWorkFrame.Isolate(Document, seeds, spaceName ?? SelectedEntity?.Name, local, origin: null, spaceName, related);
-        _workingSets.Push(new WorkingSetFrame(Document, DocumentPath, IsDirty));
+        _workingSets.Push(new WorkingSetFrame(Document, DocumentPath, IsDirty, SliceTopY));
         Document = isolated;
         BindWorkingSetLooks(parentLibrary);
         CadVec.EnsureDefaultLayer(Document);
@@ -555,7 +566,19 @@ public sealed class CadDocumentSession
             CadWorkFrame.Commit(frames[i + 1].Document, frames[i].Document);
     }
 
-    private sealed record WorkingSetFrame(CadDocument Document, string Path, bool Dirty);
+    private void BoundIsolatedSpaceOverhead()
+    {
+        var name = CadWorkFrame.SpaceOf(Document);
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+        var spaces = CadClassification.SpacesNamed(Document, name);
+        if (spaces.Count != 1)
+            return;
+        if (CadWorkFrame.TryCeilingY(spaces[0], out var ceiling))
+            _settings.Settings.SliceTopY = ceiling;
+    }
+
+    private sealed record WorkingSetFrame(CadDocument Document, string Path, bool Dirty, float? SliceTopY);
 
     public string? SelectedSpaceName => SpaceNameOfSelection();
 
