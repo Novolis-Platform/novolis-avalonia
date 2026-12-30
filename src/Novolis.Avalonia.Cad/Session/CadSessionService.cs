@@ -366,12 +366,13 @@ public sealed class CadSessionService : ICadSession
                   ?? (command.Properties is not null
                       && command.Properties.TryGetValue("workspace", out var w) ? w : null);
         if (string.IsNullOrWhiteSpace(raw))
-            return Fail(CadSessionActionIds.SetStudioWorkspace, "workspace required (draft2d|draft3d|model|stage|rendering|simulation).", "badWorkspace");
+            return Fail(CadSessionActionIds.SetStudioWorkspace, "workspace required (draft2d|draft3d|walkabout|model|stage|rendering|simulation).", "badWorkspace");
 
         var key = raw.Trim().ToLowerInvariant() switch
         {
             "draft2d" or "draft_2d" or "2d" or "cad" or "plan" => "draft2d",
             "draft3d" or "draft_3d" or "3d" or "modeling" or "preview" => "draft3d",
+            "walkabout" or "walk" => "walkabout",
             "model" or "mesh" => "model",
             "stage" or "stage/render" => "stage",
             "rendering" or "render" => "rendering",
@@ -1142,7 +1143,7 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.AddMaterial, "Add material", true),
         A(CadSessionActionIds.AddLight, "Add light", true),
         A(CadSessionActionIds.AddCamera, "Add camera", true),
-        A(CadSessionActionIds.SetStudioWorkspace, "Set studio view (draft2d|draft3d|model|stage|rendering|simulation)", true),
+        A(CadSessionActionIds.SetStudioWorkspace, "Set studio view (draft2d|draft3d|walkabout|model|stage|rendering|simulation)", true),
         A(CadSessionActionIds.ExportScene, "Export .nov3djson", true),
         A(CadSessionActionIds.BridgeScene, "Bridge to Scene (in-memory)", true),
         A(CadSessionActionIds.SetMaterial, "Set material on selection", _document.SelectedId is not null, "Nothing selected"),

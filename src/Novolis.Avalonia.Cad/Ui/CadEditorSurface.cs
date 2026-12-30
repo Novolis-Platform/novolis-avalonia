@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
@@ -41,9 +43,10 @@ public sealed class CadEditorSurface : Panel
 
         DraftViewport = new CadDraftViewport(session, settings, dispatcher, bus, tools);
         Draft3DViewport = new CadDraft3DViewport(session, settings, dispatcher, bus, tools);
-        ModelHost = new RaylibHostControl();
+        ModelHost = new RaylibHostControl { Focusable = true };
         modelRenderer.Bind(ModelHost);
         modelRenderer.Evaluator = Evaluator;
+        BindWalkaboutInput();
         session.Changed += () =>
         {
             if (!session.LastChangeWasSelection)
@@ -217,6 +220,7 @@ public sealed class CadEditorSurface : Panel
             ModelHost.EnsureHostStarted();
             Evaluator.Invalidate();
             Evaluator.Evaluate(Session.Document);
+            ModelHost.Focus();
         }
         else
         {
@@ -232,4 +236,79 @@ public sealed class CadEditorSurface : Panel
         DraftViewport.InvalidateVisual();
         Draft3DViewport.RefreshAfterVisibilityChange();
     }
+
+    Point? _modelPointer;
+
+    void BindWalkaboutInput()
+    {
+        ModelHost.PointerPressed += OnModelPointerPressed;
+        ModelHost.PointerMoved += OnModelPointerMoved;
+        ModelHost.PointerReleased += OnModelPointerReleased;
+        ModelHost.PointerWheelChanged += OnModelWheel;
+        ModelHost.KeyDown += OnModelKeyDown;
+        ModelHost.KeyUp += OnModelKeyUp;
+        ModelHost.LostFocus += (_, _) => ModelRenderer.Walk.ClearKeys();
+    }
+
+    void OnModelPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Workspace != CadWorkspace.Preview)
+            return;
+        _modelPointer = e.GetPosition(ModelHost);
+        ModelHost.Focus();
+        e.Pointer.Capture(ModelHost);
+    }
+
+    void OnModelPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_modelPointer is null || Workspace != CadWorkspace.Preview)
+            return;
+        var point = e.GetPosition(ModelHost);
+        ModelRenderer.OrbitDrag((float)(point.X - _modelPointer.Value.X), (float)(point.Y - _modelPointer.Value.Y));
+        _modelPointer = point;
+    }
+
+    void OnModelPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        _modelPointer = null;
+        e.Pointer.Capture(null);
+    }
+
+    void OnModelWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if (Workspace != CadWorkspace.Preview)
+            return;
+        ModelRenderer.Zoom((float)e.Delta.Y);
+        e.Handled = true;
+    }
+
+    void OnModelKeyDown(object? sender, KeyEventArgs e) => SetWalkKey(e, down: true);
+
+    void OnModelKeyUp(object? sender, KeyEventArgs e) => SetWalkKey(e, down: false);
+
+    void SetWalkKey(KeyEventArgs e, bool down)
+    {
+        if (!ModelRenderer.Walkabout || Workspace != CadWorkspace.Preview)
+            return;
+        var key = WalkKey(e);
+        if (key is null)
+            return;
+        ModelRenderer.Walk.SetKey(key, down);
+        e.Handled = true;
+    }
+
+    static string? WalkKey(KeyEventArgs e) =>
+        e.Key switch
+        {
+            Key.W => "W",
+            Key.A => "A",
+            Key.S => "S",
+            Key.D => "D",
+            Key.Q => "Q",
+            Key.E => "E",
+            Key.C => "C",
+            Key.Space => "Space",
+            Key.LeftShift or Key.RightShift => "Shift",
+            _ => null,
+        };
 }

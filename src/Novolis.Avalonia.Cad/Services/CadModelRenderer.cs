@@ -43,6 +43,11 @@ public sealed class CadModelRenderer
 
     public CadWorkspace Workspace { get; set; } = CadWorkspace.Preview;
 
+    /// <summary>When true, Preview uses the first-person walk camera.</summary>
+    public bool Walkabout { get; set; }
+
+    public CadWalkCamera Walk { get; } = new();
+
     public CadModelRenderer(CadDocumentSession session, CadEditorSettings? settings = null)
     {
         _session = session;
@@ -59,7 +64,19 @@ public sealed class CadModelRenderer
         var (center, radius) = EntityBounds.Compute(_session.Document);
         _orbit.Target = center + new Vector3(0, System.Math.Max(0.2f, radius * 0.08f), 0);
         _orbit.Distance = System.Math.Clamp(System.Math.Max(2.4f, radius * 3.6f), _orbit.MinDistance, _orbit.MaxDistance);
+        if (Walkabout)
+            PlaceWalk();
     }
+
+    public void PlaceWalk()
+    {
+        var (center, radius) = EntityBounds.Compute(_session.Document);
+        var min = center - new Vector3(radius);
+        var max = center + new Vector3(radius);
+        Walk.Place(min, max, center);
+    }
+
+    public void PlaceWalkFrom(Vector3 eye, Vector3 target) => Walk.PlaceFromEye(eye, target);
 
     public void ApplyDocumentCamera()
     {
@@ -82,20 +99,33 @@ public sealed class CadModelRenderer
         _orbit.Pitch = 1.35f;
     }
 
-    public void OrbitDrag(float dx, float dy) =>
-        _orbit.AddLookDelta(dx * 0.01f, dy * 0.01f);
+    public void OrbitDrag(float dx, float dy)
+    {
+        if (Walkabout)
+            Walk.Look(dx, dy);
+        else
+            _orbit.AddLookDelta(dx * 0.01f, dy * 0.01f);
+    }
 
-    public void Zoom(float delta) =>
-        _orbit.AdjustDistance(delta > 0 ? -1.5f : 1.5f);
+    public void Zoom(float delta)
+    {
+        if (Walkabout)
+            Walk.Speed = System.Math.Clamp(Walk.Speed * (delta > 0 ? 1.12f : 0.89f), 0.6f, 40f);
+        else
+            _orbit.AdjustDistance(delta > 0 ? -1.5f : 1.5f);
+    }
 
     private void OnFrame(float deltaSeconds, int screenWidth, int screenHeight)
     {
-        _ = deltaSeconds;
         _ = screenWidth;
         _ = screenHeight;
         Graphics.ClearBackground(Background);
-        var eye = _orbit.BuildEyePosition();
-        var camera = RayCamera.Perspective(eye, _orbit.Target, Vector3.UnitY, _orbit.FieldOfViewDegrees);
+        if (Walkabout)
+            Walk.Tick(deltaSeconds);
+        var eye = Walkabout ? Walk.Eye : _orbit.BuildEyePosition();
+        var target = Walkabout ? Walk.Target : _orbit.Target;
+        var fov = Walkabout ? Walk.FieldOfViewDegrees : _orbit.FieldOfViewDegrees;
+        var camera = RayCamera.Perspective(eye, target, Vector3.UnitY, fov);
         World.Begin(camera);
         var elev = _settings.Settings.DrawElevation;
         var gridExtent = EstimateGridExtent();
@@ -139,6 +169,7 @@ public sealed class CadModelRenderer
         {
             CadWorkspace.Modeling => "Modeling",
             CadWorkspace.Cad => "CAD",
+            _ when Walkabout => "Walkabout",
             _ => "Preview",
         };
         if (useExterior)
@@ -163,7 +194,9 @@ public sealed class CadModelRenderer
                 14,
                 Hud);
             Graphics.DrawText(
-                "LMB draw/select · MMB/RMB/Alt+LMB orbit · wheel zoom",
+                Walkabout
+                    ? "WASD walk · mouse look · Space/C up/down · Shift faster · wheel speed"
+                    : "LMB draw/select · MMB/RMB/Alt+LMB orbit · wheel zoom",
                 8,
                 26,
                 12,
