@@ -20,6 +20,9 @@ public static class CadViewportExporter
 
     public static bool TryExportPlanPng(Control draftViewport, string path)
     {
+        if (draftViewport is Ui.CadDraft3DViewport draft3d)
+            return draft3d.TryCapturePng(path);
+
         try
         {
             draftViewport.UpdateLayout();

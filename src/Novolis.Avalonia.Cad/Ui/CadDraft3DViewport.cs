@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
@@ -234,6 +235,59 @@ public sealed class CadDraft3DViewport : Panel
     }
 
     public void RefreshAfterVisibilityChange() => Refresh();
+
+    /// <summary>
+    /// PNG of the live Draft 3D view. <c>RenderTargetBitmap</c> cannot see the Silk framebuffer,
+    /// so shaded captures composite the last GL frame under the front overlay.
+    /// </summary>
+    public bool TryCapturePng(string path)
+    {
+        try
+        {
+            UpdateLayout();
+            var w = System.Math.Max(1, (int)System.Math.Ceiling(Bounds.Width));
+            var h = System.Math.Max(1, (int)System.Math.Ceiling(Bounds.Height));
+            if (w < 2 || h < 2)
+                return false;
+
+            using var bitmap = new RenderTargetBitmap(new PixelSize(w, h), new global::Avalonia.Vector(96, 96));
+            bitmap.Render(this);
+            if (_glView.IsVisible && _glView.TryGetLastFramePng() is { Length: > 0 } glPng)
+            {
+                using var context = bitmap.CreateDrawingContext(false);
+                var origin = _glView.TranslatePoint(new Point(0, 0), this) ?? default;
+                using (var stream = new MemoryStream(glPng))
+                using (var image = new Bitmap(stream))
+                {
+                    context.DrawImage(
+                        image,
+                        new Rect(0, 0, image.PixelSize.Width, image.PixelSize.Height),
+                        new Rect(origin.X, origin.Y, _glView.Bounds.Width, _glView.Bounds.Height));
+                }
+
+                var frontW = System.Math.Max(1, (int)System.Math.Ceiling(_frontLayer.Bounds.Width));
+                var frontH = System.Math.Max(1, (int)System.Math.Ceiling(_frontLayer.Bounds.Height));
+                using var front = new RenderTargetBitmap(new PixelSize(frontW, frontH), new global::Avalonia.Vector(96, 96));
+                front.Render(_frontLayer);
+                var frontOrigin = _frontLayer.TranslatePoint(new Point(0, 0), this) ?? default;
+                context.DrawImage(
+                    front,
+                    new Rect(0, 0, front.PixelSize.Width, front.PixelSize.Height),
+                    new Rect(frontOrigin.X, frontOrigin.Y, _frontLayer.Bounds.Width, _frontLayer.Bounds.Height));
+            }
+
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
+            using var output = File.Create(path);
+            bitmap.Save(output, PngBitmapEncoderOptions.Default);
+            return output.Length > 32;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private bool CameraInteracting => _orbiting || _panning;
 
