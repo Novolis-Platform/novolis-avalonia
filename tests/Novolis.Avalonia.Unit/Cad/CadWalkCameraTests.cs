@@ -24,6 +24,19 @@ public sealed class CadWalkCameraTests
     }
 
     [Test]
+    public async Task PlaceAtOrigin_StandsAtOneEightyAndLooksForward()
+    {
+        var walk = new CadWalkCamera();
+        walk.PlaceAtOrigin();
+        await Assert.That(walk.Eye.X).IsEqualTo(0f);
+        await Assert.That(walk.Eye.Y).IsEqualTo(1.8f);
+        await Assert.That(walk.Eye.Z).IsEqualTo(0f);
+        await Assert.That(walk.Forward.Z).IsGreaterThan(0.99f);
+        await Assert.That(MathF.Abs(walk.Forward.X)).IsLessThan(0.01f);
+        await Assert.That(MathF.Abs(walk.Pitch)).IsLessThan(0.01f);
+    }
+
+    [Test]
     public async Task Tick_MovesForwardOnW()
     {
         var walk = new CadWalkCamera { Eye = Vector3.Zero, Yaw = 0f, Pitch = 0f, Speed = 10f };

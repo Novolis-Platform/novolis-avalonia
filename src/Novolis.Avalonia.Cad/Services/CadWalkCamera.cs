@@ -7,7 +7,9 @@ public sealed class CadWalkCamera
 {
     readonly HashSet<string> _held = new(StringComparer.OrdinalIgnoreCase);
 
-    public Vector3 Eye { get; set; } = new(0f, 1.65f, 8f);
+    public const float EyeHeightMeters = 1.8f;
+
+    public Vector3 Eye { get; set; } = new(0f, EyeHeightMeters, 0f);
 
     public float Yaw { get; set; }
 
@@ -80,6 +82,14 @@ public sealed class CadWalkCamera
     {
         Eye = eye;
         LookAt(target);
+    }
+
+    /// <summary>Stand 1.80 m above the origin and look along CAD forward (+Z).</summary>
+    public void PlaceAtOrigin()
+    {
+        Eye = new Vector3(0f, EyeHeightMeters, 0f);
+        Yaw = MathF.PI;
+        Pitch = 0f;
     }
 
     public void LookAt(Vector3 target)

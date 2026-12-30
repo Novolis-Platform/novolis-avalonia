@@ -65,16 +65,10 @@ public sealed class CadModelRenderer
         _orbit.Target = center + new Vector3(0, System.Math.Max(0.2f, radius * 0.08f), 0);
         _orbit.Distance = System.Math.Clamp(System.Math.Max(2.4f, radius * 3.6f), _orbit.MinDistance, _orbit.MaxDistance);
         if (Walkabout)
-            PlaceWalk();
+            Walk.PlaceAtOrigin();
     }
 
-    public void PlaceWalk()
-    {
-        var (center, radius) = EntityBounds.Compute(_session.Document);
-        var min = center - new Vector3(radius);
-        var max = center + new Vector3(radius);
-        Walk.Place(min, max, center);
-    }
+    public void PlaceWalk() => Walk.PlaceAtOrigin();
 
     public void PlaceWalkFrom(Vector3 eye, Vector3 target) => Walk.PlaceFromEye(eye, target);
 
