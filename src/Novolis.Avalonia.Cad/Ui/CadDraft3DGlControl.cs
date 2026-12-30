@@ -34,6 +34,9 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
     private bool _fillCanvas;
     private bool _drawEdges;
     private bool _lightEdges;
+    private float _gridElev;
+    private float _gridStep = 0.5f;
+    private float _orbitDistance = 22f;
 
     public CadDraft3DGlControl()
     {
@@ -64,7 +67,10 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
         float? clipY,
         bool fillCanvas,
         bool drawEdges,
-        bool lightEdges)
+        bool lightEdges,
+        float gridElev,
+        float gridStep,
+        float orbitDistance)
     {
         _document = document;
         _visible = visible;
@@ -76,6 +82,9 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
         _fillCanvas = fillCanvas;
         _drawEdges = drawEdges;
         _lightEdges = lightEdges;
+        _gridElev = gridElev;
+        _gridStep = gridStep;
+        _orbitDistance = orbitDistance;
         RequestPresent();
     }
 
@@ -162,7 +171,10 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
                 _fillCanvas,
                 _drawEdges,
                 _lightEdges,
-                rebuild);
+                rebuild,
+                _gridElev,
+                _gridStep,
+                _orbitDistance);
             RememberFrame(w, h);
         }
         catch (Exception ex)

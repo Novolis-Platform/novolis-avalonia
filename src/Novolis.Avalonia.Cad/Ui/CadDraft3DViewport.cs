@@ -180,7 +180,10 @@ public sealed class CadDraft3DViewport : Panel
                 _session.SliceTopY,
                 fillCanvas: display == CadDraftDisplayMode.Hidden,
                 drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
-                lightEdges: display == CadDraftDisplayMode.Hidden);
+                lightEdges: display == CadDraftDisplayMode.Hidden,
+                gridElev: elev,
+                gridStep: _settings.Settings.GridStep,
+                orbitDistance: _orbit.Distance);
             return;
         }
 

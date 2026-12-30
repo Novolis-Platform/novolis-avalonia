@@ -81,6 +81,8 @@ internal sealed class CadDraft3DGlGpu : IDisposable
     private readonly uint _highlightVbo;
     private readonly uint _lineVao;
     private readonly uint _lineVbo;
+    private readonly uint _gridVao;
+    private readonly uint _gridVbo;
     private readonly int _uMvpMesh;
     private readonly int _uLight;
     private readonly int _uFill;
@@ -89,6 +91,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
     private readonly List<float> _meshFloats = new(262144);
     private readonly List<float> _highlightFloats = new(8192);
     private readonly List<float> _lineFloats = new(65536);
+    private readonly List<float> _gridFloats = new(8192);
     private readonly List<PartRange> _parts = [];
     private CadDocument? _document;
     private float? _clipY;
@@ -99,8 +102,18 @@ internal sealed class CadDraft3DGlGpu : IDisposable
     private int _meshVertexCount;
     private int _highlightVertexCount;
     private int _lineVertexCount;
+    private int _gridVertexCount;
     private Guid? _hoverId;
     private int _selectionStamp;
+    private float _gridElev;
+    private float _gridStep;
+    private float _orbitDistance;
+    private uint _msaaFbo;
+    private uint _msaaColor;
+    private uint _msaaDepth;
+    private int _msaaWidth;
+    private int _msaaHeight;
+    private bool _msaaReady;
     private bool _disposed;
 
     public CadDraft3DGlGpu(GlInterface glInterface)
@@ -127,7 +140,14 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         const uint lineStride = 7 * sizeof(float);
         _gl.VertexAttribFloat(0, 3, lineStride, 0);
         _gl.VertexAttribFloat(1, 4, lineStride, 3 * sizeof(float));
+        _gridVao = _gl.GenVertexArray();
+        _gridVbo = _gl.GenBuffer();
+        _gl.BindVertexArray(_gridVao);
+        _gl.BindArrayBuffer(_gridVbo);
+        _gl.VertexAttribFloat(0, 3, lineStride, 0);
+        _gl.VertexAttribFloat(1, 4, lineStride, 3 * sizeof(float));
         _gl.BindVertexArray(0);
+        _gl.EnableMultisample();
     }
 
     public void Invalidate()
@@ -150,11 +170,16 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         bool fillCanvas,
         bool drawEdges,
         bool lightEdges,
-        bool rebuildScene)
+        bool rebuildScene,
+        float gridElev,
+        float gridStep,
+        float orbitDistance)
     {
-        _gl.BindFramebuffer(framebuffer);
+        EnsureMsaa(width, height);
+        _gl.BindFramebuffer(_msaaReady ? (int)_msaaFbo : framebuffer);
         _gl.Viewport(width, height);
         _gl.EnableDepthLequal();
+        _gl.EnableMultisample();
         _gl.SetCullFace(false);
         _gl.ClearColorDepth(18f / 255f, 22f / 255f, 28f / 255f, 1f);
 
@@ -184,6 +209,14 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             RebuildHighlight(selected, hoverId, finding);
             _selectionStamp = selectionStamp;
             _hoverId = hoverId;
+        }
+
+        if (_gridVertexCount == 0
+            || MathF.Abs(_gridElev - gridElev) > 1e-5f
+            || MathF.Abs(_gridStep - gridStep) > 1e-5f
+            || MathF.Abs(_orbitDistance - orbitDistance) > 1e-4f)
+        {
+            RebuildGrid(gridElev, gridStep, orbitDistance);
         }
 
         if (_meshVertexCount >= 3)
@@ -219,6 +252,21 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             _gl.DrawLines(_lineVertexCount);
             _gl.DisableBlend();
         }
+
+        if (_gridVertexCount >= 2)
+        {
+            _gl.EnableBlend();
+            _gl.UseProgram(_lineProgram);
+            _gl.UniformMatrix4(_uMvpLine, viewProjection);
+            _gl.BindVertexArray(_gridVao);
+            _gl.DrawLines(_gridVertexCount);
+            _gl.DisableBlend();
+        }
+
+        if (_msaaReady)
+            _gl.BlitFramebuffer((int)_msaaFbo, framebuffer, width, height);
+        else
+            _gl.BindFramebuffer(framebuffer);
     }
 
     public void ReadRgba(Span<byte> rgba, int width, int height) =>
@@ -235,8 +283,112 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         _gl.DeleteVertexArray(_highlightVao);
         _gl.DeleteBuffer(_lineVbo);
         _gl.DeleteVertexArray(_lineVao);
+        _gl.DeleteBuffer(_gridVbo);
+        _gl.DeleteVertexArray(_gridVao);
+        ReleaseMsaa();
         _gl.DeleteProgram(_meshProgram);
         _gl.DeleteProgram(_lineProgram);
+    }
+
+    private void EnsureMsaa(int width, int height)
+    {
+        if (_msaaReady && _msaaWidth == width && _msaaHeight == height)
+            return;
+
+        ReleaseMsaa();
+        _msaaWidth = width;
+        _msaaHeight = height;
+        try
+        {
+            _msaaFbo = _gl.GenFramebuffer();
+            _msaaColor = _gl.GenRenderbuffer();
+            _msaaDepth = _gl.GenRenderbuffer();
+            _gl.BindRenderbuffer(_msaaColor);
+            _gl.RenderbufferStorageMultisampleColor(4, width, height);
+            _gl.BindRenderbuffer(_msaaDepth);
+            _gl.RenderbufferStorageMultisampleDepth(4, width, height);
+            _gl.BindFramebuffer((int)_msaaFbo);
+            _gl.FramebufferColorRenderbuffer(_msaaColor);
+            _gl.FramebufferDepthRenderbuffer(_msaaDepth);
+            _msaaReady = _gl.FramebufferComplete();
+            if (!_msaaReady)
+                ReleaseMsaa();
+        }
+        catch
+        {
+            ReleaseMsaa();
+        }
+    }
+
+    private void ReleaseMsaa()
+    {
+        if (_msaaFbo != 0)
+            _gl.DeleteFramebuffer(_msaaFbo);
+        if (_msaaColor != 0)
+            _gl.DeleteRenderbuffer(_msaaColor);
+        if (_msaaDepth != 0)
+            _gl.DeleteRenderbuffer(_msaaDepth);
+        _msaaFbo = 0;
+        _msaaColor = 0;
+        _msaaDepth = 0;
+        _msaaReady = false;
+    }
+
+    private void RebuildGrid(float elev, float gridStep, float orbitDistance)
+    {
+        _gridFloats.Clear();
+        var step = MathF.Max(0.05f, gridStep);
+        var extent = CadDraft3DBoxGridExtent.Compute(orbitDistance, step);
+        for (var x = -extent; x <= extent + 1e-4f; x += step)
+        {
+            var major = MathF.Abs(x % (step * 5f)) < step * 0.01f || MathF.Abs(x) < 1e-4f;
+            AppendGridLine(new Vector3(x, elev, -extent), new Vector3(x, elev, extent), major);
+        }
+
+        for (var z = -extent; z <= extent + 1e-4f; z += step)
+        {
+            var major = MathF.Abs(z % (step * 5f)) < step * 0.01f || MathF.Abs(z) < 1e-4f;
+            AppendGridLine(new Vector3(-extent, elev, z), new Vector3(extent, elev, z), major);
+        }
+
+        var level = MathF.Max(2f, step * 4f);
+        AppendLevelLine(new Vector3(-level, elev, -level), new Vector3(level, elev, -level));
+        AppendLevelLine(new Vector3(level, elev, -level), new Vector3(level, elev, level));
+        AppendLevelLine(new Vector3(level, elev, level), new Vector3(-level, elev, level));
+        AppendLevelLine(new Vector3(-level, elev, level), new Vector3(-level, elev, -level));
+
+        _gridElev = elev;
+        _gridStep = gridStep;
+        _orbitDistance = orbitDistance;
+        _gridVertexCount = _gridFloats.Count / 7;
+        Upload(_gridVao, _gridVbo, _gridFloats);
+    }
+
+    private void AppendGridLine(Vector3 a, Vector3 b, bool major)
+    {
+        var alpha = major ? 110f / 255f : 70f / 255f;
+        var r = major ? 140f / 255f : 120f / 255f;
+        var g = major ? 170f / 255f : 150f / 255f;
+        var bl = major ? 190f / 255f : 170f / 255f;
+        AppendGridVertex(a, r, g, bl, alpha);
+        AppendGridVertex(b, r, g, bl, alpha);
+    }
+
+    private void AppendLevelLine(Vector3 a, Vector3 b)
+    {
+        AppendGridVertex(a, 1f, 180f / 255f, 70f / 255f, 160f / 255f);
+        AppendGridVertex(b, 1f, 180f / 255f, 70f / 255f, 160f / 255f);
+    }
+
+    private void AppendGridVertex(Vector3 p, float r, float g, float b, float a)
+    {
+        _gridFloats.Add(p.X);
+        _gridFloats.Add(p.Y);
+        _gridFloats.Add(p.Z);
+        _gridFloats.Add(r);
+        _gridFloats.Add(g);
+        _gridFloats.Add(b);
+        _gridFloats.Add(a);
     }
 
     private void BindMeshLayout(uint vao, uint vbo)
