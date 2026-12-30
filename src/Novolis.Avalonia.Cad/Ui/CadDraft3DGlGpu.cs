@@ -6,6 +6,7 @@ using Novolis.Cad.Query;
 using Novolis.Cad.SceneBridge;
 using Novolis.Math.Geometry;
 using Novolis.Silk;
+using SkiaSharp;
 
 namespace Novolis.Avalonia.Cad.Ui;
 
@@ -17,12 +18,15 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         layout(location = 0) in vec3 aPos;
         layout(location = 1) in vec3 aNormal;
         layout(location = 2) in vec4 aColor;
+        layout(location = 3) in vec2 aUv;
         uniform mat4 uMvp;
         out vec3 vNormal;
         out vec4 vColor;
+        out vec2 vUv;
         void main() {
             vNormal = aNormal;
             vColor = aColor;
+            vUv = aUv;
             gl_Position = uMvp * vec4(aPos, 1.0);
         }
         """;
@@ -31,10 +35,13 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         #version 330 core
         in vec3 vNormal;
         in vec4 vColor;
+        in vec2 vUv;
         out vec4 FragColor;
         uniform vec3 uLight;
         uniform vec3 uFill;
         uniform float uFillCanvas;
+        uniform sampler2D uAtlas;
+        uniform float uUseAtlas;
         void main() {
             if (uFillCanvas > 0.5) {
                 FragColor = vec4(vColor.rgb, vColor.a);
@@ -45,7 +52,13 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             float key = max(dot(n, uLight), 0.0);
             float fill = max(dot(n, uFill), 0.0);
             float lit = 0.32 + 0.68 * (key * 0.78 + fill * 0.22);
-            FragColor = vec4(clamp(vColor.rgb * lit, 0.0, 1.0), vColor.a);
+            vec3 shaded = clamp(vColor.rgb * lit, 0.0, 1.0);
+            if (uUseAtlas > 0.5) {
+                vec3 ink = texture(uAtlas, vUv).rgb;
+                vec3 stock = max(vColor.rgb, vec3(1.0 / 255.0));
+                shaded = clamp(ink * (shaded / stock), 0.0, 1.0);
+            }
+            FragColor = vec4(shaded, vColor.a);
         }
         """;
 
@@ -87,12 +100,16 @@ internal sealed class CadDraft3DGlGpu : IDisposable
     private readonly int _uLight;
     private readonly int _uFill;
     private readonly int _uFillCanvas;
+    private readonly int _uAtlas;
+    private readonly int _uUseAtlas;
     private readonly int _uMvpLine;
     private readonly List<float> _meshFloats = new(262144);
     private readonly List<float> _highlightFloats = new(8192);
     private readonly List<float> _lineFloats = new(65536);
     private readonly List<float> _gridFloats = new(8192);
     private readonly List<PartRange> _parts = [];
+    private readonly List<DrawBatch> _batches = [];
+    private readonly Dictionary<string, uint> _textures = new(StringComparer.OrdinalIgnoreCase);
     private CadDocument? _document;
     private float? _clipY;
     private int _visibilityStamp;
@@ -125,6 +142,8 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         _uLight = _gl.GetUniformLocation(_meshProgram, "uLight");
         _uFill = _gl.GetUniformLocation(_meshProgram, "uFill");
         _uFillCanvas = _gl.GetUniformLocation(_meshProgram, "uFillCanvas");
+        _uAtlas = _gl.GetUniformLocation(_meshProgram, "uAtlas");
+        _uUseAtlas = _gl.GetUniformLocation(_meshProgram, "uUseAtlas");
         _uMvpLine = _gl.GetUniformLocation(_lineProgram, "uMvp");
 
         _meshVao = _gl.GenVertexArray();
@@ -226,8 +245,8 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             _gl.Uniform3(_uLight, Light.X, Light.Y, Light.Z);
             _gl.Uniform3(_uFill, FillLight.X, FillLight.Y, FillLight.Z);
             _gl.Uniform1(_uFillCanvas, fillCanvas ? 1f : 0f);
-            _gl.BindVertexArray(_meshVao);
-            _gl.DrawTriangles(_meshVertexCount);
+            _gl.Uniform1(_uAtlas, 0);
+            DrawMeshBatches(_meshVao);
         }
 
         if (_highlightVertexCount >= 3)
@@ -238,6 +257,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             _gl.Uniform3(_uLight, Light.X, Light.Y, Light.Z);
             _gl.Uniform3(_uFill, FillLight.X, FillLight.Y, FillLight.Z);
             _gl.Uniform1(_uFillCanvas, 0f);
+            _gl.Uniform1(_uUseAtlas, 0f);
             _gl.BindVertexArray(_highlightVao);
             _gl.DrawTriangles(_highlightVertexCount);
             _gl.DisableBlend();
@@ -286,6 +306,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         _gl.DeleteBuffer(_gridVbo);
         _gl.DeleteVertexArray(_gridVao);
         ReleaseMsaa();
+        ReleaseTextures();
         _gl.DeleteProgram(_meshProgram);
         _gl.DeleteProgram(_lineProgram);
     }
@@ -395,10 +416,11 @@ internal sealed class CadDraft3DGlGpu : IDisposable
     {
         _gl.BindVertexArray(vao);
         _gl.BindArrayBuffer(vbo);
-        const uint stride = 10 * sizeof(float);
+        const uint stride = 12 * sizeof(float);
         _gl.VertexAttribFloat(0, 3, stride, 0);
         _gl.VertexAttribFloat(1, 3, stride, 3 * sizeof(float));
         _gl.VertexAttribFloat(2, 4, stride, 6 * sizeof(float));
+        _gl.VertexAttribFloat(3, 2, stride, 10 * sizeof(float));
     }
 
     private void Rebuild(
@@ -412,6 +434,8 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         _meshFloats.Clear();
         _lineFloats.Clear();
         _parts.Clear();
+        _batches.Clear();
+        ReleaseTextures();
         var cache = _evaluator.Evaluate(document);
         var consumed = CadConsumedOperands.Collect(document);
         bool Shown(CadEntity entity) =>
@@ -419,7 +443,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         var overlaysOnly = CadMeshPreview.ShowsOnlyOverlays(document, Shown);
         foreach (var entity in document.Entities)
         {
-            if (!Shown(entity) || CadMeshPreview.SkipDefaultShade(entity, overlaysOnly))
+            if (!Shown(entity) || CadMeshPreview.SkipDefaultShade(document, entity, overlaysOnly))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;
@@ -438,9 +462,9 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             if (mesh.TriangleCount == 0)
                 continue;
 
-            var stock = CadLook.Stock(document, entity);
-            ReadAlbedo(stock.Albedo, out var ar, out var ag, out var ab);
-            var alpha = System.Math.Clamp(stock.Alpha, 0f, 1f);
+            var finish = CadLook.Shade(document, entity, Vector3.UnitY);
+            ReadAlbedo(finish.Albedo, out var ar, out var ag, out var ab);
+            var alpha = System.Math.Clamp(finish.Alpha, 0f, 1f);
             if (fillCanvas)
             {
                 ar = 18f / 255f;
@@ -449,17 +473,25 @@ internal sealed class CadDraft3DGlGpu : IDisposable
                 alpha = 1f;
             }
 
-            var start = _meshFloats.Count / 10;
-            AppendMesh(mesh, ar, ag, ab, alpha, _meshFloats);
-            var count = _meshFloats.Count / 10 - start;
+            float[][]? uv = null;
+            uint texture = 0;
+            if (!fillCanvas)
+                TryBakeLook(document, entity, mesh, out uv, out texture);
+
+            var start = _meshFloats.Count / 12;
+            AppendMesh(mesh, uv, ar, ag, ab, alpha, _meshFloats);
+            var count = _meshFloats.Count / 12 - start;
             if (count >= 3)
-                _parts.Add(new PartRange(entity.Id, start, count, ar, ag, ab, alpha, mesh));
+            {
+                _parts.Add(new PartRange(entity.Id, start, count, ar, ag, ab, alpha, mesh, uv));
+                _batches.Add(new DrawBatch(texture, start, count));
+            }
 
             if (drawEdges)
                 AppendEdges(mesh, lightEdges, _lineFloats);
         }
 
-        _meshVertexCount = _meshFloats.Count / 10;
+        _meshVertexCount = _meshFloats.Count / 12;
         _lineVertexCount = _lineFloats.Count / 7;
         Upload(_meshVao, _meshVbo, _meshFloats);
         Upload(_lineVao, _lineVbo, _lineFloats);
@@ -473,10 +505,10 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             ColorMix(part, selected, hoverId, finding, out var r, out var g, out var b, out var mix);
             if (mix <= 0f)
                 continue;
-            AppendMesh(part.Mesh, r, g, b, System.Math.Max(part.Alpha, 0.85f), _highlightFloats);
+            AppendMesh(part.Mesh, part.Uv, r, g, b, System.Math.Max(part.Alpha, 0.85f), _highlightFloats);
         }
 
-        _highlightVertexCount = _highlightFloats.Count / 10;
+        _highlightVertexCount = _highlightFloats.Count / 12;
         Upload(_highlightVao, _highlightVbo, _highlightFloats);
     }
 
@@ -522,7 +554,14 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         b = part.B + (hb - part.B) * amount;
     }
 
-    private static void AppendMesh(EditableMesh mesh, float r, float g, float b, float a, List<float> dest)
+    private static void AppendMesh(
+        EditableMesh mesh,
+        float[][]? uv,
+        float r,
+        float g,
+        float b,
+        float a,
+        List<float> dest)
     {
         var verts = mesh.Vertices;
         var inds = mesh.Indices;
@@ -535,13 +574,41 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             if (normal.LengthSquared() < 1e-12f)
                 continue;
             normal = Vector3.Normalize(normal);
-            AppendVertex(dest, pa, normal, r, g, b, a);
-            AppendVertex(dest, pb, normal, r, g, b, a);
-            AppendVertex(dest, pc, normal, r, g, b, a);
+            var ua = 0f;
+            var va = 0f;
+            var ub = 0f;
+            var vb = 0f;
+            var uc = 0f;
+            var vc = 0f;
+            if (uv is not null)
+            {
+                var ca = CadLookAtlas.CornerUv(uv, inds, verts, i);
+                var cb = CadLookAtlas.CornerUv(uv, inds, verts, i + 1);
+                var cc = CadLookAtlas.CornerUv(uv, inds, verts, i + 2);
+                ua = ca[0];
+                va = ca[1];
+                ub = cb[0];
+                vb = cb[1];
+                uc = cc[0];
+                vc = cc[1];
+            }
+
+            AppendVertex(dest, pa, normal, r, g, b, a, ua, va);
+            AppendVertex(dest, pb, normal, r, g, b, a, ub, vb);
+            AppendVertex(dest, pc, normal, r, g, b, a, uc, vc);
         }
     }
 
-    private static void AppendVertex(List<float> dest, Vector3 p, Vector3 n, float r, float g, float b, float a)
+    private static void AppendVertex(
+        List<float> dest,
+        Vector3 p,
+        Vector3 n,
+        float r,
+        float g,
+        float b,
+        float a,
+        float u,
+        float v)
     {
         dest.Add(p.X);
         dest.Add(p.Y);
@@ -553,6 +620,84 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         dest.Add(g);
         dest.Add(b);
         dest.Add(a);
+        dest.Add(u);
+        dest.Add(v);
+    }
+
+    private void DrawMeshBatches(uint vao)
+    {
+        _gl.BindVertexArray(vao);
+        _gl.ActiveTexture0();
+        foreach (var batch in _batches)
+        {
+            if (batch.Texture != 0)
+            {
+                _gl.BindTexture2D(batch.Texture);
+                _gl.Uniform1(_uUseAtlas, 1f);
+            }
+            else
+            {
+                _gl.BindTexture2D(0);
+                _gl.Uniform1(_uUseAtlas, 0f);
+            }
+
+            _gl.DrawTriangles(batch.First, batch.Count);
+        }
+    }
+
+    private void TryBakeLook(
+        CadDocument document,
+        CadEntity entity,
+        EditableMesh mesh,
+        out float[][]? uv,
+        out uint texture)
+    {
+        uv = null;
+        texture = 0;
+        var vertices = mesh.Vertices as Vector3[] ?? [.. mesh.Vertices];
+        var indices = mesh.Indices as int[] ?? [.. mesh.Indices];
+        if (vertices.Length == 0 || indices.Length == 0)
+            return;
+        if (!CadLookAtlas.TryBake(document, vertices, indices, entity, out var path, out var baked))
+            return;
+        if (!_textures.TryGetValue(path, out texture))
+        {
+            using var decoded = SKBitmap.Decode(path);
+            if (decoded is null)
+                return;
+            using var rgba = decoded.Copy(SKColorType.Rgba8888);
+            if (rgba is null)
+                return;
+            texture = _gl.GenTexture();
+            _gl.BindTexture2D(texture);
+            _gl.TexImageRgba(rgba.Width, rgba.Height, PackedRgba(rgba));
+            _textures[path] = texture;
+        }
+
+        uv = baked;
+    }
+
+    private void ReleaseTextures()
+    {
+        foreach (var texture in _textures.Values)
+            _gl.DeleteTexture(texture);
+        _textures.Clear();
+    }
+
+    private static byte[] PackedRgba(SKBitmap rgba)
+    {
+        var packed = new byte[rgba.Width * rgba.Height * 4];
+        var src = rgba.GetPixelSpan();
+        var stride = rgba.Width * 4;
+        if (rgba.RowBytes == stride)
+        {
+            src[..packed.Length].CopyTo(packed);
+            return packed;
+        }
+
+        for (var y = 0; y < rgba.Height; y++)
+            src.Slice(y * rgba.RowBytes, stride).CopyTo(packed.AsSpan(y * stride));
+        return packed;
     }
 
     private static void AppendEdges(EditableMesh mesh, bool lightEdges, List<float> dest)
@@ -683,7 +828,10 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         float G,
         float B,
         float Alpha,
-        EditableMesh Mesh);
+        EditableMesh Mesh,
+        float[][]? Uv);
+
+    private readonly record struct DrawBatch(uint Texture, int First, int Count);
 
     private readonly record struct EdgeKey(long Ax, long Ay, long Az, long Bx, long By, long Bz)
     {

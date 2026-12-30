@@ -29,7 +29,7 @@ public static class CadSilkStill
         var distance = Vector3.Distance(eye, target);
         var near = System.Math.Max(0.01f, distance * 0.01f);
         var far = System.Math.Max(near + 1f, distance * 20f);
-        var viewMatrix = Matrix4x4.CreateLookAt(eye, target, up);
+        var viewMatrix = Matrix4x4.CreateLookAt(eye, target, up) * Matrix4x4.CreateScale(-1f, 1f, 1f);
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(fov, aspect, near, far);
         var mvp = viewMatrix * proj;
         var light = Vector3.Normalize(new Vector3(0.35f, 0.8f, 0.45f));
@@ -108,10 +108,10 @@ public static class CadSilkStill
             MathF.Sin(pitch),
             MathF.Cos(yaw) * MathF.Cos(pitch)) * distance;
         var forward = Vector3.Normalize(target - eye);
-        var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
+        var right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, forward));
         if (right.LengthSquared() < 1e-8f)
             right = Vector3.UnitX;
-        var up = Vector3.Normalize(Vector3.Cross(right, forward));
+        var up = Vector3.Normalize(Vector3.Cross(forward, right));
         return (eye, target, up, fov);
     }
 

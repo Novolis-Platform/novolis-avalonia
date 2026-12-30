@@ -191,7 +191,7 @@ public sealed class CadDraft3DPickerTests
 
     private static Matrix4x4 ViewProjection(Vector3 eye, Vector3 target, Size size)
     {
-        var view = Matrix4x4.CreateLookAt(eye, target, Vector3.UnitY);
+        var view = CadDraft3DProjection.CreateLookAt(eye, target, Vector3.UnitY);
         var aspect = (float)(size.Width / System.Math.Max(1, size.Height));
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(50f * (MathF.PI / 180f), aspect, 0.05f, 2000f);
         return view * proj;

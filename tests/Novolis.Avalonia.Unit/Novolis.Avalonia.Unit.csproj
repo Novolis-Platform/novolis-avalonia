@@ -12,6 +12,7 @@
     <LibraryReference Include="Novolis.IO.Git" />
     <LibraryReference Include="Novolis.Math.Geometry" />
     <LibraryReference Include="Novolis.Cad.Primitives" />
+    <LibraryReference Include="Novolis.Cad.Query" />
     <LibraryReference Include="Novolis.Cad.Evaluation" />
     <LibraryReference Include="Novolis.Cad.SceneBridge" />
     <LibraryReference Include="Novolis.Markup.Mermaid" />

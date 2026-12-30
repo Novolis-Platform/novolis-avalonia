@@ -59,7 +59,7 @@ internal sealed class CadDraft3DPicker
         {
             if (!visible(entity))
                 continue;
-            if (CadMeshPreview.SkipDefaultShade(entity, _overlaysOnly))
+            if (CadMeshPreview.SkipDefaultShade(document, entity, _overlaysOnly))
                 continue;
             var dist = EdgeOrCurveDistance(entity, screen, vp, size, includeVolumes, pickPixels);
             if (dist < bestDist)
@@ -122,7 +122,7 @@ internal sealed class CadDraft3DPicker
                 continue;
             if (!includeVolumes && SkipVolume(entity.Kind))
                 continue;
-            if (CadMeshPreview.SkipDefaultShade(entity, _overlaysOnly))
+            if (CadMeshPreview.SkipDefaultShade(document, entity, _overlaysOnly))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;

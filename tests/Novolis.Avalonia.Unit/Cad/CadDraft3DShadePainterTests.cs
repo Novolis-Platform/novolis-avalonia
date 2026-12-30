@@ -88,6 +88,19 @@ public sealed class CadDraft3DShadePainterTests
     }
 
     [Test]
+    public async Task PrepareScene_DrawsLookBearingShellPanelsInsteadOfTheHullProxy()
+    {
+        var document = MeshPreviewDocument(out var hull, out var panel, out _);
+        panel.Coating = "hull-grey";
+
+        var painter = new CadDraft3DShadePainter();
+        painter.PrepareScene(document, static _ => true);
+        await Assert.That(painter.ShadedPartCount).IsEqualTo(2);
+        await Assert.That(CadMeshPreview.SkipDefaultShade(document, hull, overlaysOnly: false)).IsTrue();
+        await Assert.That(CadMeshPreview.SkipDefaultShade(document, panel, overlaysOnly: false)).IsFalse();
+    }
+
+    [Test]
     public async Task PrepareScene_HidesOverlayWhenHullIsHidden()
     {
         var document = MeshPreviewDocument(out var hull, out var panel, out var frame);

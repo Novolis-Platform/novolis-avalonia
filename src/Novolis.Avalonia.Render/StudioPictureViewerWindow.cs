@@ -32,7 +32,8 @@ public sealed class StudioPictureViewerWindow : Window
         Title = "Picture Viewer";
         Width = 1280;
         Height = 800;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Opened += (_, _) => PlaceBesideOwner();
         Background = Profile.BackgroundBrush;
         AgentProperties.SetId(this, ids.Viewer);
 
@@ -150,4 +151,21 @@ public sealed class StudioPictureViewerWindow : Window
 
     List<string> HistoryLabels() =>
         _history.Select(path => Path.GetFileName(path)).ToList();
+
+    void PlaceBesideOwner()
+    {
+        if (Owner is not Window owner)
+            return;
+        var screen = Screens.ScreenFromWindow(owner) ?? Screens.Primary;
+        if (screen is null)
+            return;
+        var work = screen.WorkingArea;
+        var x = owner.Position.X + (int)owner.Bounds.Width + 16;
+        if (x + (int)Width > work.X + work.Width)
+            x = owner.Position.X - (int)Width - 16;
+        if (x < work.X)
+            x = work.X + Math.Max(0, work.Width - (int)Width);
+        var y = Math.Clamp(owner.Position.Y, work.Y, work.Y + Math.Max(0, work.Height - (int)Height));
+        Position = new PixelPoint(x, y);
+    }
 }

@@ -460,8 +460,8 @@ public sealed class CadDraft3DViewport : Panel
     {
         var eye = _orbit.BuildEyePosition();
         var forward = Vector3.Normalize(_orbit.Target - eye);
-        var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
-        var up = Vector3.Normalize(Vector3.Cross(right, forward));
+        var right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, forward));
+        var up = Vector3.Normalize(Vector3.Cross(forward, right));
         var scale = _orbit.Distance * 0.0025f;
         _orbit.Target -= right * dx * scale + up * dy * scale;
         _orbit.SnapTarget(_orbit.Target);
@@ -1232,7 +1232,7 @@ public sealed class CadDraft3DViewport : Panel
 
     private Matrix4x4 BuildViewProjection(Vector3 eye, Vector3 target, Size size)
     {
-        var view = Matrix4x4.CreateLookAt(eye, target, Vector3.UnitY);
+        var view = CadDraft3DProjection.CreateLookAt(eye, target, Vector3.UnitY);
         var aspect = (float)(size.Width / System.Math.Max(1, size.Height));
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(
             _orbit.FieldOfViewDegrees * (MathF.PI / 180f),

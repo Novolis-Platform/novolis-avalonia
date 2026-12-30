@@ -5,6 +5,12 @@ namespace Novolis.Avalonia.Cad.Ui;
 
 internal static class CadDraft3DProjection
 {
+    /// <summary>
+    /// Right-handed look-at with screen-right = up × forward, so +X starboard stays on the right when looking +Z.
+    /// </summary>
+    internal static Matrix4x4 CreateLookAt(Vector3 eye, Vector3 target, Vector3 up) =>
+        Matrix4x4.CreateLookAt(eye, target, up) * Matrix4x4.CreateScale(-1f, 1f, 1f);
+
     internal static bool TryProject(Matrix4x4 vp, Size size, Vector3 world, out Point screen) =>
         TryProject(vp, size, world, out screen, out _);
 

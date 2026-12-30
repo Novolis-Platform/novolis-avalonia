@@ -1,4 +1,5 @@
 using System.Numerics;
+using Novolis.Cad.Query;
 
 namespace Novolis.Avalonia.Cad.Services;
 
@@ -6,6 +7,8 @@ namespace Novolis.Avalonia.Cad.Services;
 public sealed class CadWalkCamera
 {
     readonly HashSet<string> _held = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> _pressed = new(StringComparer.OrdinalIgnoreCase);
+    readonly object _gate = new();
 
     public const float EyeHeightMeters = 1.8f;
 
@@ -43,32 +46,60 @@ public sealed class CadWalkCamera
     {
         if (string.IsNullOrWhiteSpace(key))
             return;
-        if (down)
-            _held.Add(key);
-        else
-            _held.Remove(key);
+        lock (_gate)
+        {
+            if (down)
+            {
+                _held.Add(key);
+                _pressed.Add(key);
+            }
+            else
+                _held.Remove(key);
+        }
     }
 
-    public void ClearKeys() => _held.Clear();
+    public void ClearKeys()
+    {
+        lock (_gate)
+        {
+            _held.Clear();
+            _pressed.Clear();
+        }
+    }
 
     public void Tick(float deltaSeconds)
     {
-        var step = Speed * (_held.Contains("Shift") ? 3.2f : 1f) * System.Math.Max(deltaSeconds, 0.001f);
+        bool shift, w, a, s, d, up, down;
+        lock (_gate)
+        {
+            shift = Held("Shift");
+            w = Held("W");
+            a = Held("A");
+            s = Held("S");
+            d = Held("D");
+            up = Held("Space") || Held("E");
+            down = Held("C") || Held("Q");
+            _pressed.Clear();
+        }
+
+        var step = Speed * (shift ? 3.2f : 1f) * System.Math.Max(deltaSeconds, 0.001f);
         var planar = new Vector3(-MathF.Sin(Yaw), 0f, -MathF.Cos(Yaw));
-        var right = new Vector3(-planar.Z, 0f, planar.X);
-        if (_held.Contains("W"))
+        var right = new Vector3(planar.Z, 0f, -planar.X);
+        if (w)
             Eye += planar * step;
-        if (_held.Contains("S"))
+        if (s)
             Eye -= planar * step;
-        if (_held.Contains("D"))
+        if (d)
             Eye += right * step;
-        if (_held.Contains("A"))
+        if (a)
             Eye -= right * step;
-        if (_held.Contains("Space") || _held.Contains("E"))
+        if (up)
             Eye += Vector3.UnitY * step;
-        if (_held.Contains("C") || _held.Contains("Q"))
+        if (down)
             Eye -= Vector3.UnitY * step;
     }
+
+    bool Held(string key) => _held.Contains(key) || _pressed.Contains(key);
 
     public void Place(Vector3 min, Vector3 max, Vector3 center)
     {
@@ -88,6 +119,14 @@ public sealed class CadWalkCamera
     public void PlaceAtOrigin()
     {
         Eye = new Vector3(0f, EyeHeightMeters, 0f);
+        Yaw = MathF.PI;
+        Pitch = 0f;
+    }
+
+    /// <summary>Stand 1.80 m above a clear floor near the origin and look forward.</summary>
+    public void PlaceClear(IReadOnlyList<CadTourSolid> solids)
+    {
+        Eye = CadWalkSpawn.Find(solids);
         Yaw = MathF.PI;
         Pitch = 0f;
     }

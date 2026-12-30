@@ -45,11 +45,11 @@ internal static class CadModelPickRay
 
         forward = Vector3.Normalize(forward);
         var worldUp = Vector3.UnitY;
-        right = Vector3.Cross(forward, worldUp);
+        right = Vector3.Cross(worldUp, forward);
         if (right.LengthSquared() < 1e-10f)
-            right = Vector3.Cross(forward, Vector3.UnitZ);
+            right = Vector3.Cross(Vector3.UnitZ, forward);
         right = Vector3.Normalize(right);
-        up = Vector3.Normalize(Vector3.Cross(right, forward));
+        up = Vector3.Normalize(Vector3.Cross(forward, right));
         return true;
     }
 }
