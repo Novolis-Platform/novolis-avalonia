@@ -121,7 +121,7 @@ public sealed class CadCommandDispatcher
                 "decal" => "Decal(face, artwork, u, v, width, height[, order]). Same order cannot overlap.",
                 "looks" => Looks(call),
                 "workspace" or "setworkspace" => "Workspace(cad|modeling|preview).",
-                "studio" or "setstudioworkspace" => "Studio(draft2d|draft3d|walkabout|model|stage|rendering|simulation).",
+                "studio" or "setstudioworkspace" => "Studio(draft2d|draft3d|model|stage|rendering|simulation|walkabout).",
                 _ => ExecSessionOrUnknown(call.Name, name),
             };
         }
