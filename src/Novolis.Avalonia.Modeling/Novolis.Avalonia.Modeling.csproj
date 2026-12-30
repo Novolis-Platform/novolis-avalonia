@@ -23,7 +23,7 @@
     <LibraryReference Include="Novolis.Rendering.Materials" />
   </ItemGroup>
   <ItemGroup>
-    <LibraryReference Include="Novolis.Avalonia.GraphicalProfile" />
+    <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />
     <LibraryReference Include="Novolis.Modeling.Scene" />
     <LibraryReference Include="Novolis.Modeling.Import.Assimp" />
     <ProjectReference Include="..\Novolis.Avalonia.Rendering\Novolis.Avalonia.Rendering.csproj" />

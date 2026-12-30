@@ -35,6 +35,6 @@
     <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />
     <ProjectReference Include="..\Novolis.Avalonia.Layout\Novolis.Avalonia.Layout.csproj" />
     <ProjectReference Include="..\Novolis.Avalonia.Studio\Novolis.Avalonia.Studio.csproj" />
-    <LibraryReference Include="Novolis.Avalonia.Agent" />
+    <ProjectReference Include="..\Novolis.Avalonia.Agent\Novolis.Avalonia.Agent.csproj" />
   </ItemGroup>
 </Project>
