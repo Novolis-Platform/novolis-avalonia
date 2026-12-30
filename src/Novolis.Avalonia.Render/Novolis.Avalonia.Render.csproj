@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Novolis.Avalonia.Render</PackageId>
+    <IsPackable>true</IsPackable>
+    <Description>Shared studio renderer: quality settings, Picture Viewer, and host contract for CAD Studio and 4D Studio.</Description>
+    <RootNamespace>Novolis.Avalonia.Render</RootNamespace>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="SkiaSharp" />
+    <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />
+    <ProjectReference Include="..\Novolis.Avalonia.Agent\Novolis.Avalonia.Agent.csproj" />
+  </ItemGroup>
+</Project>
