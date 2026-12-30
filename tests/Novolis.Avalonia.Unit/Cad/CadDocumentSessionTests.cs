@@ -70,11 +70,18 @@ public sealed class CadDocumentSessionTests
         session.Document.Entities.Add(new CadEntity { Name = "Seed", Kind = "line", A = [0f, 0f, 0f], B = [1f, 0f, 0f] });
         var id = session.Document.Entities[0].Id;
         var notified = 0;
-        session.Changed += () => notified++;
+        var selectionOnly = false;
+        session.Changed += () =>
+        {
+            notified++;
+            selectionOnly = session.LastChangeWasSelection;
+        };
 
         session.SelectEntities([id]);
         await Assert.That(session.SelectedId).IsEqualTo(id);
         await Assert.That(notified).IsGreaterThan(0);
+        await Assert.That(selectionOnly).IsTrue();
+        await Assert.That(session.LastChangeWasSelection).IsFalse();
     }
 
     [Test]

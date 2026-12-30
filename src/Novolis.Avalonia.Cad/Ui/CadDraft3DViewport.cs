@@ -64,6 +64,7 @@ public sealed class CadDraft3DViewport : Panel
     private readonly HashSet<Guid> _findingIds = [];
     private readonly CadDraft3DShadePainter _shade = new();
     private readonly CadDraft3DPicker _picker = new();
+    private readonly CadDraft3DGlControl _glView = new();
     private readonly Image _shadeView = new()
     {
         IsHitTestVisible = false,
@@ -113,13 +114,20 @@ public sealed class CadDraft3DViewport : Panel
         _backLayer = new CadDraft3DPaintLayer(PaintBack);
         _frontLayer = new CadDraft3DPaintLayer(PaintFront);
         Children.Add(_backLayer);
+        Children.Add(_glView);
         Children.Add(_shadeView);
         Children.Add(_frontLayer);
+        _glView.Failed += () => Dispatcher.UIThread.Post(RefreshView);
 
         _session.Changed += () =>
         {
-            _shade.Invalidate();
-            _picker.Invalidate();
+            if (!_session.LastChangeWasSelection)
+            {
+                _shade.Invalidate();
+                _picker.Invalidate();
+                _glView.InvalidateScene();
+            }
+
             RefreshView();
         };
         _tools.Changed += () => RefreshView();
@@ -147,12 +155,36 @@ public sealed class CadDraft3DViewport : Panel
         {
             if (_shadeView.IsVisible)
                 _shadeView.IsVisible = false;
+            if (_glView.IsVisible)
+                _glView.IsVisible = false;
             return;
         }
 
         var eye = _orbit.BuildEyePosition();
         var vp = BuildViewProjection(eye, _orbit.Target, size);
         var elev = _settings.Settings.DrawElevation;
+        if (_glView.LastError is null)
+        {
+            if (_shadeView.IsVisible)
+                _shadeView.IsVisible = false;
+            if (!_glView.IsVisible)
+                _glView.IsVisible = true;
+            _glView.Present(
+                _session.Document,
+                entity => IsShownAtLevel(entity, elev),
+                id => _session.IsSelected(id),
+                _hoverId,
+                id => _findingIds.Contains(id),
+                vp,
+                _session.SliceTopY,
+                fillCanvas: display == CadDraftDisplayMode.Hidden,
+                drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
+                lightEdges: display == CadDraftDisplayMode.Hidden);
+            return;
+        }
+
+        if (_glView.IsVisible)
+            _glView.IsVisible = false;
         var bitmap = _shade.Draw(
             vp,
             size,
@@ -166,7 +198,14 @@ public sealed class CadDraft3DViewport : Panel
             lightEdges: display == CadDraftDisplayMode.Hidden,
             clipY: _session.SliceTopY,
             finding: id => _findingIds.Contains(id),
-            pixelScale: CameraInteracting && size.Width >= 640 ? 0.5f : 1f);
+            pixelScale: size.Width >= 640
+                && (CameraInteracting || _session.Document.Entities.Count > 1500 || _shade.ShadedPartCount > 1500)
+                ? 0.5f
+                : 1f,
+            triangleStride: CameraInteracting
+                && (_session.Document.Entities.Count > 1500 || _shade.ShadedPartCount > 1500)
+                ? 2
+                : 1);
         if (!ReferenceEquals(_shadeView.Source, bitmap))
             _shadeView.Source = bitmap;
         else
@@ -190,6 +229,7 @@ public sealed class CadDraft3DViewport : Panel
     public void Refresh()
     {
         _shade.Invalidate();
+        _glView.InvalidateScene();
         RefreshView();
     }
 
@@ -645,7 +685,6 @@ public sealed class CadDraft3DViewport : Panel
             {
                 var remaining = _session.SelectedIds.Where(selected => selected != id).ToList();
                 _session.SelectEntities(remaining);
-                _session.Notify();
             }
             else
                 _session.SetSelection(id, additive: true);

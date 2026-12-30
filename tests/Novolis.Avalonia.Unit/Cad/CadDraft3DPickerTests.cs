@@ -69,6 +69,46 @@ public sealed class CadDraft3DPickerTests
     }
 
     [Test]
+    public async Task Hit_SelectsOpenGratingProxyFromFaceInterior()
+    {
+        var grating = new CadEntity
+        {
+            Kind = "mesh",
+            Name = "hold-rigging-port-crawlway",
+            SolidKernel = "grating",
+            MeshVertices =
+            [
+                CadVec.Xyz(-1f, 0f, -1f),
+                CadVec.Xyz(1f, 0f, -1f),
+                CadVec.Xyz(0f, 0.2f, 1f),
+            ],
+            MeshIndices = [0, 1, 2],
+        };
+        var document = Document(grating);
+        var eye = new Vector3(0f, 2f, 4f);
+        var target = new Vector3(0f, 0.1f, 0f);
+        var size = new Size(800, 600);
+        var vp = ViewProjection(eye, target, size);
+        CadDraft3DProjection.TryProject(vp, size, new Vector3(0f, 0.1f, 0f), out var screen);
+
+        var picker = new CadDraft3DPicker();
+        var hit = picker.Hit(
+            document,
+            static _ => true,
+            eye,
+            target,
+            50f,
+            size,
+            screen,
+            vp,
+            14f,
+            clipY: null,
+            includeVolumes: false);
+        await Assert.That(hit).IsNotNull();
+        await Assert.That(hit!.Id).IsEqualTo(grating.Id);
+    }
+
+    [Test]
     public async Task Hit_IgnoresShadedSpaces()
     {
         var space = new CadEntity
@@ -99,6 +139,32 @@ public sealed class CadDraft3DPickerTests
             clipY: null,
             includeVolumes: false);
         await Assert.That(shaded).IsNull();
+    }
+
+    [Test]
+    public async Task Hit_MissesEmptySpaceBesideBox()
+    {
+        var box = Box("hull", [0f, 0.5f, 0f], [1f, 0.5f, 1f]);
+        var document = Document(box);
+        var eye = new Vector3(4f, 3f, 4f);
+        var target = new Vector3(0f, 0.5f, 0f);
+        var size = new Size(800, 600);
+        var vp = ViewProjection(eye, target, size);
+
+        var picker = new CadDraft3DPicker();
+        var hit = picker.Hit(
+            document,
+            static _ => true,
+            eye,
+            target,
+            50f,
+            size,
+            new Point(20, 20),
+            vp,
+            14f,
+            clipY: null,
+            includeVolumes: false);
+        await Assert.That(hit).IsNull();
     }
 
     private static CadDocument Document(params CadEntity[] entities)

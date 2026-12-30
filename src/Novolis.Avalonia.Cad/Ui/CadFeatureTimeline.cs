@@ -37,7 +37,7 @@ public sealed class CadFeatureTimeline : UserControl
         Content = layout;
         IsVisible = false;
         _list.SelectionChanged += OnSelectionChanged;
-        _session.Changed += Refresh;
+        _session.Changed += OnSessionChanged;
         Refresh();
     }
 
@@ -53,13 +53,50 @@ public sealed class CadFeatureTimeline : UserControl
                 .Select(entity => new FeatureRow(entity.Id, Label(entity)))
                 .ToList();
             _list.ItemsSource = items;
-            var selected = items.FindIndex(item => _session.IsSelected(item.Id));
-            _list.SelectedIndex = selected;
+            SyncSelection(items);
         }
         finally
         {
             _suppress = false;
         }
+    }
+
+    private void OnSessionChanged()
+    {
+        if (_session.LastChangeWasSelection)
+        {
+            _suppress = true;
+            try
+            {
+                if (_list.ItemsSource is IReadOnlyList<FeatureRow> items)
+                    SyncSelection(items);
+                else if (_list.ItemsSource is IEnumerable<FeatureRow> rows)
+                    SyncSelection(rows.ToList());
+            }
+            finally
+            {
+                _suppress = false;
+            }
+
+            return;
+        }
+
+        Refresh();
+    }
+
+    private void SyncSelection(IReadOnlyList<FeatureRow> items)
+    {
+        var selected = -1;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (_session.IsSelected(items[i].Id))
+            {
+                selected = i;
+                break;
+            }
+        }
+
+        _list.SelectedIndex = selected;
     }
 
     private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)

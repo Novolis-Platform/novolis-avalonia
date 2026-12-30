@@ -29,6 +29,7 @@
     <LibraryReference Include="Novolis.Simulation.View" />
     <LibraryReference Include="Novolis.Silk.Game" />
     <LibraryReference Include="Novolis.Silk.Capture" />
+    <LibraryReference Include="Novolis.Silk.Runtime" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Novolis.Avalonia.GraphicalProfile\Novolis.Avalonia.GraphicalProfile.csproj" />

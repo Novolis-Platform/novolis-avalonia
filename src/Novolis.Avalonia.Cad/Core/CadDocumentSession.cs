@@ -372,7 +372,26 @@ public sealed class CadDocumentSession
         Notify();
     }
 
-    public void Notify() => Changed?.Invoke();
+    public bool LastChangeWasSelection { get; private set; }
+
+    public void Notify()
+    {
+        LastChangeWasSelection = false;
+        Changed?.Invoke();
+    }
+
+    public void NotifySelection()
+    {
+        LastChangeWasSelection = true;
+        try
+        {
+            Changed?.Invoke();
+        }
+        finally
+        {
+            LastChangeWasSelection = false;
+        }
+    }
 
     public void SetSelection(Guid? id, bool additive = false)
     {
@@ -382,7 +401,7 @@ public sealed class CadDocumentSession
             AddSelectionId(g);
         SelectedId = id;
 
-        Notify();
+        NotifySelection();
     }
 
     public CadEntity? SelectedEntity =>
@@ -449,7 +468,7 @@ public sealed class CadDocumentSession
             AddSelectionId(id);
 
         SelectedId = SelectedIds.Count > 0 ? SelectedIds[0] : null;
-        Notify();
+        NotifySelection();
     }
 
     public void SelectGroup(string name, IEnumerable<Guid> ids)
@@ -465,7 +484,7 @@ public sealed class CadDocumentSession
         }
 
         _selectedId = null;
-        Notify();
+        NotifySelection();
     }
 
     private void ClearSelectionIds()

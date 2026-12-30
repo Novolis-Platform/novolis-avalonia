@@ -1,0 +1,571 @@
+using System.Numerics;
+using Avalonia.OpenGL;
+using Novolis.Cad.Evaluation;
+using Novolis.Cad.Primitives;
+using Novolis.Cad.Query;
+using Novolis.Cad.SceneBridge;
+using Novolis.Math.Geometry;
+using Novolis.Silk;
+
+namespace Novolis.Avalonia.Cad.Ui;
+
+/// <summary>Silk OpenGL Draft 3D shade: Lambert fill, optional feature edges, GPU depth.</summary>
+internal sealed class CadDraft3DGlGpu : IDisposable
+{
+    private const string MeshVs = """
+        #version 330 core
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec3 aNormal;
+        layout(location = 2) in vec4 aColor;
+        uniform mat4 uMvp;
+        out vec3 vNormal;
+        out vec4 vColor;
+        void main() {
+            vNormal = aNormal;
+            vColor = aColor;
+            gl_Position = uMvp * vec4(aPos, 1.0);
+        }
+        """;
+
+    private const string MeshFs = """
+        #version 330 core
+        in vec3 vNormal;
+        in vec4 vColor;
+        out vec4 FragColor;
+        uniform vec3 uLight;
+        uniform vec3 uFill;
+        uniform float uFillCanvas;
+        void main() {
+            if (uFillCanvas > 0.5) {
+                FragColor = vec4(vColor.rgb, vColor.a);
+                return;
+            }
+            vec3 n = normalize(vNormal);
+            if (!gl_FrontFacing) n = -n;
+            float key = max(dot(n, uLight), 0.0);
+            float fill = max(dot(n, uFill), 0.0);
+            float lit = 0.32 + 0.68 * (key * 0.78 + fill * 0.22);
+            FragColor = vec4(clamp(vColor.rgb * lit, 0.0, 1.0), vColor.a);
+        }
+        """;
+
+    private const string LineVs = """
+        #version 330 core
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec4 aColor;
+        uniform mat4 uMvp;
+        out vec4 vColor;
+        void main() {
+            vColor = aColor;
+            gl_Position = uMvp * vec4(aPos, 1.0);
+        }
+        """;
+
+    private const string LineFs = """
+        #version 330 core
+        in vec4 vColor;
+        out vec4 FragColor;
+        void main() { FragColor = vColor; }
+        """;
+
+    private static readonly Vector3 Light = Vector3.Normalize(new Vector3(0.38f, 0.86f, 0.34f));
+    private static readonly Vector3 FillLight = Vector3.Normalize(new Vector3(-0.46f, 0.28f, -0.52f));
+
+    private readonly GlCommands _gl;
+    private readonly CadModelEvaluator _evaluator = new();
+    private readonly uint _meshProgram;
+    private readonly uint _lineProgram;
+    private readonly uint _meshVao;
+    private readonly uint _meshVbo;
+    private readonly uint _highlightVao;
+    private readonly uint _highlightVbo;
+    private readonly uint _lineVao;
+    private readonly uint _lineVbo;
+    private readonly int _uMvpMesh;
+    private readonly int _uLight;
+    private readonly int _uFill;
+    private readonly int _uFillCanvas;
+    private readonly int _uMvpLine;
+    private readonly List<float> _meshFloats = new(262144);
+    private readonly List<float> _highlightFloats = new(8192);
+    private readonly List<float> _lineFloats = new(65536);
+    private readonly List<PartRange> _parts = [];
+    private CadDocument? _document;
+    private float? _clipY;
+    private int _visibilityStamp;
+    private bool _fillCanvas;
+    private bool _drawEdges;
+    private bool _lightEdges;
+    private int _meshVertexCount;
+    private int _highlightVertexCount;
+    private int _lineVertexCount;
+    private Guid? _hoverId;
+    private int _selectionStamp;
+    private bool _disposed;
+
+    public CadDraft3DGlGpu(GlInterface glInterface)
+    {
+        _gl = GlCommands.FromProcAddress(glInterface.GetProcAddress);
+        _meshProgram = _gl.CompileProgram(MeshVs, MeshFs);
+        _lineProgram = _gl.CompileProgram(LineVs, LineFs);
+        _uMvpMesh = _gl.GetUniformLocation(_meshProgram, "uMvp");
+        _uLight = _gl.GetUniformLocation(_meshProgram, "uLight");
+        _uFill = _gl.GetUniformLocation(_meshProgram, "uFill");
+        _uFillCanvas = _gl.GetUniformLocation(_meshProgram, "uFillCanvas");
+        _uMvpLine = _gl.GetUniformLocation(_lineProgram, "uMvp");
+
+        _meshVao = _gl.GenVertexArray();
+        _meshVbo = _gl.GenBuffer();
+        BindMeshLayout(_meshVao, _meshVbo);
+        _highlightVao = _gl.GenVertexArray();
+        _highlightVbo = _gl.GenBuffer();
+        BindMeshLayout(_highlightVao, _highlightVbo);
+        _lineVao = _gl.GenVertexArray();
+        _lineVbo = _gl.GenBuffer();
+        _gl.BindVertexArray(_lineVao);
+        _gl.BindArrayBuffer(_lineVbo);
+        const uint lineStride = 7 * sizeof(float);
+        _gl.VertexAttribFloat(0, 3, lineStride, 0);
+        _gl.VertexAttribFloat(1, 4, lineStride, 3 * sizeof(float));
+        _gl.BindVertexArray(0);
+    }
+
+    public void Invalidate()
+    {
+        _document = null;
+        _evaluator.Invalidate();
+    }
+
+    public void Render(
+        CadDocument document,
+        Func<CadEntity, bool> visible,
+        Func<Guid, bool> selected,
+        Guid? hoverId,
+        Func<Guid, bool>? finding,
+        Matrix4x4 viewProjection,
+        int framebuffer,
+        int width,
+        int height,
+        float? clipY,
+        bool fillCanvas,
+        bool drawEdges,
+        bool lightEdges,
+        bool rebuildScene)
+    {
+        _gl.BindFramebuffer(framebuffer);
+        _gl.Viewport(width, height);
+        _gl.EnableDepthLequal();
+        _gl.SetCullFace(false);
+        _gl.ClearColorDepth(18f / 255f, 22f / 255f, 28f / 255f, 1f);
+
+        var stamp = VisibilityStamp(document, visible);
+        var selectionStamp = SelectionStamp(document, selected, hoverId, finding);
+        if (rebuildScene
+            || !ReferenceEquals(_document, document)
+            || _visibilityStamp != stamp
+            || !Nullable.Equals(_clipY, clipY)
+            || _fillCanvas != fillCanvas
+            || _drawEdges != drawEdges
+            || _lightEdges != lightEdges
+            || _meshVertexCount == 0)
+        {
+            Rebuild(document, visible, clipY, fillCanvas, drawEdges, lightEdges);
+            _document = document;
+            _clipY = clipY;
+            _visibilityStamp = stamp;
+            _fillCanvas = fillCanvas;
+            _drawEdges = drawEdges;
+            _lightEdges = lightEdges;
+            _selectionStamp = int.MinValue;
+        }
+
+        if (_selectionStamp != selectionStamp || _hoverId != hoverId)
+        {
+            RebuildHighlight(selected, hoverId, finding);
+            _selectionStamp = selectionStamp;
+            _hoverId = hoverId;
+        }
+
+        if (_meshVertexCount >= 3)
+        {
+            _gl.UseProgram(_meshProgram);
+            _gl.UniformMatrix4(_uMvpMesh, viewProjection);
+            _gl.Uniform3(_uLight, Light.X, Light.Y, Light.Z);
+            _gl.Uniform3(_uFill, FillLight.X, FillLight.Y, FillLight.Z);
+            _gl.Uniform1(_uFillCanvas, fillCanvas ? 1f : 0f);
+            _gl.BindVertexArray(_meshVao);
+            _gl.DrawTriangles(_meshVertexCount);
+        }
+
+        if (_highlightVertexCount >= 3)
+        {
+            _gl.EnableBlend();
+            _gl.UseProgram(_meshProgram);
+            _gl.UniformMatrix4(_uMvpMesh, viewProjection);
+            _gl.Uniform3(_uLight, Light.X, Light.Y, Light.Z);
+            _gl.Uniform3(_uFill, FillLight.X, FillLight.Y, FillLight.Z);
+            _gl.Uniform1(_uFillCanvas, 0f);
+            _gl.BindVertexArray(_highlightVao);
+            _gl.DrawTriangles(_highlightVertexCount);
+            _gl.DisableBlend();
+        }
+
+        if (_lineVertexCount >= 2)
+        {
+            _gl.EnableBlend();
+            _gl.UseProgram(_lineProgram);
+            _gl.UniformMatrix4(_uMvpLine, viewProjection);
+            _gl.BindVertexArray(_lineVao);
+            _gl.DrawLines(_lineVertexCount);
+            _gl.DisableBlend();
+        }
+    }
+
+    public void ReadRgba(Span<byte> rgba, int width, int height) =>
+        _gl.ReadRgba(rgba, width, height);
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _gl.DeleteBuffer(_meshVbo);
+        _gl.DeleteVertexArray(_meshVao);
+        _gl.DeleteBuffer(_highlightVbo);
+        _gl.DeleteVertexArray(_highlightVao);
+        _gl.DeleteBuffer(_lineVbo);
+        _gl.DeleteVertexArray(_lineVao);
+        _gl.DeleteProgram(_meshProgram);
+        _gl.DeleteProgram(_lineProgram);
+    }
+
+    private void BindMeshLayout(uint vao, uint vbo)
+    {
+        _gl.BindVertexArray(vao);
+        _gl.BindArrayBuffer(vbo);
+        const uint stride = 10 * sizeof(float);
+        _gl.VertexAttribFloat(0, 3, stride, 0);
+        _gl.VertexAttribFloat(1, 3, stride, 3 * sizeof(float));
+        _gl.VertexAttribFloat(2, 4, stride, 6 * sizeof(float));
+    }
+
+    private void Rebuild(
+        CadDocument document,
+        Func<CadEntity, bool> visible,
+        float? clipY,
+        bool fillCanvas,
+        bool drawEdges,
+        bool lightEdges)
+    {
+        _meshFloats.Clear();
+        _lineFloats.Clear();
+        _parts.Clear();
+        var cache = _evaluator.Evaluate(document);
+        var consumed = CadConsumedOperands.Collect(document);
+        bool Shown(CadEntity entity) =>
+            entity.Visible && visible(entity) && !consumed.Contains(entity.Id) && !CadMeshPreview.IsPreviewVolume(entity.Kind);
+        var overlaysOnly = CadMeshPreview.ShowsOnlyOverlays(document, Shown);
+        foreach (var entity in document.Entities)
+        {
+            if (!Shown(entity) || CadMeshPreview.SkipDefaultShade(entity, overlaysOnly))
+                continue;
+            if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
+                continue;
+
+            var minY = float.PositiveInfinity;
+            foreach (var vertex in mesh.Vertices)
+            {
+                if (vertex.Y < minY)
+                    minY = vertex.Y;
+            }
+
+            if (clipY is { } clip && CadMeshSectionClip.Crosses(mesh, clip))
+                mesh = CadMeshSectionClip.ClipBelow(mesh, clip);
+            else if (clipY is { } hideAbove && mesh.Vertices.Count > 0 && minY > hideAbove)
+                continue;
+            if (mesh.TriangleCount == 0)
+                continue;
+
+            var stock = CadLook.Stock(document, entity);
+            ReadAlbedo(stock.Albedo, out var ar, out var ag, out var ab);
+            var alpha = System.Math.Clamp(stock.Alpha, 0f, 1f);
+            if (fillCanvas)
+            {
+                ar = 18f / 255f;
+                ag = 22f / 255f;
+                ab = 28f / 255f;
+                alpha = 1f;
+            }
+
+            var start = _meshFloats.Count / 10;
+            AppendMesh(mesh, ar, ag, ab, alpha, _meshFloats);
+            var count = _meshFloats.Count / 10 - start;
+            if (count >= 3)
+                _parts.Add(new PartRange(entity.Id, start, count, ar, ag, ab, alpha, mesh));
+
+            if (drawEdges)
+                AppendEdges(mesh, lightEdges, _lineFloats);
+        }
+
+        _meshVertexCount = _meshFloats.Count / 10;
+        _lineVertexCount = _lineFloats.Count / 7;
+        Upload(_meshVao, _meshVbo, _meshFloats);
+        Upload(_lineVao, _lineVbo, _lineFloats);
+    }
+
+    private void RebuildHighlight(Func<Guid, bool> selected, Guid? hoverId, Func<Guid, bool>? finding)
+    {
+        _highlightFloats.Clear();
+        foreach (var part in _parts)
+        {
+            ColorMix(part, selected, hoverId, finding, out var r, out var g, out var b, out var mix);
+            if (mix <= 0f)
+                continue;
+            AppendMesh(part.Mesh, r, g, b, System.Math.Max(part.Alpha, 0.85f), _highlightFloats);
+        }
+
+        _highlightVertexCount = _highlightFloats.Count / 10;
+        Upload(_highlightVao, _highlightVbo, _highlightFloats);
+    }
+
+    private static void ColorMix(
+        PartRange part,
+        Func<Guid, bool> selected,
+        Guid? hoverId,
+        Func<Guid, bool>? finding,
+        out float r,
+        out float g,
+        out float b,
+        out float mix)
+    {
+        mix = 0f;
+        r = part.R;
+        g = part.G;
+        b = part.B;
+        if (finding?.Invoke(part.Id) == true)
+        {
+            Mix(part, 220f / 255f, 72f / 255f, 72f / 255f, 0.55f, out r, out g, out b);
+            mix = 1f;
+            return;
+        }
+
+        if (selected(part.Id))
+        {
+            Mix(part, 232f / 255f, 176f / 255f, 72f / 255f, 0.45f, out r, out g, out b);
+            mix = 1f;
+            return;
+        }
+
+        if (hoverId == part.Id)
+        {
+            Mix(part, 96f / 255f, 168f / 255f, 220f / 255f, 0.40f, out r, out g, out b);
+            mix = 1f;
+        }
+    }
+
+    private static void Mix(PartRange part, float hr, float hg, float hb, float amount, out float r, out float g, out float b)
+    {
+        r = part.R + (hr - part.R) * amount;
+        g = part.G + (hg - part.G) * amount;
+        b = part.B + (hb - part.B) * amount;
+    }
+
+    private static void AppendMesh(EditableMesh mesh, float r, float g, float b, float a, List<float> dest)
+    {
+        var verts = mesh.Vertices;
+        var inds = mesh.Indices;
+        for (var i = 0; i + 2 < inds.Count; i += 3)
+        {
+            var pa = verts[inds[i]];
+            var pb = verts[inds[i + 1]];
+            var pc = verts[inds[i + 2]];
+            var normal = Vector3.Cross(pb - pa, pc - pa);
+            if (normal.LengthSquared() < 1e-12f)
+                continue;
+            normal = Vector3.Normalize(normal);
+            AppendVertex(dest, pa, normal, r, g, b, a);
+            AppendVertex(dest, pb, normal, r, g, b, a);
+            AppendVertex(dest, pc, normal, r, g, b, a);
+        }
+    }
+
+    private static void AppendVertex(List<float> dest, Vector3 p, Vector3 n, float r, float g, float b, float a)
+    {
+        dest.Add(p.X);
+        dest.Add(p.Y);
+        dest.Add(p.Z);
+        dest.Add(n.X);
+        dest.Add(n.Y);
+        dest.Add(n.Z);
+        dest.Add(r);
+        dest.Add(g);
+        dest.Add(b);
+        dest.Add(a);
+    }
+
+    private static void AppendEdges(EditableMesh mesh, bool lightEdges, List<float> dest)
+    {
+        var edges = new Dictionary<EdgeKey, EdgeAccum>();
+        var verts = mesh.Vertices;
+        var inds = mesh.Indices;
+        for (var i = 0; i + 2 < inds.Count; i += 3)
+        {
+            var a = verts[inds[i]];
+            var b = verts[inds[i + 1]];
+            var c = verts[inds[i + 2]];
+            var normal = Vector3.Cross(b - a, c - a);
+            if (normal.LengthSquared() < 1e-12f)
+                continue;
+            normal = Vector3.Normalize(normal);
+            AddEdge(edges, a, b, normal);
+            AddEdge(edges, b, c, normal);
+            AddEdge(edges, c, a, normal);
+        }
+
+        var cr = lightEdges ? 0.82f : 0.18f;
+        var cg = lightEdges ? 0.86f : 0.22f;
+        var cb = lightEdges ? 0.90f : 0.26f;
+        foreach (var edge in edges.Values)
+        {
+            if (edge.Count > 1 && Vector3.Dot(edge.NormalA, edge.NormalB) > 0.906f)
+                continue;
+            dest.Add(edge.A.X);
+            dest.Add(edge.A.Y);
+            dest.Add(edge.A.Z);
+            dest.Add(cr);
+            dest.Add(cg);
+            dest.Add(cb);
+            dest.Add(1f);
+            dest.Add(edge.B.X);
+            dest.Add(edge.B.Y);
+            dest.Add(edge.B.Z);
+            dest.Add(cr);
+            dest.Add(cg);
+            dest.Add(cb);
+            dest.Add(1f);
+        }
+    }
+
+    private static void AddEdge(Dictionary<EdgeKey, EdgeAccum> edges, Vector3 a, Vector3 b, Vector3 normal)
+    {
+        var key = EdgeKey.Create(a, b);
+        if (!edges.TryGetValue(key, out var edge))
+        {
+            edges[key] = new EdgeAccum(a, b, normal);
+            return;
+        }
+
+        edge.Count++;
+        edge.NormalB = normal;
+        edges[key] = edge;
+    }
+
+    private void Upload(uint vao, uint vbo, List<float> values)
+    {
+        _gl.BindVertexArray(vao);
+        _gl.BindArrayBuffer(vbo);
+        _gl.BufferFloats(values.Count == 0 ? [] : [.. values]);
+    }
+
+    private static bool TryMesh(CadEvaluationCache cache, CadEntity entity, out EditableMesh mesh)
+    {
+        if (cache.ModeledMeshes.TryGetValue(entity.Id, out mesh!))
+            return true;
+        if (cache.CadMeshes.TryGetValue(entity.Id, out mesh!))
+            return true;
+        mesh = CadEntityTessellator.TryTessellate(entity)!;
+        return mesh is not null;
+    }
+
+    private static void ReadAlbedo(float[]? albedo, out float r, out float g, out float b)
+    {
+        if (albedo is not { Length: >= 3 })
+        {
+            r = 0.64f;
+            g = 0.72f;
+            b = 0.75f;
+            return;
+        }
+
+        var scale = albedo[0] > 1f || albedo[1] > 1f || albedo[2] > 1f ? 1f / 255f : 1f;
+        r = System.Math.Clamp(albedo[0] * scale, 0f, 1f);
+        g = System.Math.Clamp(albedo[1] * scale, 0f, 1f);
+        b = System.Math.Clamp(albedo[2] * scale, 0f, 1f);
+    }
+
+    private static int VisibilityStamp(CadDocument document, Func<CadEntity, bool> shown)
+    {
+        var hash = new HashCode();
+        foreach (var entity in document.Entities)
+        {
+            hash.Add(entity.Id);
+            hash.Add(shown(entity));
+            hash.Add(entity.Visible);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    private static int SelectionStamp(
+        CadDocument document,
+        Func<Guid, bool> selected,
+        Guid? hoverId,
+        Func<Guid, bool>? finding)
+    {
+        var hash = new HashCode();
+        hash.Add(hoverId);
+        foreach (var entity in document.Entities)
+        {
+            if (selected(entity.Id) || finding?.Invoke(entity.Id) == true)
+                hash.Add(entity.Id);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    private readonly record struct PartRange(
+        Guid Id,
+        int Start,
+        int Count,
+        float R,
+        float G,
+        float B,
+        float Alpha,
+        EditableMesh Mesh);
+
+    private readonly record struct EdgeKey(long Ax, long Ay, long Az, long Bx, long By, long Bz)
+    {
+        public static EdgeKey Create(Vector3 a, Vector3 b)
+        {
+            var ak = Pack(a);
+            var bk = Pack(b);
+            return Less(ak, bk)
+                ? new EdgeKey(ak.X, ak.Y, ak.Z, bk.X, bk.Y, bk.Z)
+                : new EdgeKey(bk.X, bk.Y, bk.Z, ak.X, ak.Y, ak.Z);
+        }
+
+        private static (long X, long Y, long Z) Pack(Vector3 p) =>
+            ((long)MathF.Round(p.X * 10000f), (long)MathF.Round(p.Y * 10000f), (long)MathF.Round(p.Z * 10000f));
+
+        private static bool Less((long X, long Y, long Z) a, (long X, long Y, long Z) b) =>
+            a.X < b.X || (a.X == b.X && (a.Y < b.Y || (a.Y == b.Y && a.Z < b.Z)));
+    }
+
+    private struct EdgeAccum
+    {
+        public EdgeAccum(Vector3 a, Vector3 b, Vector3 normal)
+        {
+            A = a;
+            B = b;
+            NormalA = normal;
+            NormalB = normal;
+            Count = 1;
+        }
+
+        public Vector3 A;
+        public Vector3 B;
+        public Vector3 NormalA;
+        public Vector3 NormalB;
+        public int Count;
+    }
+}

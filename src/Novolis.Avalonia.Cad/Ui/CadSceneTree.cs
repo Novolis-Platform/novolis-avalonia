@@ -55,6 +55,14 @@ public sealed class CadSceneTree : UserControl
     private readonly Dictionary<TreeViewItem, int> _depth = [];
     private readonly Dictionary<CadHierarchyNode, bool> _visibleCache = [];
     private int? _structureKey;
+    private CadDocument? _structureDocument;
+    private int _structureEntityCount;
+    private string? _structureModified;
+    private string _structureFilter = "";
+    private string _structureSpace = "";
+    private string _structureLayer = "";
+    private string _structureTag = "";
+    private CadWorkspace _structureWorkspace;
     private string _activeFilter = "";
     private HashSet<Guid>? _allowed;
     private bool _expandMatches;
@@ -192,14 +200,30 @@ public sealed class CadSceneTree : UserControl
 
     private int StructureKey()
     {
+        var filter = _filter.Text?.Trim() ?? "";
+        var space = SelectedAxis(_spaceFilter, "All spaces") ?? "";
+        var layer = SelectedAxis(_layerFilter, "All layers") ?? "";
+        var tag = SelectedAxis(_tagFilter, "All tags") ?? "";
+        var document = _session.Document;
+        if (_structureKey is { } cached
+            && ReferenceEquals(_structureDocument, document)
+            && _structureEntityCount == document.Entities.Count
+            && string.Equals(_structureModified, document.ModifiedAt, StringComparison.Ordinal)
+            && string.Equals(_structureFilter, filter, StringComparison.Ordinal)
+            && string.Equals(_structureSpace, space, StringComparison.Ordinal)
+            && string.Equals(_structureLayer, layer, StringComparison.Ordinal)
+            && string.Equals(_structureTag, tag, StringComparison.Ordinal)
+            && _structureWorkspace == _workspace)
+            return cached;
+
         var hash = new HashCode();
-        hash.Add(_filter.Text?.Trim() ?? "");
-        hash.Add(SelectedAxis(_spaceFilter, "All spaces") ?? "");
-        hash.Add(SelectedAxis(_layerFilter, "All layers") ?? "");
-        hash.Add(SelectedAxis(_tagFilter, "All tags") ?? "");
+        hash.Add(filter);
+        hash.Add(space);
+        hash.Add(layer);
+        hash.Add(tag);
         hash.Add(_workspace);
-        hash.Add(_session.Document.Entities.Count);
-        foreach (var entity in _session.Document.Entities)
+        hash.Add(document.Entities.Count);
+        foreach (var entity in document.Entities)
         {
             hash.Add(entity.Id);
             hash.Add(entity.Name);
@@ -208,9 +232,18 @@ public sealed class CadSceneTree : UserControl
             hash.Add(CadEntityOwnership.ParentOf(entity));
         }
 
-        foreach (var id in CadConsumedOperands.Collect(_session.Document).OrderBy(id => id))
+        foreach (var id in CadConsumedOperands.Collect(document).OrderBy(id => id))
             hash.Add(id);
-        return hash.ToHashCode();
+        var key = hash.ToHashCode();
+        _structureDocument = document;
+        _structureEntityCount = document.Entities.Count;
+        _structureModified = document.ModifiedAt;
+        _structureFilter = filter;
+        _structureSpace = space;
+        _structureLayer = layer;
+        _structureTag = tag;
+        _structureWorkspace = _workspace;
+        return key;
     }
 
     private void IndexEntities()
@@ -323,7 +356,6 @@ public sealed class CadSceneTree : UserControl
             {
                 _session.SelectEntities([space.Id]);
                 EntitiesSelected?.Invoke([space.Id]);
-                _session.Notify();
             }
         }
 
@@ -716,7 +748,6 @@ public sealed class CadSceneTree : UserControl
             return;
         _session.SelectEntities(ids);
         EntitiesSelected?.Invoke(ids);
-        _session.Notify();
     }
 
     private static List<Guid> ClickIds(CadHierarchyNode node) =>

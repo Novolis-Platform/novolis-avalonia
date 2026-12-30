@@ -374,7 +374,6 @@ public sealed class CadDraftViewport : Control
             {
                 var remaining = _session.SelectedIds.Where(selected => selected != id.Value).ToList();
                 _session.SelectEntities(remaining);
-                _session.Notify();
             }
             else
                 _session.SetSelection(id, additive: true);

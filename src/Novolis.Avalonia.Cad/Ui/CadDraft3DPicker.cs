@@ -14,10 +14,14 @@ internal sealed class CadDraft3DPicker
     private readonly CadModelEvaluator _evaluator = new();
     private readonly List<EvaluatedMesh> _meshes = [];
     private readonly Dictionary<Guid, CadEntity> _entities = [];
-    private int _stamp = int.MinValue;
+    private readonly Dictionary<Guid, EvaluatedMesh> _meshById = [];
+    private readonly Dictionary<Guid, (Vector3 Min, Vector3 Max)> _bounds = [];
+    private CadDocument? _document;
+    private bool _dirty = true;
     private float? _clipY;
     private bool _includeVolumes;
     private int _visibilityStamp;
+    private bool _overlaysOnly;
 
     internal int CachedMeshCount => _meshes.Count;
 
@@ -55,9 +59,9 @@ internal sealed class CadDraft3DPicker
         {
             if (!visible(entity))
                 continue;
-            if (CadMeshPreview.SkipDefaultShade(document, entity, Shown))
+            if (CadMeshPreview.SkipDefaultShade(entity, _overlaysOnly))
                 continue;
-            var dist = EdgeOrCurveDistance(entity, screen, vp, size, includeVolumes);
+            var dist = EdgeOrCurveDistance(entity, screen, vp, size, includeVolumes, pickPixels);
             if (dist < bestDist)
             {
                 bestDist = dist;
@@ -70,7 +74,8 @@ internal sealed class CadDraft3DPicker
 
     internal void Invalidate()
     {
-        _stamp = int.MinValue;
+        _dirty = true;
+        _document = null;
         _evaluator.Invalidate();
     }
 
@@ -90,9 +95,9 @@ internal sealed class CadDraft3DPicker
         float? clipY,
         bool includeVolumes)
     {
-        var stamp = CadDocumentStamp.Compute(document);
         var visibilityStamp = VisibilityStamp(document, shown);
-        if (stamp == _stamp
+        if (!_dirty
+            && ReferenceEquals(_document, document)
             && visibilityStamp == _visibilityStamp
             && Nullable.Equals(_clipY, clipY)
             && _includeVolumes == includeVolumes)
@@ -100,10 +105,14 @@ internal sealed class CadDraft3DPicker
 
         _meshes.Clear();
         _entities.Clear();
-        _stamp = stamp;
+        _meshById.Clear();
+        _bounds.Clear();
+        _document = document;
+        _dirty = false;
         _visibilityStamp = visibilityStamp;
         _clipY = clipY;
         _includeVolumes = includeVolumes;
+        _overlaysOnly = CadMeshPreview.ShowsOnlyOverlays(document, shown);
 
         var cache = _evaluator.Evaluate(document);
         var consumed = CadConsumedOperands.Collect(document);
@@ -113,21 +122,27 @@ internal sealed class CadDraft3DPicker
                 continue;
             if (!includeVolumes && SkipVolume(entity.Kind))
                 continue;
-            if (CadMeshPreview.SkipDefaultShade(document, entity, shown))
+            if (CadMeshPreview.SkipDefaultShade(entity, _overlaysOnly))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;
+            mesh = CadMeshPreview.DraftMesh(entity, mesh);
             if (!TryClip(mesh, clipY, out mesh))
                 continue;
 
-            _entities[entity.Id] = entity;
-            _meshes.Add(new EvaluatedMesh
+            Vector3[] vertices = [.. mesh.Vertices];
+            var evaluated = new EvaluatedMesh
             {
                 SourceId = entity.Id,
-                Vertices = [.. mesh.Vertices],
+                Vertices = vertices,
                 Indices = [.. mesh.Indices],
                 World = Matrix4x4.Identity,
-            });
+                Bounds = MeshBounds.FromVertices(vertices),
+            };
+            _entities[entity.Id] = entity;
+            _meshById[entity.Id] = evaluated;
+            _bounds[entity.Id] = (evaluated.Bounds.Min, evaluated.Bounds.Max);
+            _meshes.Add(evaluated);
         }
     }
 
@@ -136,10 +151,17 @@ internal sealed class CadDraft3DPicker
         Point screen,
         Matrix4x4 vp,
         Size size,
-        bool includeVolumes)
+        bool includeVolumes,
+        float pickPixels)
     {
         if (_entities.ContainsKey(entity.Id))
+        {
+            if (!includeVolumes)
+                return float.MaxValue;
+            if (!ScreenBoundsNear(entity.Id, screen, vp, size, pickPixels))
+                return float.MaxValue;
             return MeshEdgeDistance(entity.Id, screen, vp, size);
+        }
 
         if (!includeVolumes && SkipVolume(entity.Kind))
             return float.MaxValue;
@@ -149,16 +171,7 @@ internal sealed class CadDraft3DPicker
 
     private float MeshEdgeDistance(Guid id, Point screen, Matrix4x4 vp, Size size)
     {
-        EvaluatedMesh? mesh = null;
-        foreach (var candidate in _meshes)
-        {
-            if (candidate.SourceId != id)
-                continue;
-            mesh = candidate;
-            break;
-        }
-
-        if (mesh is null)
+        if (!_meshById.TryGetValue(id, out var mesh))
             return float.MaxValue;
 
         var best = float.MaxValue;
@@ -186,6 +199,40 @@ internal sealed class CadDraft3DPicker
         if (!seen.Add(key))
             return float.MaxValue;
         return CadDraft3DProjection.ScreenDistSegment(screen, vp, size, mesh.Vertices[key.Item1], mesh.Vertices[key.Item2]);
+    }
+
+    private bool ScreenBoundsNear(Guid id, Point screen, Matrix4x4 vp, Size size, float pickPixels)
+    {
+        if (!_bounds.TryGetValue(id, out var bounds))
+            return false;
+
+        var minX = double.PositiveInfinity;
+        var minY = double.PositiveInfinity;
+        var maxX = double.NegativeInfinity;
+        var maxY = double.NegativeInfinity;
+        var projected = 0;
+        for (var i = 0; i < 8; i++)
+        {
+            var corner = new Vector3(
+                (i & 1) == 0 ? bounds.Min.X : bounds.Max.X,
+                (i & 2) == 0 ? bounds.Min.Y : bounds.Max.Y,
+                (i & 4) == 0 ? bounds.Min.Z : bounds.Max.Z);
+            if (!CadDraft3DProjection.TryProject(vp, size, corner, out var point))
+                continue;
+            projected++;
+            minX = System.Math.Min(minX, point.X);
+            minY = System.Math.Min(minY, point.Y);
+            maxX = System.Math.Max(maxX, point.X);
+            maxY = System.Math.Max(maxY, point.Y);
+        }
+
+        if (projected == 0)
+            return true;
+
+        return screen.X >= minX - pickPixels
+            && screen.X <= maxX + pickPixels
+            && screen.Y >= minY - pickPixels
+            && screen.Y <= maxY + pickPixels;
     }
 
     private static Novolis.Modeling.Ray BuildRay(

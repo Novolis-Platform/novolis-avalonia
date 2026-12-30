@@ -44,7 +44,11 @@ public sealed class CadEditorSurface : Panel
         ModelHost = new RaylibHostControl();
         modelRenderer.Bind(ModelHost);
         modelRenderer.Evaluator = Evaluator;
-        session.Changed += () => ModelRenderer.Evaluator?.Invalidate();
+        session.Changed += () =>
+        {
+            if (!session.LastChangeWasSelection)
+                ModelRenderer.Evaluator?.Invalidate();
+        };
         session.Visibility.Changed += RefreshForVisibilityChange;
 
         Children.Add(DraftViewport);

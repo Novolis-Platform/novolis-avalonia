@@ -26,6 +26,13 @@ internal sealed class CadDraft3DShadePainter
     private float? _clipY;
     private bool _sceneDirty = true;
     private int _sceneRebuilds;
+    private bool _facesValid;
+    private Matrix4x4 _faceVp;
+    private Vector3 _faceEye;
+    private Size _faceProjectSize;
+    private Size _faceRasterSize;
+    private bool _faceFillCanvas;
+    private int _faceStride;
 
     private static readonly Vector3 Light = Vector3.Normalize(new Vector3(0.38f, 0.86f, 0.34f));
     private static readonly Vector3 FillLight = Vector3.Normalize(new Vector3(-0.46f, 0.28f, -0.52f));
@@ -38,6 +45,7 @@ internal sealed class CadDraft3DShadePainter
     public void Invalidate()
     {
         _sceneDirty = true;
+        _facesValid = false;
         _evaluator.Invalidate();
     }
 
@@ -60,7 +68,8 @@ internal sealed class CadDraft3DShadePainter
         bool lightEdges = false,
         float? clipY = null,
         Func<Guid, bool>? finding = null,
-        float pixelScale = 1f)
+        float pixelScale = 1f,
+        int triangleStride = 1)
     {
         EnsureScene(document, visible, clipY);
 
@@ -68,7 +77,28 @@ internal sealed class CadDraft3DShadePainter
         var width = System.Math.Max(1, (int)System.Math.Ceiling(size.Width * scale));
         var height = System.Math.Max(1, (int)System.Math.Ceiling(size.Height * scale));
         var drawSize = scale < 0.999f ? new Size(width, height) : size;
-        CollectFaces(eye, vp, size, drawSize, selected, hover, fillCanvas, finding);
+        var stride = System.Math.Max(1, triangleStride);
+        if (_facesValid
+            && _faceVp.Equals(vp)
+            && _faceEye.Equals(eye)
+            && _faceProjectSize.Equals(size)
+            && _faceRasterSize.Equals(drawSize)
+            && _faceFillCanvas == fillCanvas
+            && _faceStride == stride)
+        {
+            Recolor(selected, hover, finding, fillCanvas);
+        }
+        else
+        {
+            CollectFaces(eye, vp, size, drawSize, selected, hover, fillCanvas, finding, stride);
+            _faceVp = vp;
+            _faceEye = eye;
+            _faceProjectSize = size;
+            _faceRasterSize = drawSize;
+            _faceFillCanvas = fillCanvas;
+            _faceStride = stride;
+            _facesValid = true;
+        }
         EnsureBitmap(width, height);
         Rasterize(width, height);
         if (drawEdges)
@@ -87,20 +117,23 @@ internal sealed class CadDraft3DShadePainter
         _document = document;
         _clipY = clipY;
         _sceneDirty = false;
+        _facesValid = false;
         _sceneRebuilds++;
 
         var cache = _evaluator.Evaluate(document);
         var consumed = CadConsumedOperands.Collect(document);
         bool Shown(CadEntity entity) =>
             entity.Visible && visible(entity) && !consumed.Contains(entity.Id) && !SkipShade(entity.Kind);
+        var overlaysOnly = CadMeshPreview.ShowsOnlyOverlays(document, Shown);
         foreach (var entity in document.Entities)
         {
             if (!Shown(entity))
                 continue;
-            if (CadMeshPreview.SkipDefaultShade(document, entity, Shown))
+            if (CadMeshPreview.SkipDefaultShade(entity, overlaysOnly))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;
+            mesh = CadMeshPreview.DraftMesh(entity, mesh);
 
             var minY = float.PositiveInfinity;
             foreach (var vertex in mesh.Vertices)
@@ -134,20 +167,43 @@ internal sealed class CadDraft3DShadePainter
         Func<Guid, bool> selected,
         Func<Guid, bool> hover,
         bool fillCanvas,
-        Func<Guid, bool>? finding)
+        Func<Guid, bool>? finding,
+        int stride)
     {
         _opaque.Clear();
         _transparent.Clear();
         var scaleX = projectSize.Width <= 1e-3 ? 1f : (float)(rasterSize.Width / projectSize.Width);
         var scaleY = projectSize.Height <= 1e-3 ? 1f : (float)(rasterSize.Height / projectSize.Height);
-        foreach (var part in _parts)
+        if (_parts.Count < 64)
         {
-            var highlight = Highlight(selected, hover, finding, part.Id);
-            Collect(part, eye, vp, projectSize, scaleX, scaleY, highlight, fillCanvas);
+            foreach (var part in _parts)
+            {
+                var highlight = Highlight(selected, hover, finding, part.Id);
+                Collect(part, eye, vp, projectSize, scaleX, scaleY, highlight, fillCanvas, stride, _opaque, _transparent);
+            }
+
+            return;
         }
+
+        var opaqueBags = new List<Face>[_parts.Count];
+        var transparentBags = new List<Face>[_parts.Count];
+        Parallel.For(0, _parts.Count, i =>
+        {
+            var part = _parts[i];
+            var highlight = Highlight(selected, hover, finding, part.Id);
+            var opaque = new List<Face>();
+            var transparent = new List<Face>();
+            Collect(part, eye, vp, projectSize, scaleX, scaleY, highlight, fillCanvas, stride, opaque, transparent);
+            opaqueBags[i] = opaque;
+            transparentBags[i] = transparent;
+        });
+        foreach (var bag in opaqueBags)
+            _opaque.AddRange(bag);
+        foreach (var bag in transparentBags)
+            _transparent.AddRange(bag);
     }
 
-    private void Collect(
+    private static void Collect(
         ShadePart part,
         Vector3 eye,
         Matrix4x4 vp,
@@ -155,16 +211,20 @@ internal sealed class CadDraft3DShadePainter
         float scaleX,
         float scaleY,
         Color? highlight,
-        bool fillCanvas)
+        bool fillCanvas,
+        int stride,
+        List<Face> opaque,
+        List<Face> transparent)
     {
-        foreach (var tri in part.Triangles)
+        for (var i = 0; i < part.Triangles.Length; i += stride)
         {
+            var tri = part.Triangles[i];
             if (!TryFace(part, tri, eye, vp, size, scaleX, scaleY, highlight, fillCanvas, out var face))
                 continue;
             if (face.Alpha == 255)
-                _opaque.Add(face);
+                opaque.Add(face);
             else
-                _transparent.Add(face);
+                transparent.Add(face);
         }
     }
 
@@ -190,6 +250,13 @@ internal sealed class CadDraft3DShadePainter
             || !CadDraft3DProjection.TryProject(vp, size, tri.C, out var sc, out var wc))
             return false;
 
+        var minX = System.Math.Min(sa.X, System.Math.Min(sb.X, sc.X));
+        var maxX = System.Math.Max(sa.X, System.Math.Max(sb.X, sc.X));
+        var minY = System.Math.Min(sa.Y, System.Math.Min(sb.Y, sc.Y));
+        var maxY = System.Math.Max(sa.Y, System.Math.Max(sb.Y, sc.Y));
+        if ((maxX - minX) * (maxY - minY) < 0.45)
+            return false;
+
         byte cr, cg, cb;
         if (fillCanvas)
         {
@@ -207,6 +274,7 @@ internal sealed class CadDraft3DShadePainter
         }
 
         face = new Face(
+            part.Id,
             (float)sa.X * scaleX, (float)sa.Y * scaleY,
             (float)sb.X * scaleX, (float)sb.Y * scaleY,
             (float)sc.X * scaleX, (float)sc.Y * scaleY,
@@ -540,7 +608,37 @@ internal sealed class CadDraft3DShadePainter
         Vector3 C,
         Vector3 Normal);
 
+    private void Recolor(
+        Func<Guid, bool> selected,
+        Func<Guid, bool> hover,
+        Func<Guid, bool>? finding,
+        bool fillCanvas)
+    {
+        if (fillCanvas)
+            return;
+
+        var highlights = new Dictionary<Guid, Color?>(_parts.Count);
+        foreach (var part in _parts)
+            highlights[part.Id] = Highlight(selected, hover, finding, part.Id);
+
+        Recolor(_opaque, highlights);
+        Recolor(_transparent, highlights);
+    }
+
+    private static void Recolor(List<Face> faces, Dictionary<Guid, Color?> highlights)
+    {
+        for (var i = 0; i < faces.Count; i++)
+        {
+            var face = faces[i];
+            highlights.TryGetValue(face.PartId, out var highlight);
+            if (face.Highlight == highlight)
+                continue;
+            faces[i] = face with { Highlight = highlight };
+        }
+    }
+
     private readonly record struct Face(
+        Guid PartId,
         float Ax, float Ay, float Bx, float By, float Cx, float Cy,
         float ClipWA, float ClipWB, float ClipWC,
         byte R, byte G, byte B,
