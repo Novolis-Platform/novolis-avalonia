@@ -49,7 +49,7 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
 
         _session.DocumentChanged += () =>
         {
-            // Mesh VBO rebuild is expensive — only when mesh generation advances (not light tweaks).
+            // Mesh VBO rebuild is expensive — only when mesh generation advances (not time/world or light tweaks).
             if (_session.Evaluator.MeshGeneration != _lastMeshGeneration)
                 _meshDirty = true;
             RequestPresent();

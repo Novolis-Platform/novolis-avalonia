@@ -501,6 +501,21 @@ public sealed class CadDraft3DViewport : Panel
         ViewChanged?.Invoke();
     }
 
+    public void ApplyWalkCamera(CadWalkCamera walk)
+    {
+        CadPreviewCamera.ApplyWalkToOrbit(_orbit, walk);
+        RefreshView();
+        ViewChanged?.Invoke();
+    }
+
+    public void SetFieldOfView(float degrees)
+    {
+        if (degrees > 1f)
+            _orbit.FieldOfViewDegrees = degrees;
+        RefreshView();
+        ViewChanged?.Invoke();
+    }
+
     public void SetStandardView(CadStandardView view)
     {
         switch (view)

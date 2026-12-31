@@ -28,6 +28,7 @@ public sealed class SceneWireGlControl : OpenGlControlBase
     private bool _dirty = true;
     private bool _linesDirty = true;
     private int _lastMeshGeneration = -1;
+    private int _lastWorldGeneration = -1;
     private string? _capturePath;
     private TaskCompletionSource<bool>? _captureTcs;
     private byte[]? _lastPng;
@@ -134,11 +135,14 @@ public sealed class SceneWireGlControl : OpenGlControlBase
             var h = System.Math.Max(1, (int)System.Math.Round(Bounds.Height * scale));
             // CPU skinning / mesh bake advances MeshGeneration without DocumentChanged —
             // rebuild line VBOs whenever the evaluator mesh gen moves (same as SceneShadedGlControl).
-            var rebuild = _linesDirty || _session.Evaluator.MeshGeneration != _lastMeshGeneration;
+            var rebuild = _linesDirty
+                || _session.Evaluator.MeshGeneration != _lastMeshGeneration
+                || _session.Evaluator.WorldGeneration != _lastWorldGeneration;
             if (rebuild)
             {
                 _linesDirty = false;
                 _lastMeshGeneration = _session.Evaluator.MeshGeneration;
+                _lastWorldGeneration = _session.Evaluator.WorldGeneration;
             }
 
             _gpu.Render(_session, _camera, framebuffer, w, h, rebuild);

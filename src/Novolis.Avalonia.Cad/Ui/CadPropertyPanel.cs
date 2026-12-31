@@ -129,6 +129,7 @@ public sealed class CadPropertyPanel : UserControl
             AddNameEditor(selected);
             AddMaterialEditor(selected);
             AddClassificationEditors(selected);
+            AddStateEditors(selected);
             AddWorkingSetInfo();
             return;
         }
@@ -143,6 +144,7 @@ public sealed class CadPropertyPanel : UserControl
         AddPoseEditor(entity);
         AddMaterialEditor(selected);
         AddClassificationEditors(selected);
+        AddStateEditors(selected);
 
         if (entity.Kind.Equals("wall", StringComparison.OrdinalIgnoreCase))
             AddWallEditors(entity);
@@ -197,39 +199,23 @@ public sealed class CadPropertyPanel : UserControl
     private void AddClassificationEditors(IReadOnlyList<CadEntity> selected)
     {
         var layerName = Shared(selected, LayerNameOf);
-        var layer = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = LayerChoices(),
-            SelectedItem = layerName ?? (selected.Count == 1 ? "None" : null),
-            PlaceholderText = layerName is null ? "Mixed" : null,
-        };
-        layer.SelectionChanged += (_, _) =>
-        {
-            if (_editing || _binding || layer.SelectedItem is not string name)
-                return;
-            Execute(CadSessionActionIds.SetLayer, kind: name == "None" ? "none" : name);
-        };
+        var layer = AxisPicker(LayerChoices(), layerName ?? (selected.Count == 1 ? "None" : ""), layerName is null ? "Mixed" : "Type a layer");
+        layer.SelectionChanged += (_, _) => ApplyAxisPick(layer, CadSessionActionIds.SetLayer);
+        layer.LostFocus += (_, _) => ApplyAxisPick(layer, CadSessionActionIds.SetLayer);
         var spaceName = Shared(selected, SpaceNameOf);
-        var space = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = SpaceChoices(),
-            SelectedItem = spaceName ?? (selected.Count == 1 ? "None" : null),
-            PlaceholderText = spaceName is null ? "Mixed" : null,
-        };
-        space.SelectionChanged += (_, _) =>
-        {
-            if (_editing || _binding || space.SelectedItem is not string name)
-                return;
-            Execute(CadSessionActionIds.SetSpace, kind: name == "None" ? "none" : name);
-        };
+        var space = AxisPicker(SpaceChoices(), spaceName ?? (selected.Count == 1 ? "None" : ""), spaceName is null ? "Mixed" : "Type a space");
+        space.SelectionChanged += (_, _) => ApplyAxisPick(space, CadSessionActionIds.SetSpace);
+        space.LostFocus += (_, _) => ApplyAxisPick(space, CadSessionActionIds.SetSpace);
         _body.Children.Add(PairRow(("Layer", layer), ("Space", space)));
 
         var tags = Shared(selected, entity => entity.Tags is { Count: > 0 } ? string.Join(", ", entity.Tags) : "");
-        var tagBox = Field(tags ?? "");
-        tagBox.PlaceholderText = tags is null ? "Mixed tags" : "tag, tag";
-        BindApply(tagBox, text => Execute(CadSessionActionIds.SetTags, prompt: text));
+        var tagBox = AxisPicker(TagChoices(), tags ?? "", tags is null ? "Mixed tags" : "Type or pick a tag");
+        tagBox.LostFocus += (_, _) =>
+        {
+            if (_editing || _binding)
+                return;
+            Execute(CadSessionActionIds.SetTags, prompt: tagBox.Text ?? "");
+        };
 
         if (_workspace == CadWorkspace.Modeling)
         {
@@ -508,6 +494,128 @@ public sealed class CadPropertyPanel : UserControl
             apply(box.Text ?? "");
             e.Handled = true;
         };
+    }
+
+    private void AddStateEditors(IReadOnlyList<CadEntity> selected)
+    {
+        var ids = selected.Select(entity => entity.Id).ToHashSet();
+        var channels = CadStates.Discover(_document.Document)
+            .Where(channel => channel.EntityId is { } id && ids.Contains(id))
+            .Where(channel => channel.Kind is CadStateKind.Open or CadStateKind.Slide or CadStateKind.Travel
+                or CadStateKind.Position or CadStateKind.Intensity or CadStateKind.Dim or CadStateKind.Visible
+                or CadStateKind.Fill)
+            .ToList();
+        if (channels.Count == 0)
+            return;
+
+        _body.Children.Add(Label("State"));
+        foreach (var channel in channels)
+        {
+            var captured = channel;
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            var value = new TextBlock
+            {
+                Text = FormatState(captured),
+                Width = 72,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 11,
+            };
+            DockPanel.SetDock(value, Dock.Right);
+            var slider = new Slider
+            {
+                Minimum = captured.Min,
+                Maximum = captured.Max,
+                Value = captured.Value,
+                SmallChange = captured.Unit == CadStateUnit.Flag ? 1 : 1,
+            };
+            slider.ValueChanged += (_, e) => value.Text = FormatState(captured, (float)e.NewValue);
+            slider.PointerReleased += (_, _) =>
+            {
+                if (_editing || _binding)
+                    return;
+                Execute(CadSessionActionIds.SetState, prompt: captured.Id, properties: new Dictionary<string, string>
+                {
+                    ["value"] = slider.Value.ToString("0.###", CultureInfo.InvariantCulture),
+                });
+            };
+            row.Children.Add(value);
+            row.Children.Add(slider);
+            _body.Children.Add(Hint(StateLabel(captured)));
+            _body.Children.Add(row);
+
+            if (captured.Kind is CadStateKind.Open or CadStateKind.Slide)
+            {
+                var presets = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+                foreach (var (label, amount) in new[] { ("Closed", 0f), ("Half", 50f), ("Open", 100f) })
+                {
+                    var button = new Button { Content = label, MinHeight = 22, FontSize = 11 };
+                    button.Click += (_, _) => Execute(CadSessionActionIds.SetState, prompt: captured.Id, properties: new Dictionary<string, string>
+                    {
+                        ["value"] = amount.ToString("0.###", CultureInfo.InvariantCulture),
+                    });
+                    presets.Children.Add(button);
+                }
+
+                _body.Children.Add(presets);
+            }
+        }
+    }
+
+    private static string StateLabel(CadStateChannel channel) =>
+        channel.Kind switch
+        {
+            CadStateKind.Open => $"Hatch / door open · leaf {channel.LeafIndex + 1}",
+            CadStateKind.Slide => $"Slide · leaf {channel.LeafIndex + 1}",
+            CadStateKind.Travel => "Elevator travel",
+            CadStateKind.Position => "Assembly position",
+            CadStateKind.Intensity => "Light intensity",
+            CadStateKind.Dim => "Light dim",
+            CadStateKind.Visible => "Visible",
+            CadStateKind.Fill => "Space fill",
+            _ => channel.Id,
+        };
+
+    private static string FormatState(CadStateChannel channel, float? value = null)
+    {
+        var amount = value ?? channel.Value;
+        return channel.Unit switch
+        {
+            CadStateUnit.Flag => amount >= 0.5f ? "On" : "Off",
+            CadStateUnit.Watt => $"{amount:0.#} W",
+            CadStateUnit.Meter => $"{amount:0.##} m",
+            _ => $"{amount:0.#}%",
+        };
+    }
+
+    private void ApplyAxisPick(AutoCompleteBox box, string actionId)
+    {
+        if (_editing || _binding)
+            return;
+        var name = box.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(name) || string.Equals(name, "Mixed", StringComparison.OrdinalIgnoreCase))
+            return;
+        Execute(actionId, kind: name == "None" ? "none" : name);
+    }
+
+    private static AutoCompleteBox AxisPicker(IEnumerable<string> items, string text, string watermark) => new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        FilterMode = AutoCompleteFilterMode.Contains,
+        MinimumPrefixLength = 0,
+        ItemsSource = items.ToArray(),
+        Text = text,
+        PlaceholderText = watermark,
+    };
+
+    private List<string> TagChoices()
+    {
+        var names = new List<string>();
+        names.AddRange(_document.Document.Entities
+            .SelectMany(entity => entity.Tags ?? [])
+            .Where(tag => !string.IsNullOrWhiteSpace(tag))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(tag => tag, StringComparer.OrdinalIgnoreCase));
+        return names;
     }
 
     private List<string> LayerChoices()

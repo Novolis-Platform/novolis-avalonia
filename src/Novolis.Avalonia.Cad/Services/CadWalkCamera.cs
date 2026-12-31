@@ -12,6 +12,8 @@ public sealed class CadWalkCamera
 
     public const float EyeHeightMeters = 1.8f;
 
+    public float EyeHeight { get; set; } = EyeHeightMeters;
+
     public Vector3 Eye { get; set; } = new(0f, EyeHeightMeters, 0f);
 
     public float Yaw { get; set; }
@@ -118,7 +120,7 @@ public sealed class CadWalkCamera
     /// <summary>Stand 1.80 m above the origin and look along CAD forward (+Z).</summary>
     public void PlaceAtOrigin()
     {
-        Eye = new Vector3(0f, EyeHeightMeters, 0f);
+        Eye = new Vector3(0f, EyeHeight, 0f);
         Yaw = MathF.PI;
         Pitch = 0f;
     }

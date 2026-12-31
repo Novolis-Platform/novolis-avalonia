@@ -132,6 +132,41 @@ public sealed class CadSessionServiceExtendedTests
     }
 
     [Test]
+    public async Task SetState_Undo_And_Open_ClearsBus()
+    {
+        var (doc, _, cad) = Create(out var root);
+        try
+        {
+            var added = cad.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.AddBox,
+                Center = [0f, 0.5f, 0f],
+                Spacing = [0.5f, 0.5f, 0.5f],
+            });
+            await Assert.That(added.Ok).IsTrue();
+            var box = doc.Document.Entities.First(entity => entity.Kind == "box");
+            var channel = CadStates.Id(doc.Document, box, CadStateKind.Visible);
+            var set = cad.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.SetState,
+                Prompt = channel,
+                Properties = new Dictionary<string, string> { ["value"] = "0" },
+            });
+            await Assert.That(set.Ok).IsTrue();
+            await Assert.That(box.Visible).IsFalse();
+            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Undo }).Ok).IsTrue();
+            await Assert.That(doc.Document.Entities.First(entity => entity.Id == box.Id).Visible).IsTrue();
+
+            var path = Path.Combine(root, "reload.cadjson");
+            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Save, Path = path }).Ok).IsTrue();
+            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Open, Path = path }).Ok).IsTrue();
+            await Assert.That(cad.Bus.CanUndo).IsFalse();
+            await Assert.That(cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Reload }).Ok).IsTrue();
+        }
+        finally { try { Directory.Delete(root, recursive: true); } catch { /* ignore */ } }
+    }
+
+    [Test]
     public async Task SetMaterial_And_SetWallSide_MutateEntity()
     {
         var (doc, _, cad) = Create(out var root);

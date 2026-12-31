@@ -18,12 +18,14 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         layout(location = 1) in vec3 aNormal;
         layout(location = 2) in vec4 aColor;
         uniform mat4 uMvp;
+        uniform mat4 uModel;
         out vec3 vWorldPos;
         out vec3 vNormal;
         out vec4 vColor;
         void main() {
-            vWorldPos = aPos;
-            vNormal = aNormal;
+            vec4 world = uModel * vec4(aPos, 1.0);
+            vWorldPos = world.xyz;
+            vNormal = mat3(uModel) * aNormal;
             vColor = aColor;
             gl_Position = uMvp * vec4(aPos, 1.0);
         }
@@ -97,15 +99,12 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     private readonly uint _meshProgram;
     private readonly uint _wireProgram;
     private readonly uint _gizmoProgram;
-    private readonly uint _meshVao;
-    private readonly uint _meshVbo;
-    private readonly uint _glassVao;
-    private readonly uint _glassVbo;
     private readonly uint _wireVao;
     private readonly uint _wireVbo;
     private readonly uint _gizmoVao;
     private readonly uint _gizmoVbo;
     private readonly int _uMvpMesh;
+    private readonly int _uModelMesh;
     private readonly int _uAmbient;
     private readonly int _uExposure;
     private readonly int _uEye;
@@ -116,16 +115,16 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     private readonly int[] _uLightColorLoc = new int[MaxLights];
     private readonly int[] _uLightIntensityLoc = new int[MaxLights];
     private readonly int[] _uLightDirectionalLoc = new int[MaxLights];
-    private readonly List<float> _meshFloats = new(65536);
-    private readonly List<float> _glassFloats = new(8192);
     private readonly List<float> _wireFloats = new(8192);
     private readonly List<float> _gizmoFloats = new(64);
     private readonly List<WireSegment> _segments = new(4096);
     private readonly List<WireSegment> _gizmoSegments = new(16);
-    private int _meshVertexCount;
-    private int _glassVertexCount;
+    private readonly List<MeshBatch> _batches = [];
     private int _wireVertexCount;
     private int _gizmoVertexCount;
+    private int _wireMeshGeneration = -1;
+    private int _wireWorldGeneration = -1;
+    private int _batchMeshGeneration = -1;
     private bool _disposed;
 
     public SceneShadedGlGpu(GlInterface glInterface)
@@ -135,6 +134,7 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _wireProgram = _gl.CompileProgram(WireVs, WireFs);
         _gizmoProgram = _gl.CompileProgram(WireVs, GizmoFs);
         _uMvpMesh = _gl.GetUniformLocation(_meshProgram, "uMvp");
+        _uModelMesh = _gl.GetUniformLocation(_meshProgram, "uModel");
         _uAmbient = _gl.GetUniformLocation(_meshProgram, "uAmbient");
         _uExposure = _gl.GetUniformLocation(_meshProgram, "uExposure");
         _uEye = _gl.GetUniformLocation(_meshProgram, "uEye");
@@ -149,23 +149,6 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
 
         _uMvpWire = _gl.GetUniformLocation(_wireProgram, "uMvp");
         _uMvpGizmo = _gl.GetUniformLocation(_gizmoProgram, "uMvp");
-
-        _meshVao = _gl.GenVertexArray();
-        _meshVbo = _gl.GenBuffer();
-        _gl.BindVertexArray(_meshVao);
-        _gl.BindArrayBuffer(_meshVbo);
-        const uint meshStride = 10 * sizeof(float);
-        _gl.VertexAttribFloat(0, 3, meshStride, 0);
-        _gl.VertexAttribFloat(1, 3, meshStride, 3 * sizeof(float));
-        _gl.VertexAttribFloat(2, 4, meshStride, 6 * sizeof(float));
-
-        _glassVao = _gl.GenVertexArray();
-        _glassVbo = _gl.GenBuffer();
-        _gl.BindVertexArray(_glassVao);
-        _gl.BindArrayBuffer(_glassVbo);
-        _gl.VertexAttribFloat(0, 3, meshStride, 0);
-        _gl.VertexAttribFloat(1, 3, meshStride, 3 * sizeof(float));
-        _gl.VertexAttribFloat(2, 4, meshStride, 6 * sizeof(float));
 
         _wireVao = _gl.GenVertexArray();
         _wireVbo = _gl.GenBuffer();
@@ -206,44 +189,28 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         var eye = camera.Orbit.BuildEyePosition();
         var mvp = camera.BuildViewProjection(w / (float)h);
 
-        if (rebuildMesh || (_meshVertexCount == 0 && _glassVertexCount == 0))
+        if (rebuildMesh || _batchMeshGeneration != session.Evaluator.MeshGeneration)
+        {
             RebuildMeshes(session, settings.BaseColor);
-
-        if (_meshVertexCount >= 3)
-        {
-            _gl.UseProgram(_meshProgram);
-            _gl.UniformMatrix4(_uMvpMesh, mvp);
-
-            var amb = settings.EffectiveAmbient;
-            _gl.Uniform3(_uAmbient, amb.X, amb.Y, amb.Z);
-            _gl.Uniform1(_uExposure, settings.Exposure);
-            _gl.Uniform3(_uEye, eye.X, eye.Y, eye.Z);
-            UploadLights(session, settings.LightScale);
-
-            _gl.BindVertexArray(_meshVao);
-            _gl.DrawTriangles(_meshVertexCount);
+            _batchMeshGeneration = session.Evaluator.MeshGeneration;
         }
 
-        if (_glassVertexCount >= 3)
-        {
-            _gl.EnableBlend();
-            _gl.SetDepthMask(false);
-            _gl.UseProgram(_meshProgram);
-            _gl.UniformMatrix4(_uMvpMesh, mvp);
-            var amb = settings.EffectiveAmbient;
-            _gl.Uniform3(_uAmbient, amb.X, amb.Y, amb.Z);
-            _gl.Uniform1(_uExposure, settings.Exposure);
-            _gl.Uniform3(_uEye, eye.X, eye.Y, eye.Z);
-            UploadLights(session, settings.LightScale);
-            _gl.BindVertexArray(_glassVao);
-            _gl.DrawTriangles(_glassVertexCount);
-            _gl.SetDepthMask(true);
-            _gl.DisableBlend();
-        }
+        DrawBatches(session, settings, mvp, eye, glass: false);
+        DrawBatches(session, settings, mvp, eye, glass: true);
 
         if (settings.WireOverlay)
         {
-            RebuildWire(session);
+            var wireRebuild = rebuildMesh
+                || _wireVertexCount == 0
+                || session.Evaluator.MeshGeneration != _wireMeshGeneration
+                || session.Evaluator.WorldGeneration != _wireWorldGeneration;
+            if (wireRebuild)
+            {
+                RebuildWire(session);
+                _wireMeshGeneration = session.Evaluator.MeshGeneration;
+                _wireWorldGeneration = session.Evaluator.WorldGeneration;
+            }
+
             if (_wireVertexCount >= 2)
             {
                 _gl.EnableBlend();
@@ -269,10 +236,7 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     {
         if (_disposed) return;
         _disposed = true;
-        _gl.DeleteBuffer(_meshVbo);
-        _gl.DeleteVertexArray(_meshVao);
-        _gl.DeleteBuffer(_glassVbo);
-        _gl.DeleteVertexArray(_glassVao);
+        ClearBatches();
         _gl.DeleteBuffer(_wireVbo);
         _gl.DeleteVertexArray(_wireVao);
         _gl.DeleteBuffer(_gizmoVbo);
@@ -341,17 +305,62 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         }
     }
 
+    private void DrawBatches(
+        SceneSessionService session,
+        SceneRenderSettings settings,
+        Matrix4x4 viewProjection,
+        Vector3 eye,
+        bool glass)
+    {
+        var worlds = new Dictionary<Guid, Matrix4x4>();
+        foreach (var mesh in session.Evaluator.Cache.EvaluatedMeshes)
+            worlds[mesh.SourceId] = mesh.World;
+
+        var drew = false;
+        foreach (var batch in _batches)
+        {
+            if (batch.Glass != glass || batch.VertexCount < 3)
+                continue;
+            if (!drew)
+            {
+                if (glass)
+                {
+                    _gl.EnableBlend();
+                    _gl.SetDepthMask(false);
+                }
+
+                _gl.UseProgram(_meshProgram);
+                var amb = settings.EffectiveAmbient;
+                _gl.Uniform3(_uAmbient, amb.X, amb.Y, amb.Z);
+                _gl.Uniform1(_uExposure, settings.Exposure);
+                _gl.Uniform3(_uEye, eye.X, eye.Y, eye.Z);
+                UploadLights(session, settings.LightScale);
+                drew = true;
+            }
+
+            var world = worlds.TryGetValue(batch.SourceId, out var found) ? found : Matrix4x4.Identity;
+            _gl.UniformMatrix4(_uModelMesh, world);
+            _gl.UniformMatrix4(_uMvpMesh, world * viewProjection);
+            _gl.BindVertexArray(batch.Vao);
+            _gl.DrawTriangles(batch.VertexCount);
+        }
+
+        if (drew && glass)
+        {
+            _gl.SetDepthMask(true);
+            _gl.DisableBlend();
+        }
+    }
+
     private void RebuildMeshes(SceneSessionService session, Vector3 baseColor)
     {
-        _meshFloats.Clear();
-        _glassFloats.Clear();
+        ClearBatches();
         foreach (var mesh in session.Evaluator.Cache.EvaluatedMeshes)
         {
             var color = ResolveColor(session, mesh.SourceId, baseColor);
-            var dest = color.W < 0.999f ? _glassFloats : _meshFloats;
+            var floats = new List<float>(mesh.Indices.Length * 10);
             var verts = mesh.Vertices;
             var idx = mesh.Indices;
-            var world = mesh.World;
             for (var t = 0; t + 2 < idx.Length; t += 3)
             {
                 var i0 = idx[t];
@@ -360,28 +369,51 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
                 if ((uint)i0 >= (uint)verts.Length || (uint)i1 >= (uint)verts.Length || (uint)i2 >= (uint)verts.Length)
                     continue;
 
-                var a = Vector3.Transform(verts[i0], world);
-                var b = Vector3.Transform(verts[i1], world);
-                var c = Vector3.Transform(verts[i2], world);
+                var a = verts[i0];
+                var b = verts[i1];
+                var c = verts[i2];
                 var n = Vector3.Cross(b - a, c - a);
                 if (n.LengthSquared() > 1e-12f)
                     n = Vector3.Normalize(n);
                 else
                     n = Vector3.UnitY;
 
-                PushVert(dest, a, n, color);
-                PushVert(dest, b, n, color);
-                PushVert(dest, c, n, color);
+                PushVert(floats, a, n, color);
+                PushVert(floats, b, n, color);
+                PushVert(floats, c, n, color);
             }
+
+            var count = floats.Count / 10;
+            if (count < 3)
+                continue;
+
+            var vao = _gl.GenVertexArray();
+            var vbo = _gl.GenBuffer();
+            _gl.BindVertexArray(vao);
+            _gl.BindArrayBuffer(vbo);
+            const uint meshStride = 10 * sizeof(float);
+            _gl.VertexAttribFloat(0, 3, meshStride, 0);
+            _gl.VertexAttribFloat(1, 3, meshStride, 3 * sizeof(float));
+            _gl.VertexAttribFloat(2, 4, meshStride, 6 * sizeof(float));
+            Upload(vbo, CollectionsMarshal.AsSpan(floats));
+            _batches.Add(new MeshBatch(mesh.SourceId, vao, vbo, count, color.W < 0.999f));
         }
 
-        _meshVertexCount = _meshFloats.Count / 10;
-        _glassVertexCount = _glassFloats.Count / 10;
-        if (_meshVertexCount >= 3)
-            Upload(_meshVbo, CollectionsMarshal.AsSpan(_meshFloats));
-        if (_glassVertexCount >= 3)
-            Upload(_glassVbo, CollectionsMarshal.AsSpan(_glassFloats));
+        _gl.BindVertexArray(0);
     }
+
+    private void ClearBatches()
+    {
+        foreach (var batch in _batches)
+        {
+            _gl.DeleteBuffer(batch.Vbo);
+            _gl.DeleteVertexArray(batch.Vao);
+        }
+
+        _batches.Clear();
+    }
+
+    private readonly record struct MeshBatch(Guid SourceId, uint Vao, uint Vbo, int VertexCount, bool Glass);
 
     private void DrawGizmo(SceneSessionService session, SceneViewportCamera camera, System.Numerics.Matrix4x4 mvp)
     {

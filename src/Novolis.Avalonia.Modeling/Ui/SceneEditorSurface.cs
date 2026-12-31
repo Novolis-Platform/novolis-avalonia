@@ -38,6 +38,13 @@ public sealed class SceneEditorSurface : UserControl
 
         _session.DocumentChanged += () =>
         {
+            if (string.Equals(_session.LastChangeReason, "settime", StringComparison.Ordinal))
+            {
+                StatusBar.Refresh(_session);
+                Viewport.RequestPresent();
+                return;
+            }
+
             ObjectManager.Refresh();
             Properties.Refresh();
             MeshAttributes.Refresh();

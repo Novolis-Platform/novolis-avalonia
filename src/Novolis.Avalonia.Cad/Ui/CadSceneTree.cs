@@ -41,9 +41,9 @@ public sealed class CadSceneTree : UserControl
         Margin = new Thickness(2, 0, 2, 2),
         Name = "cad.studio.sceneTree.isolateSpace",
     };
-    private readonly ComboBox _spaceFilter = AxisCombo("All spaces");
-    private readonly ComboBox _layerFilter = AxisCombo("All layers");
-    private readonly ComboBox _tagFilter = AxisCombo("All tags");
+    private readonly AutoCompleteBox _spaceFilter = AxisBox("All spaces", "Type a space");
+    private readonly AutoCompleteBox _layerFilter = AxisBox("All layers", "Type a layer");
+    private readonly AutoCompleteBox _tagFilter = AxisBox("All tags", "Type a tag");
     private CadWorkspace _workspace = CadWorkspace.Cad;
     private bool _suppress;
     private bool _refreshing;
@@ -113,6 +113,9 @@ public sealed class CadSceneTree : UserControl
         _spaceFilter.SelectionChanged += OnAxisChanged;
         _layerFilter.SelectionChanged += OnAxisChanged;
         _tagFilter.SelectionChanged += OnAxisChanged;
+        _spaceFilter.LostFocus += OnAxisLostFocus;
+        _layerFilter.LostFocus += OnAxisLostFocus;
+        _tagFilter.LostFocus += OnAxisLostFocus;
         _tree.SelectionChanged += OnSelectionChanged;
         _session.Changed += Refresh;
         Refresh();
@@ -280,16 +283,16 @@ public sealed class CadSceneTree : UserControl
         BindAxis(_tagFilter, "All tags", CadDocumentHierarchy.Tags(_session.Document).Select(node => node.Name));
     }
 
-    private static void BindAxis(ComboBox combo, string allLabel, IEnumerable<string> names)
+    private static void BindAxis(AutoCompleteBox box, string allLabel, IEnumerable<string> names)
     {
-        var selected = combo.SelectedItem as string;
+        var selected = SelectedAxis(box, allLabel);
         var items = new List<string> { allLabel };
-        items.AddRange(names);
-        if (combo.ItemsSource is not IEnumerable<string> current || !current.SequenceEqual(items, StringComparer.Ordinal))
-            combo.ItemsSource = items;
-        combo.SelectedItem = selected is not null && items.Contains(selected) ? selected : allLabel;
-        if (combo.SelectedItem is null)
-            combo.SelectedIndex = 0;
+        items.AddRange(names.Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase));
+        if (box.ItemsSource is not IEnumerable<string> current || !current.SequenceEqual(items, StringComparer.Ordinal))
+            box.ItemsSource = items;
+        var next = selected is not null && items.Contains(selected, StringComparer.OrdinalIgnoreCase) ? selected : allLabel;
+        if (!string.Equals(box.Text, next, StringComparison.Ordinal))
+            box.Text = next;
     }
 
     private HashSet<Guid>? FilteredIds()
@@ -344,8 +347,18 @@ public sealed class CadSceneTree : UserControl
     {
         if (_suppress)
             return;
-        if (sender is ComboBox combo && combo.SelectedItem is null)
+        ApplyAxisChange(sender);
+    }
+
+    private void OnAxisLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (_suppress)
             return;
+        ApplyAxisChange(sender);
+    }
+
+    private void ApplyAxisChange(object? sender)
+    {
         if (ReferenceEquals(sender, _spaceFilter)
             && SelectedAxis(_spaceFilter, "All spaces") is { } spaceName)
         {
@@ -912,17 +925,19 @@ public sealed class CadSceneTree : UserControl
             ? node.Name
             : Readable(node.Name);
 
-    private static ComboBox AxisCombo(string allLabel) => new()
+    private static AutoCompleteBox AxisBox(string allLabel, string watermark) => new()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch,
         FontSize = 11,
         MinHeight = 22,
-        IsEditable = true,
+        FilterMode = AutoCompleteFilterMode.Contains,
+        MinimumPrefixLength = 0,
+        PlaceholderText = watermark,
         ItemsSource = new[] { allLabel },
-        SelectedIndex = 0,
+        Text = allLabel,
     };
 
-    private static Control AxisRow(string label, ComboBox combo)
+    private static Control AxisRow(string label, Control combo)
     {
         var row = new DockPanel();
         var text = new TextBlock
@@ -939,8 +954,11 @@ public sealed class CadSceneTree : UserControl
         return row;
     }
 
-    private static string? SelectedAxis(ComboBox combo, string allLabel) =>
-        combo.SelectedItem is string value && !string.Equals(value, allLabel, StringComparison.Ordinal)
-            ? value
-            : null;
+    private static string? SelectedAxis(AutoCompleteBox box, string allLabel)
+    {
+        var value = box.SelectedItem as string ?? box.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(value) || string.Equals(value, allLabel, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return value;
+    }
 }

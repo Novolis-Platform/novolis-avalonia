@@ -49,4 +49,13 @@ public sealed class CadCommandBus
         _session.MarkDirty();
         Changed?.Invoke();
     }
+
+    public void Clear()
+    {
+        if (_undo.Count == 0 && _redo.Count == 0)
+            return;
+        _undo.Clear();
+        _redo.Clear();
+        Changed?.Invoke();
+    }
 }

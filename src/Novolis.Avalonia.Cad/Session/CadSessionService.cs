@@ -218,9 +218,11 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.New => Do(id, () =>
             {
                 _document.NewDocument();
+                _bus.Clear();
                 return "New document.";
             }),
             CadSessionActionIds.Open => Open(command),
+            CadSessionActionIds.Reload => Reload(),
             CadSessionActionIds.Save => Save(command),
             CadSessionActionIds.Undo => Do(id, () =>
             {
@@ -339,6 +341,8 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.SetSliceTop => SetSliceTop(command),
             CadSessionActionIds.RenderCurrentView => RenderCurrentView(command),
             CadSessionActionIds.SetOrbit => SetOrbit(command),
+            CadSessionActionIds.SetState => SetState(command),
+            CadSessionActionIds.SetPreviewCamera => SetPreviewCamera(command),
             _ => Fail(id, $"Unknown action '{id}'.", "unknownAction"),
         };
     }
@@ -404,8 +408,81 @@ public sealed class CadSessionService : ICadSession
         if (string.IsNullOrWhiteSpace(command.Path) || !File.Exists(command.Path))
             return Fail(CadSessionActionIds.Open, "path required / missing.", "badPath");
         _document.OpenFromPath(command.Path);
+        _bus.Clear();
         _settings.Save();
         return Ok(CadSessionActionIds.Open, $"Opened {Path.GetFileName(command.Path)}.");
+    }
+
+    private CadCommandResultDto Reload()
+    {
+        var path = _document.DocumentPath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return Fail(CadSessionActionIds.Reload, "No open CAD file to reload.", "badPath");
+
+        var selected = _document.SelectedIds.Count > 0
+            ? _document.SelectedIds.ToArray()
+            : _document.SelectedId is { } id ? [id] : [];
+        _document.OpenFromPath(path);
+        _bus.Clear();
+        var keep = selected.Where(item => _document.Document.Entities.Any(entity => entity.Id == item)).ToArray();
+        if (keep.Length > 0)
+            _document.SelectEntities(keep);
+        return Ok(CadSessionActionIds.Reload, $"Reloaded {Path.GetFileName(path)}.");
+    }
+
+    private CadCommandResultDto SetState(CadCommandDto command)
+    {
+        var channel = command.Prompt ?? command.Kind;
+        if (string.IsNullOrWhiteSpace(channel))
+            return Fail(CadSessionActionIds.SetState, "State channel id required.", "badArgs");
+        if (!TryStateValue(command, out var value))
+            return Fail(CadSessionActionIds.SetState, "State value required.", "badArgs");
+        try
+        {
+            _bus.Execute(new SetCadStateCommand(channel, value));
+            return Ok(CadSessionActionIds.SetState, $"Set {channel} to {value:0.###}.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException)
+        {
+            return Fail(CadSessionActionIds.SetState, ex.Message, "badState");
+        }
+    }
+
+    private CadCommandResultDto SetPreviewCamera(CadCommandDto command)
+    {
+        if (Editor is null)
+            return Fail(CadSessionActionIds.SetPreviewCamera, "No Draft 3D viewport is attached.", "noEditor");
+        var orbit = Editor.Draft3DViewport.Orbit;
+        if (TryOrbitValue(command, "yaw", out var yaw))
+            orbit.Yaw = yaw;
+        if (TryOrbitValue(command, "pitch", out var pitch))
+            orbit.Pitch = pitch;
+        if (TryOrbitValue(command, "distance", out var distance))
+            orbit.Distance = System.Math.Clamp(distance, orbit.MinDistance, orbit.MaxDistance);
+        if (TryOrbitValue(command, "fov", out var fov) && fov > 1f)
+            orbit.FieldOfViewDegrees = fov;
+        if (TryOrbitValue(command, "tx", out var tx)
+            && TryOrbitValue(command, "ty", out var ty)
+            && TryOrbitValue(command, "tz", out var tz))
+            orbit.SnapTarget(new System.Numerics.Vector3(tx, ty, tz));
+        Editor.Draft3DViewport.Refresh();
+        return Ok(CadSessionActionIds.SetPreviewCamera, "Preview camera updated.");
+    }
+
+    private static bool TryStateValue(CadCommandDto command, out float value)
+    {
+        value = 0f;
+        if (command.Properties is not null
+            && command.Properties.TryGetValue("value", out var raw)
+            && float.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value))
+            return true;
+        if (command.Elevation is { } elevation)
+        {
+            value = elevation;
+            return true;
+        }
+
+        return false;
     }
 
     private CadCommandResultDto Save(CadCommandDto command)
@@ -1109,6 +1186,7 @@ public sealed class CadSessionService : ICadSession
     [
         A(CadSessionActionIds.New, "New", true),
         A(CadSessionActionIds.Open, "Open", true),
+        A(CadSessionActionIds.Reload, "Reload open CAD file", !string.IsNullOrWhiteSpace(_document.DocumentPath), "No open file"),
         A(CadSessionActionIds.Save, "Save", true),
         A(CadSessionActionIds.Undo, "Undo", _bus.CanUndo, _bus.CanUndo ? null : "Nothing to undo"),
         A(CadSessionActionIds.Redo, "Redo", _bus.CanRedo, _bus.CanRedo ? null : "Nothing to redo"),
@@ -1185,6 +1263,8 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.SetSliceTop, "Slice top", true),
         A(CadSessionActionIds.RenderCurrentView, "Render current view", true),
         A(CadSessionActionIds.SetOrbit, "Set Draft 3D orbit yaw and pitch", true),
+        A(CadSessionActionIds.SetState, "Set a CAD state channel on the document", true),
+        A(CadSessionActionIds.SetPreviewCamera, "Set Draft 3D preview camera", true),
         A(CadSessionActionIds.CommitWorkingSet, "Commit working set", _document.InWorkingSet, "No working set"),
         A(CadSessionActionIds.SetWorkingSpace, "Set working space (local|document)", _document.InWorkingSet, "No working set"),
         A(CadSessionActionIds.LeaveWorkingSet, "Leave working set", _document.InWorkingSet, "No working set"),

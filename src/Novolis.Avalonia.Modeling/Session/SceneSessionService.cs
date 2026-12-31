@@ -41,6 +41,9 @@ public sealed class SceneSessionService : ISceneSession
     public SceneRenderSettings RenderSettings { get; } = new();
 
     public event Action? DocumentChanged;
+
+    /// <summary>Reason passed to the last <see cref="DocumentChanged"/> raise.</summary>
+    public string LastChangeReason { get; private set; } = "";
 #pragma warning disable CS0067 // Scene editing has no decision gate to raise; kept for IAgentHost compliance.
     public event Action<AgentDecisionEvent>? Decision;
 #pragma warning restore CS0067
@@ -925,9 +928,24 @@ public sealed class SceneSessionService : ISceneSession
             return Fail(SceneSessionActionIds.SetTime, "time required.", "badArgs");
         SceneTimeEvaluator.Evaluate(_document, time);
         CurrentTime = time;
-        _evaluator.InvalidateAll();
+        InvalidateAfterTime();
         RaiseChanged("settime");
         return Ok(SceneSessionActionIds.SetTime, $"t = {time:0.###}s");
+    }
+
+    private void InvalidateAfterTime()
+    {
+        var impact = SceneTimeEvaluator.Classify(_document);
+        if (impact.HasFlag(SceneTimeImpact.Mesh))
+        {
+            _evaluator.InvalidateAll();
+            return;
+        }
+
+        if (impact.HasFlag(SceneTimeImpact.World) || impact == SceneTimeImpact.None)
+            _evaluator.InvalidateWorlds();
+        if (impact.HasFlag(SceneTimeImpact.Look))
+            _evaluator.InvalidateLook();
     }
 
     private static bool TryReadTime(AgentCommand command, out float time)
@@ -1683,6 +1701,7 @@ public sealed class SceneSessionService : ISceneSession
         void Raise()
         {
             Revision++;
+            LastChangeReason = reason;
             DocumentChanged?.Invoke();
             if (_subscribed)
             {

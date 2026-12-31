@@ -111,4 +111,7 @@ public static class CadSessionActionIds
     public const string SetSliceTop = "setslicetop";
     public const string RenderCurrentView = "rendercurrentview";
     public const string SetOrbit = "setorbit";
+    public const string Reload = "reload";
+    public const string SetState = "setstate";
+    public const string SetPreviewCamera = "setpreviewcamera";
 }
