@@ -170,6 +170,7 @@ public sealed class CadDocumentSession
         ApplyStackedPlanElevation();
         DocumentPath = path;
         _settings.Settings.LastDocumentPath = path;
+        _settings.RememberRecentDocument(path);
         SelectedId = null;
         ClearSelectionIds();
         IsDirty = false;
@@ -332,6 +333,7 @@ public sealed class CadDocumentSession
                 FlushWorkingSetsToRoot();
                 SaveDocument(root.Document, parentPath);
                 _settings.Settings.LastDocumentPath = parentPath;
+                _settings.RememberRecentDocument(parentPath);
                 IsDirty = false;
                 Notify();
                 return;
@@ -346,6 +348,7 @@ public sealed class CadDocumentSession
         SaveDocument(Document, path);
         DocumentPath = path;
         _settings.Settings.LastDocumentPath = path;
+        _settings.RememberRecentDocument(path);
         IsDirty = false;
         Notify();
     }

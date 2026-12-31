@@ -19,6 +19,9 @@ public sealed class CadEditorOptions
 
     public string? LastDocumentPath { get; set; }
 
+    /// <summary>Most recently opened or saved CAD and ship documents, newest first.</summary>
+    public List<string>? RecentDocumentPaths { get; set; }
+
     public float DrawElevation { get; set; }
 
     public bool ContinuousLine { get; set; }
