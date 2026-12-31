@@ -1,5 +1,6 @@
 using System.Numerics;
 using Avalonia;
+using Novolis.Avalonia.Cad.Services;
 using Novolis.Cad.Evaluation;
 using Novolis.Cad.Primitives;
 using Novolis.Cad.SceneBridge;
@@ -244,10 +245,9 @@ internal sealed class CadDraft3DPicker
         Size size,
         Point screen)
     {
-        var aspect = (float)(size.Width / System.Math.Max(1.0, size.Height));
-        var ndcX = (float)(2.0 * (screen.X / size.Width) - 1.0);
-        var ndcY = (float)(1.0 - 2.0 * (screen.Y / size.Height));
-        return MeshPicker.ScreenRay(eye, target, Vector3.UnitY, fieldOfViewDegrees, aspect, ndcX, ndcY);
+        if (!CadModelPickRay.TryBuild(eye, target, fieldOfViewDegrees, size, screen, out var dir))
+            dir = Vector3.Normalize(target - eye);
+        return new Novolis.Modeling.Ray(eye, dir);
     }
 
     private static bool TryMesh(CadEvaluationCache cache, CadEntity entity, out EditableMesh mesh)

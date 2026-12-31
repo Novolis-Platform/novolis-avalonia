@@ -142,6 +142,53 @@ public sealed class CadDraft3DPickerTests
     }
 
     [Test]
+    public async Task Hit_SelectsTheBoxDrawnUnderTheCursor()
+    {
+        var port = Box("port", [-3f, 0.5f, 0f], [0.6f, 0.5f, 0.6f]);
+        var starboard = Box("starboard", [3f, 0.5f, 0f], [0.6f, 0.5f, 0.6f]);
+        var document = Document(port, starboard);
+        var eye = new Vector3(0f, 1.2f, -8f);
+        var target = new Vector3(0f, 0.5f, 0f);
+        var size = new Size(800, 600);
+        var vp = ViewProjection(eye, target, size);
+        CadDraft3DProjection.TryProject(vp, size, new Vector3(3f, 0.5f, 0f), out var starboardScreen);
+        CadDraft3DProjection.TryProject(vp, size, new Vector3(-3f, 0.5f, 0f), out var portScreen);
+
+        await Assert.That(starboardScreen.X).IsGreaterThan(portScreen.X);
+
+        var picker = new CadDraft3DPicker();
+        var starboardHit = picker.Hit(
+            document,
+            static _ => true,
+            eye,
+            target,
+            50f,
+            size,
+            starboardScreen,
+            vp,
+            14f,
+            clipY: null,
+            includeVolumes: false);
+        var portHit = picker.Hit(
+            document,
+            static _ => true,
+            eye,
+            target,
+            50f,
+            size,
+            portScreen,
+            vp,
+            14f,
+            clipY: null,
+            includeVolumes: false);
+
+        await Assert.That(starboardHit).IsNotNull();
+        await Assert.That(starboardHit!.Id).IsEqualTo(starboard.Id);
+        await Assert.That(portHit).IsNotNull();
+        await Assert.That(portHit!.Id).IsEqualTo(port.Id);
+    }
+
+    [Test]
     public async Task Hit_MissesEmptySpaceBesideBox()
     {
         var box = Box("hull", [0f, 0.5f, 0f], [1f, 0.5f, 1f]);
