@@ -165,6 +165,7 @@ public sealed class CadDraft3DViewport : Panel
         var eye = _orbit.BuildEyePosition();
         var vp = BuildViewProjection(eye, _orbit.Target, size);
         var elev = _settings.Settings.DrawElevation;
+        var gridElev = CadDraft3DGridElevation.ForDocument(_session.Document);
         if (_glView.LastError is null)
         {
             if (_shadeView.IsVisible)
@@ -182,7 +183,7 @@ public sealed class CadDraft3DViewport : Panel
                 fillCanvas: display == CadDraftDisplayMode.Hidden,
                 drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
                 lightEdges: display == CadDraftDisplayMode.Hidden,
-                gridElev: elev,
+                gridElev: gridElev,
                 gridStep: _settings.Settings.GridStep,
                 orbitDistance: _orbit.Distance);
             return;
@@ -827,7 +828,7 @@ public sealed class CadDraft3DViewport : Panel
         var eye = _orbit.BuildEyePosition();
         var target = _orbit.Target;
         var vp = BuildViewProjection(eye, target, size);
-        var elev = _settings.Settings.DrawElevation;
+        var gridElev = CadDraft3DGridElevation.ForDocument(_session.Document);
 
         float? modelHalf = null;
         if (CadQuery.TryBounds(_session.Document, out var documentBounds))
@@ -838,10 +839,10 @@ public sealed class CadDraft3DViewport : Panel
 
         var gridExtent = CadDraft3DBoxGridExtent.Compute(_orbit.Distance, _settings.Settings.GridStep, modelHalf);
         CadDraft3DBoxGridPainter.Draw(
-            context, vp, size, elev, gridExtent, _settings.Settings.GridStep,
+            context, vp, size, gridElev, gridExtent, _settings.Settings.GridStep,
             GridFloorPen, GridMajorPen, GridVertPen,
             volume: CurrentDisplayMode() == CadDraftDisplayMode.Wire);
-        DrawLevelPlane(context, vp, size, elev);
+        DrawLevelPlane(context, vp, size, gridElev);
     }
 
     private void PaintFront(DrawingContext context)
