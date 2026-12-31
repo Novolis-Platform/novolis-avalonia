@@ -442,9 +442,10 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             entity.Visible && visible(entity) && !consumed.Contains(entity.Id) && !CadMeshPreview.IsPreviewVolume(entity.Kind);
         var overlaysOnly = CadMeshPreview.ShowsOnlyOverlays(document, Shown);
         var showsLookOverlays = CadMeshPreview.ShowsLookOverlays(document);
+        var hullCarriesLook = CadMeshPreview.HullCarriesLook(document);
         foreach (var entity in document.Entities)
         {
-            if (!Shown(entity) || CadMeshPreview.SkipDefaultShade(document, entity, overlaysOnly, showsLookOverlays))
+            if (!Shown(entity) || CadMeshPreview.SkipDefaultShade(document, entity, overlaysOnly, showsLookOverlays, hullCarriesLook))
                 continue;
             if (!TryMesh(cache, entity, out var mesh) || mesh.TriangleCount == 0)
                 continue;

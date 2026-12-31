@@ -101,6 +101,20 @@ public sealed class CadDraft3DShadePainterTests
     }
 
     [Test]
+    public async Task PrepareScene_DrawsTheHullWhenTheHullCarriesTheLook()
+    {
+        var document = MeshPreviewDocument(out var hull, out var panel, out _);
+        hull.Coating = "hull-grey";
+        panel.Coating = "hull-grey";
+
+        var painter = new CadDraft3DShadePainter();
+        painter.PrepareScene(document, static _ => true);
+        await Assert.That(CadMeshPreview.SkipDefaultShade(document, hull, overlaysOnly: false)).IsFalse();
+        await Assert.That(CadMeshPreview.SkipDefaultShade(document, panel, overlaysOnly: false)).IsTrue();
+        await Assert.That(painter.ShadedPartCount).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task PrepareScene_HidesOverlayWhenHullIsHidden()
     {
         var document = MeshPreviewDocument(out var hull, out var panel, out var frame);
