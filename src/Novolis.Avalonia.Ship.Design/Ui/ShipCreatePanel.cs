@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Novolis.Avalonia.Ship.Design.Session;
 using Novolis.Ship.Design;
 
@@ -17,6 +18,11 @@ public static class ShipCreatePanel
         var beamBox = Num(20m);
         var heightBox = Num(12m);
         var decksBox = Num(3m, min: 1m, max: 20m);
+        nameBox.Name = "ship.create.name";
+        lengthBox.Name = "ship.create.length";
+        beamBox.Name = "ship.create.beam";
+        heightBox.Name = "ship.create.height";
+        decksBox.Name = "ship.create.decks";
         var deckSpacingBox = Num(4m, min: 2m, max: 10m, format: "0.##");
         var thicknessBox = Num(0.024m, min: 0.005m, max: 0.5m, format: "0.###");
         var spacingBox = Num(1.5m, min: 0.5m, max: 20m, format: "0.##");
@@ -129,6 +135,37 @@ public static class ShipCreatePanel
         });
         expander.Content = body;
         return expander;
+    }
+
+    public static void ApplySeed(Control root, string name, decimal lengthM, decimal beamM, decimal heightM, decimal decks)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        foreach (var control in Enumerate(root))
+        {
+            if (control.Name == "ship.create.name" && control is TextBox nameBox)
+                nameBox.Text = string.IsNullOrWhiteSpace(name) ? "New Ship" : name;
+            else if (control is NumericUpDown number)
+            {
+                if (number.Name == "ship.create.length")
+                    number.Value = lengthM;
+                else if (number.Name == "ship.create.beam")
+                    number.Value = beamM;
+                else if (number.Name == "ship.create.height")
+                    number.Value = heightM;
+                else if (number.Name == "ship.create.decks")
+                    number.Value = decks;
+            }
+        }
+    }
+
+    private static IEnumerable<Control> Enumerate(Control root)
+    {
+        yield return root;
+        foreach (var child in root.GetVisualChildren().OfType<Control>())
+        {
+            foreach (var nested in Enumerate(child))
+                yield return nested;
+        }
     }
 
     private static NumericUpDown Num(decimal value, decimal min = 1m, decimal max = 500m, string format = "0.##") =>

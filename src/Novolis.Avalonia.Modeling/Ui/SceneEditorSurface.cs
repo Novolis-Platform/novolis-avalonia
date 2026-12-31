@@ -119,9 +119,9 @@ public sealed class SceneEditorSurface : UserControl
     public SceneChromeShell? Chrome { get; private set; }
 
     /// <summary>Builds the shared two-row chrome (call once per surface — reparents tool strips).</summary>
-    public SceneChromeShell CreateChrome(string? dumpsDirectoryTooltip = null, Control? hostTools = null)
+    public SceneChromeShell CreateChrome(string? dumpsDirectoryTooltip = null, Control? hostTools = null, bool compactFile = false)
     {
-        Chrome = new SceneChromeShell(this, dumpsDirectoryTooltip, hostTools);
+        Chrome = new SceneChromeShell(this, dumpsDirectoryTooltip, hostTools, compactFile);
         return Chrome;
     }
 

@@ -44,6 +44,7 @@ public sealed class CadDraft3DViewport : Panel
     private CadDocument? _fittedDocument;
     private Size _arrangedSize;
     private bool _pendingFit = true;
+    private float _lastFrameRadius = 5f;
     private bool _orbiting;
     private bool _panning;
     private bool _cameraRefreshQueued;
@@ -346,6 +347,7 @@ public sealed class CadDraft3DViewport : Panel
         FrameOrbit(center, radius, invalidate);
         _fittedDocument = _session.Document;
         _pendingFit = false;
+        _lastFrameRadius = radius;
     }
 
     public void Frame(CadEntity entity)
@@ -356,9 +358,11 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
-        FrameOrbit((min + max) * 0.5f, System.Math.Max(0.02f, (max - min).Length() * 0.5f), invalidate: true);
+        var radius = System.Math.Max(0.02f, (max - min).Length() * 0.5f);
+        FrameOrbit((min + max) * 0.5f, radius, invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
+        _lastFrameRadius = radius;
     }
 
     public void Frame(IReadOnlyList<Guid> ids)
@@ -369,9 +373,11 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
-        FrameOrbit((min + max) * 0.5f, System.Math.Max(0.02f, (max - min).Length() * 0.5f), invalidate: true);
+        var radius = System.Math.Max(0.02f, (max - min).Length() * 0.5f);
+        FrameOrbit((min + max) * 0.5f, radius, invalidate: true);
         _fittedDocument = _session.Document;
         _pendingFit = false;
+        _lastFrameRadius = radius;
     }
 
     private bool TryFramePoints(CadEntity entity, out Vector3 min, out Vector3 max)
@@ -430,7 +436,8 @@ public sealed class CadDraft3DViewport : Panel
     private void FrameOrbit(Vector3 center, float radius, bool invalidate)
     {
         _orbit.SnapTarget(center + new Vector3(0, MathF.Max(0.002f, radius * 0.12f), 0));
-        _orbit.Distance = System.Math.Clamp(MathF.Max(_orbit.MinDistance, radius * 2.6f), _orbit.MinDistance, _orbit.MaxDistance);
+        _orbit.Distance = CadDraft3DFrameCamera.DistanceFor(radius, _orbit.MinDistance, _orbit.MaxDistance);
+        CadDraft3DFrameCamera.UnstickFromThinSolids(_orbit, _session.Document, radius);
         if (!invalidate)
             return;
         RefreshView();
@@ -528,6 +535,7 @@ public sealed class CadDraft3DViewport : Panel
                 break;
         }
 
+        CadDraft3DFrameCamera.UnstickFromThinSolids(_orbit, _session.Document, _lastFrameRadius);
         RefreshView();
         ViewChanged?.Invoke();
     }
@@ -806,7 +814,14 @@ public sealed class CadDraft3DViewport : Panel
         var vp = BuildViewProjection(eye, target, size);
         var elev = _settings.Settings.DrawElevation;
 
-        var gridExtent = CadDraft3DBoxGridExtent.Compute(_orbit.Distance, _settings.Settings.GridStep);
+        float? modelHalf = null;
+        if (CadQuery.TryBounds(_session.Document, out var documentBounds))
+        {
+            var span = documentBounds.Size;
+            modelHalf = MathF.Max(span.X, span.Z) * 0.5f;
+        }
+
+        var gridExtent = CadDraft3DBoxGridExtent.Compute(_orbit.Distance, _settings.Settings.GridStep, modelHalf);
         CadDraft3DBoxGridPainter.Draw(
             context, vp, size, elev, gridExtent, _settings.Settings.GridStep,
             GridFloorPen, GridMajorPen, GridVertPen,

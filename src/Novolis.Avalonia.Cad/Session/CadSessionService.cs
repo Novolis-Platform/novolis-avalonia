@@ -366,7 +366,7 @@ public sealed class CadSessionService : ICadSession
                   ?? (command.Properties is not null
                       && command.Properties.TryGetValue("workspace", out var w) ? w : null);
         if (string.IsNullOrWhiteSpace(raw))
-            return Fail(CadSessionActionIds.SetStudioWorkspace, "workspace required (draft2d|draft3d|model|stage|rendering|simulation). walkabout enables Raylib walkabout rendering.", "badWorkspace");
+            return Fail(CadSessionActionIds.SetStudioWorkspace, "workspace required (draft2d|draft3d|model|stage|rendering|simulation|ship). walkabout enables Raylib walkabout rendering.", "badWorkspace");
 
         var key = raw.Trim().ToLowerInvariant() switch
         {
@@ -377,6 +377,7 @@ public sealed class CadSessionService : ICadSession
             "stage" or "stage/render" => "stage",
             "rendering" or "render" => "rendering",
             "simulation" or "simulate" or "validate" => "simulation",
+            "ship" or "shipdesign" or "ship-designer" => "ship",
             _ => null,
         };
         if (key is null)
@@ -1143,7 +1144,7 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.AddMaterial, "Add material", true),
         A(CadSessionActionIds.AddLight, "Add light", true),
         A(CadSessionActionIds.AddCamera, "Add camera", true),
-        A(CadSessionActionIds.SetStudioWorkspace, "Set studio view (draft2d|draft3d|model|stage|rendering|simulation) or walkabout rendering", true),
+        A(CadSessionActionIds.SetStudioWorkspace, "Set studio view (draft2d|draft3d|model|stage|rendering|simulation|ship) or walkabout rendering", true),
         A(CadSessionActionIds.ExportScene, "Export .nov3djson", true),
         A(CadSessionActionIds.BridgeScene, "Bridge to Scene (in-memory)", true),
         A(CadSessionActionIds.SetMaterial, "Set material on selection", _document.SelectedId is not null, "Nothing selected"),

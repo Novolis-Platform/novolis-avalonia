@@ -27,14 +27,17 @@ public sealed class SceneChromeShell : UserControl
     private readonly Control _row2;
     private SceneEditMode _lastMode = (SceneEditMode)(-1);
     private bool _stagePreview;
+    private readonly bool _compactFile;
 
     public SceneChromeShell(
         SceneEditorSurface surface,
         string? dumpsDirectoryTooltip = null,
-        Control? hostTools = null)
+        Control? hostTools = null,
+        bool compactFile = false)
     {
         _surface = surface ?? throw new ArgumentNullException(nameof(surface));
         _session = surface.Session;
+        _compactFile = compactFile;
 
         _primitivesGroup = Chrome.Group("Primitives", surface.PrimitivePalette);
         _generatorsGroup = Chrome.Group("Generators", surface.GeneratorTools);
@@ -50,7 +53,7 @@ public sealed class SceneChromeShell : UserControl
 
         var row1Children = new List<Control>
         {
-            Chrome.Group("File", BuildFileCluster(dumpsDirectoryTooltip)),
+            Chrome.Group(_compactFile ? "View" : "File", BuildFileCluster(dumpsDirectoryTooltip)),
             Chrome.Group("Edit", surface.EditModeBar),
             Chrome.Group("Display", surface.DisplayModeBar),
             Chrome.Group("Render", surface.RenderTools),
@@ -129,27 +132,29 @@ public sealed class SceneChromeShell : UserControl
         AddDump("Mesh OBJ…", SceneSessionActionIds.DumpMesh);
         dumpMenu.Items.Add(dumpRoot);
 
-        return new StackPanel
+        var cluster = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 4,
-            Children =
-            {
-                Chrome.Btn("New", () => _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.New })),
-                Chrome.Btn("Open…", () => SceneFileActions.Open(this, _session, Notice)),
-                Chrome.PrimaryBtn("Save", () => SceneFileActions.Save(this, _session, Notice)),
-                Chrome.Btn("Save As…", () => SceneFileActions.SaveAs(this, _session, Notice)),
-                Chrome.Btn("Import…", () => SceneFileActions.ImportMesh(this, _session, Notice)),
-                dumpAll,
-                dumpMenu,
-                Chrome.PrimaryBtn("Fit", () =>
-                {
-                    _surface.Fit();
-                    _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.Fit });
-                }),
-                Chrome.Btn("Delete", () => _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.Delete })),
-            },
         };
+        if (!_compactFile)
+        {
+            cluster.Children.Add(Chrome.Btn("New", () => _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.New })));
+            cluster.Children.Add(Chrome.Btn("Open…", () => SceneFileActions.Open(this, _session, Notice)));
+            cluster.Children.Add(Chrome.PrimaryBtn("Save", () => SceneFileActions.Save(this, _session, Notice)));
+            cluster.Children.Add(Chrome.Btn("Save As…", () => SceneFileActions.SaveAs(this, _session, Notice)));
+            cluster.Children.Add(Chrome.Btn("Import…", () => SceneFileActions.ImportMesh(this, _session, Notice)));
+            cluster.Children.Add(dumpAll);
+            cluster.Children.Add(dumpMenu);
+        }
+
+        cluster.Children.Add(Chrome.PrimaryBtn("Fit", () =>
+        {
+            _surface.Fit();
+            _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.Fit });
+        }));
+        cluster.Children.Add(Chrome.Btn("Delete", () => _session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.Delete })));
+        return cluster;
     }
 
     private void Notice(string message) => _surface.StatusBar.SetNotice(message);
