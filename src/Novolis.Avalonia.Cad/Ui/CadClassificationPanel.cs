@@ -23,8 +23,8 @@ public sealed class CadClassificationPanel : UserControl
     private readonly Button _tagsTab = Tab("Tags", "cad.studio.classify.tags");
     private readonly ListBox _list = new()
     {
-        MinHeight = 72,
-        MaxHeight = 140,
+        MinHeight = 48,
+        MaxHeight = 72,
         FontSize = 11,
         Name = "cad.studio.classify.list",
     };

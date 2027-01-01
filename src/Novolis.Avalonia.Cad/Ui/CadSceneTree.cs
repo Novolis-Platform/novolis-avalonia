@@ -71,7 +71,7 @@ public sealed class CadSceneTree : UserControl
     private readonly Button _filtersToggle = Tool("Filters", "cad.studio.sceneTree.filters");
     private readonly Button _groupBtn = Tool("Group", "cad.studio.sceneTree.group");
     private readonly Button _ungroupBtn = Tool("Ungroup", "cad.studio.sceneTree.ungroup");
-    private readonly Button _outBtn = Tool("Out", "cad.studio.sceneTree.out");
+    private readonly Button _outBtn = Tool("Move out", "cad.studio.sceneTree.out");
     private readonly Button _upBtn = Tool("Up", "cad.studio.sceneTree.up");
     private readonly Button _downBtn = Tool("Down", "cad.studio.sceneTree.down");
     private readonly Button _branchBtn = Tool("Branch", "cad.studio.sceneTree.branch");
@@ -106,10 +106,23 @@ public sealed class CadSceneTree : UserControl
                 AxisRow("Tag", _tagFilter),
             },
         };
-        var tools = new WrapPanel
+        var tools = new StackPanel
         {
             Margin = new Thickness(2, 0, 2, 2),
-            Children = { _filtersToggle, _groupBtn, _ungroupBtn, _outBtn, _upBtn, _downBtn, _branchBtn },
+            Spacing = 2,
+            Children =
+            {
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children = { _filtersToggle, _groupBtn, _ungroupBtn, _outBtn },
+                },
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children = { _upBtn, _downBtn, _branchBtn },
+                },
+            },
         };
         DockPanel.SetDock(_branchUp, Dock.Left);
         _branchBar.Children.Add(_branchUp);
@@ -124,12 +137,19 @@ public sealed class CadSceneTree : UserControl
         VerticalAlignment = VerticalAlignment.Stretch;
         GraphicalProfileBinding.Bind(_tree, TreeView.ForegroundProperty, Profile.TextResourceKey);
         _tree.Name = "cad.studio.sceneTree";
-        _tree.MinHeight = 160;
+        _tree.MinHeight = 220;
         _tree.HorizontalAlignment = HorizontalAlignment.Stretch;
         _tree.VerticalAlignment = VerticalAlignment.Stretch;
         DragDrop.SetAllowDrop(_tree, true);
         _tree.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         _tree.AddHandler(DragDrop.DropEvent, OnDrop);
+        ToolTip.SetTip(_filtersToggle, "Show space, layer, and tag filters");
+        ToolTip.SetTip(_groupBtn, "Group the selection");
+        ToolTip.SetTip(_ungroupBtn, "Ungroup the selected group");
+        ToolTip.SetTip(_outBtn, "Move the selection out of its parent");
+        ToolTip.SetTip(_upBtn, "Move the selection up among siblings");
+        ToolTip.SetTip(_downBtn, "Move the selection down among siblings");
+        ToolTip.SetTip(_branchBtn, "Show only this branch of the hierarchy");
         _filtersToggle.Click += (_, _) => _axes.IsVisible = !_axes.IsVisible;
         _groupBtn.Click += (_, _) => Run(CadSessionActionIds.Group);
         _ungroupBtn.Click += (_, _) => Run(CadSessionActionIds.Ungroup);
