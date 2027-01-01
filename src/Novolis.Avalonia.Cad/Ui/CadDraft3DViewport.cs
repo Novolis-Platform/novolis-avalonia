@@ -42,6 +42,9 @@ public sealed class CadDraft3DViewport : Panel
     };
 
     private CadDocument? _fittedDocument;
+    private CadDocument? _gridBoundsDocument;
+    private float _gridElev;
+    private bool _gridElevDirty = true;
     private Size _arrangedSize;
     private bool _pendingFit = true;
     private float _lastFrameRadius = 5f;
@@ -128,6 +131,7 @@ public sealed class CadDraft3DViewport : Panel
                 _shade.Invalidate();
                 _picker.Invalidate();
                 _glView.InvalidateScene();
+                _gridElevDirty = true;
             }
 
             RefreshView();
@@ -165,7 +169,7 @@ public sealed class CadDraft3DViewport : Panel
         var eye = _orbit.BuildEyePosition();
         var vp = BuildViewProjection(eye, _orbit.Target, size);
         var elev = _settings.Settings.DrawElevation;
-        var gridElev = CadDraft3DGridElevation.ForDocument(_session.Document);
+        var gridElev = GridElevation();
         if (_glView.LastError is null)
         {
             if (_shadeView.IsVisible)
@@ -443,6 +447,17 @@ public sealed class CadDraft3DViewport : Panel
             return;
         RefreshView();
         ViewChanged?.Invoke();
+    }
+
+    private float GridElevation()
+    {
+        if (!_gridElevDirty && ReferenceEquals(_gridBoundsDocument, _session.Document))
+            return _gridElev;
+
+        _gridElev = CadDraft3DGridElevation.ForDocument(_session.Document);
+        _gridBoundsDocument = _session.Document;
+        _gridElevDirty = false;
+        return _gridElev;
     }
 
     private void EnsureFitted()
@@ -828,7 +843,7 @@ public sealed class CadDraft3DViewport : Panel
         var eye = _orbit.BuildEyePosition();
         var target = _orbit.Target;
         var vp = BuildViewProjection(eye, target, size);
-        var gridElev = CadDraft3DGridElevation.ForDocument(_session.Document);
+        var gridElev = GridElevation();
 
         float? modelHalf = null;
         if (CadQuery.TryBounds(_session.Document, out var documentBounds))
