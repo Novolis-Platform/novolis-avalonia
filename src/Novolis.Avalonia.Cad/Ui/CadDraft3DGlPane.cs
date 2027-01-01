@@ -13,4 +13,5 @@ internal readonly record struct CadDraft3DGlPane(
     bool Simple = false,
     bool DrawEdges = false,
     bool FillCanvas = false,
-    bool LightEdges = false);
+    bool LightEdges = false,
+    bool DrawMesh = true);

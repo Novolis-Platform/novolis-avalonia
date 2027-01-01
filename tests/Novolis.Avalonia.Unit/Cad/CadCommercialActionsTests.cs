@@ -297,6 +297,25 @@ public sealed class CadCommercialActionsTests
         finally { TryDelete(root); }
     }
 
+    [Test]
+    public async Task SetDisplayMode_PaneLeavesGlobalMode()
+    {
+        var (_, cad, root) = Create();
+        try
+        {
+            cad.Settings.Settings.DisplayMode = "shaded";
+            var result = cad.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.SetDisplayMode,
+                Kind = "simple",
+                Properties = new Dictionary<string, string> { ["pane"] = "2" },
+            });
+            await Assert.That(result.Ok).IsTrue();
+            await Assert.That(cad.Settings.Settings.DisplayMode).IsEqualTo("shaded");
+        }
+        finally { TryDelete(root); }
+    }
+
     private static (CadDocumentSession Doc, CadSessionService Cad, string Root) Create()
     {
         var root = Path.Combine(Path.GetTempPath(), "novolis-cad-commercial-" + Guid.NewGuid().ToString("N"));

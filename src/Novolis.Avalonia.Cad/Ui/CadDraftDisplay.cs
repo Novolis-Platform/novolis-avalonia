@@ -8,8 +8,12 @@ internal static class CadDraftDisplay
         CadDraft3DLayout layout,
         CadStandardView paneView,
         float yaw,
-        float pitch)
+        float pitch,
+        CadDraftDisplayMode? paneOverride = null)
     {
+        if (paneOverride is { } chosen)
+            return chosen;
+
         if (selected is CadDraftDisplayMode.Wire or CadDraftDisplayMode.Hidden or CadDraftDisplayMode.Simple)
             return selected;
 
@@ -46,4 +50,22 @@ internal static class CadDraftDisplay
         CadDraftDisplayMode.Shaded => "Shaded",
         _ => "Shaded edges",
     };
+
+    public static string MenuName(CadDraftDisplayMode mode) => mode switch
+    {
+        CadDraftDisplayMode.Wire => "Wireframe",
+        CadDraftDisplayMode.Hidden => "Hidden line",
+        CadDraftDisplayMode.Simple => "Simple shade",
+        CadDraftDisplayMode.Shaded => "Shaded",
+        _ => "Shaded with edges",
+    };
+
+    public static readonly CadDraftDisplayMode[] AllModes =
+    [
+        CadDraftDisplayMode.Wire,
+        CadDraftDisplayMode.Hidden,
+        CadDraftDisplayMode.Simple,
+        CadDraftDisplayMode.Shaded,
+        CadDraftDisplayMode.ShadedEdges,
+    ];
 }

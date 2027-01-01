@@ -258,7 +258,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
                 EnsureGrid(gridElev, gridStep, pane.OrbitDistance);
                 _gl.Viewport(paneX, paneY, paneWidth, paneHeight);
                 _gl.EnableScissor(paneX, paneY, paneWidth, paneHeight);
-                DrawShaded(pane.ViewProjection, pane.FillCanvas, pane.Simple, pane.DrawEdges);
+                DrawShaded(pane.ViewProjection, pane.FillCanvas, pane.Simple, pane.DrawEdges, pane.DrawMesh);
             }
 
             _gl.DisableScissor();
@@ -267,7 +267,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         else
         {
             EnsureGrid(gridElev, gridStep, orbitDistance);
-            DrawShaded(viewProjection, fillCanvas, simpleLook, drawEdges);
+            DrawShaded(viewProjection, fillCanvas, simpleLook, drawEdges, drawMesh: true);
         }
 
         if (_msaaReady)
@@ -287,9 +287,9 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         }
     }
 
-    private void DrawShaded(Matrix4x4 viewProjection, bool fillCanvas, bool simple, bool drawEdges)
+    private void DrawShaded(Matrix4x4 viewProjection, bool fillCanvas, bool simple, bool drawEdges, bool drawMesh)
     {
-        if (_meshVertexCount >= 3)
+        if (drawMesh && _meshVertexCount >= 3)
         {
             _gl.UseProgram(_meshProgram);
             _gl.UniformMatrix4(_uMvpMesh, viewProjection);
@@ -302,7 +302,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             DrawMeshBatches(_meshVao, simple);
         }
 
-        if (_highlightVertexCount >= 3)
+        if (drawMesh && _highlightVertexCount >= 3)
         {
             _gl.EnableBlend();
             _gl.UseProgram(_meshProgram);

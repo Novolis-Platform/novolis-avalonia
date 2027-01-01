@@ -77,8 +77,20 @@ public sealed class CadDraft3DViewport : Panel
     };
     private readonly CadDraft3DPaintLayer _backLayer;
     private readonly CadDraft3DPaintLayer _frontLayer;
+    private readonly CadDraft3DDisplayChip[] _displayChips;
+    private readonly CadDraft3DDisplayMenu _displayMenu = new();
+    private readonly CadDraftDisplayMode?[] _paneDisplay = new CadDraftDisplayMode?[4];
+    private string _displayChipIdPrefix = "cad.draft3d.display";
 
     public CadSessionService? SessionService { get; set; }
+
+    public void SetDisplayChipIdPrefix(string prefix)
+    {
+        _displayChipIdPrefix = prefix;
+        foreach (var chip in _displayChips)
+            chip.SetIdPrefix(prefix);
+        _displayMenu.SetIdPrefix(prefix);
+    }
 
     private const float PickPixels = 14f;
 
@@ -120,6 +132,17 @@ public sealed class CadDraft3DViewport : Panel
         Children.Add(_glView);
         Children.Add(_shadeView);
         Children.Add(_frontLayer);
+        _displayChips =
+        [
+            CreateDisplayChip(0),
+            CreateDisplayChip(1),
+            CreateDisplayChip(2),
+            CreateDisplayChip(3),
+        ];
+        foreach (var chip in _displayChips)
+            Children.Add(chip);
+        _displayMenu.ModeChosen += ApplyPaneDisplay;
+        Children.Add(_displayMenu);
         _glView.Failed += () => Dispatcher.UIThread.Post(RefreshView);
 
         _session.Changed += () =>
@@ -158,6 +181,7 @@ public sealed class CadDraft3DViewport : Panel
     private void RefreshView()
     {
         UpdateShade();
+        SyncDisplayChips();
         _backLayer.InvalidateVisual();
         _frontLayer.InvalidateVisual();
         InvalidateVisual();
@@ -170,8 +194,7 @@ public sealed class CadDraft3DViewport : Panel
             return;
 
         EnsureFitted();
-        var display = EffectiveDisplay();
-        if (display == CadDraftDisplayMode.Wire)
+        if (VisiblePanes(size).All(pane => EffectiveDisplay(pane) == CadDraftDisplayMode.Wire))
         {
             if (_shadeView.IsVisible)
                 _shadeView.IsVisible = false;
@@ -191,17 +214,18 @@ public sealed class CadDraft3DViewport : Panel
             var panes = _layout == CadDraft3DLayout.Quad ? BuildGlPanes(size) : null;
             var eye = _orbit.BuildEyePosition();
             var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
+            var glDisplay = EffectiveDisplay();
             var rebuildSimple = panes is null
-                ? CadDraftDisplay.SimpleLook(display)
+                ? CadDraftDisplay.SimpleLook(glDisplay)
                 : panes.All(pane => pane.Simple);
             var rebuildEdges = panes is null
-                ? CadDraftDisplay.DrawEdges(display)
+                ? CadDraftDisplay.DrawEdges(glDisplay)
                 : panes.Any(pane => pane.DrawEdges);
             var rebuildFill = panes is null
-                ? CadDraftDisplay.FillCanvas(display)
+                ? CadDraftDisplay.FillCanvas(glDisplay)
                 : panes.Any(pane => pane.FillCanvas);
             var rebuildLight = panes is null
-                ? CadDraftDisplay.LightEdges(display)
+                ? CadDraftDisplay.LightEdges(glDisplay)
                 : panes.Any(pane => pane.LightEdges);
             _glView.Present(
                 _session.Document,
@@ -231,6 +255,7 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
+        var display = EffectiveDisplay();
         var singleEye = _orbit.BuildEyePosition();
         var singleVp = BuildViewProjection(singleEye, _orbit.Target, size);
         var bitmap = _shade.Draw(
@@ -363,7 +388,15 @@ public sealed class CadDraft3DViewport : Panel
     {
         var rect = new Rect(finalSize);
         foreach (var child in Children)
+        {
+            if (child is CadDraft3DDisplayChip or CadDraft3DDisplayMenu)
+                continue;
             child.Arrange(rect);
+        }
+
+        SyncDisplayChips();
+        ArrangeDisplayChips(finalSize);
+        ArrangeDisplayMenu(finalSize);
         if (finalSize != _arrangedSize)
         {
             _arrangedSize = finalSize;
@@ -615,6 +648,16 @@ public sealed class CadDraft3DViewport : Panel
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
+        if (e.Source is CadDraft3DDisplayChip or CadDraft3DDisplayMenu or Button
+            && (_displayMenu.IsVisible || e.Source is CadDraft3DDisplayChip))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (_displayMenu.IsVisible)
+            _displayMenu.Hide();
+
         Focus();
         var p = MapPointer(e.GetPosition(this), activate: true);
         var props = e.GetCurrentPoint(this).Properties;
@@ -1188,8 +1231,7 @@ public sealed class CadDraft3DViewport : Panel
             lockAxis = "FREE";
         else
             lockAxis = "LOCK " + lockAxis;
-        var mode = CadDraftDisplay.HudName(EffectiveDisplay());
-        var text = $"{mode}  ·  {snap}  ·  grid {_settings.Settings.GridStep:0.##} m  ·  {lockAxis}  ·  MMB orbit";
+        var text = $"{snap}  ·  grid {_settings.Settings.GridStep:0.##} m  ·  {lockAxis}  ·  MMB orbit";
         var typeface = new Typeface("Segoe UI, Consolas, monospace");
         var formatted = new FormattedText(
             text,
@@ -1694,14 +1736,145 @@ public sealed class CadDraft3DViewport : Panel
             _layout,
             pane.DefaultView,
             orbit.Yaw,
-            orbit.Pitch);
+            orbit.Pitch,
+            PaneOverride(pane.Index));
     }
 
     public void SetDisplayMode(CadDraftDisplayMode mode)
     {
         _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
+        Array.Clear(_paneDisplay);
         RefreshView();
     }
+
+    public void SetPaneDisplayMode(int pane, CadDraftDisplayMode mode)
+    {
+        if ((uint)pane >= (uint)_paneDisplay.Length)
+            return;
+        if (_layout == CadDraft3DLayout.Quad)
+            _activePane = pane;
+        _paneDisplay[_layout == CadDraft3DLayout.Quad ? pane : 0] = mode;
+        RefreshView();
+        ViewChanged?.Invoke();
+    }
+
+    private CadDraft3DDisplayChip CreateDisplayChip(int paneIndex)
+    {
+        var chip = new CadDraft3DDisplayChip(paneIndex);
+        chip.OpenRequested += ToggleDisplayMenu;
+        return chip;
+    }
+
+    private long _displayMenuToggleAt;
+
+    private void ToggleDisplayMenu(int pane)
+    {
+        var now = Environment.TickCount64;
+        if (now - _displayMenuToggleAt < 250)
+            return;
+        _displayMenuToggleAt = now;
+
+        if (_displayMenu.IsVisible && _displayMenu.PaneIndex == pane)
+        {
+            _displayMenu.Hide();
+            return;
+        }
+
+        if (_layout == CadDraft3DLayout.Quad && pane != _activePane)
+            _activePane = pane;
+
+        var panes = VisiblePanes(Bounds.Size);
+        var look = pane < panes.Length ? EffectiveDisplay(panes[pane]) : CurrentDisplayMode();
+        _displayMenu.Show(pane, _displayChipIdPrefix, look);
+        _displayMenu.Measure(Bounds.Size);
+        InvalidateArrange();
+        ArrangeDisplayMenu(Bounds.Size);
+    }
+
+    private void ApplyPaneDisplay(int pane, CadDraftDisplayMode mode)
+    {
+        _displayMenu.Hide();
+        if (SessionService is not null)
+        {
+            SessionService.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.SetDisplayMode,
+                Kind = CadDraftDisplayModeParser.ToStorage(mode),
+                Properties = new Dictionary<string, string>
+                {
+                    ["pane"] = pane.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                },
+            });
+            return;
+        }
+
+        SetPaneDisplayMode(pane, mode);
+    }
+
+    private void SyncDisplayChips()
+    {
+        var panes = VisiblePanes(Bounds.Size);
+        for (var i = 0; i < _displayChips.Length; i++)
+        {
+            var chip = _displayChips[i];
+            var visible = i < panes.Length && Bounds.Width >= 80 && Bounds.Height >= 64;
+            chip.IsVisible = visible;
+            if (visible)
+                chip.SetMode(EffectiveDisplay(panes[i]));
+        }
+    }
+
+    private void ArrangeDisplayChips(Size size)
+    {
+        var panes = VisiblePanes(size);
+        for (var i = 0; i < _displayChips.Length; i++)
+        {
+            var chip = _displayChips[i];
+            if (!chip.IsVisible || i >= panes.Length)
+            {
+                chip.Arrange(default);
+                continue;
+            }
+
+            var pane = panes[i];
+            var width = System.Math.Max(chip.DesiredSize.Width, 58);
+            var height = System.Math.Max(chip.DesiredSize.Height, 20);
+            chip.Arrange(new Rect(
+                pane.X + pane.Width - width - 8,
+                pane.Y + 6,
+                width,
+                height));
+        }
+    }
+
+    private void ArrangeDisplayMenu(Size size)
+    {
+        if (!_displayMenu.IsVisible)
+        {
+            _displayMenu.Arrange(default);
+            return;
+        }
+
+        var paneIndex = _displayMenu.PaneIndex;
+        if ((uint)paneIndex >= (uint)_displayChips.Length)
+        {
+            _displayMenu.Hide();
+            _displayMenu.Arrange(default);
+            return;
+        }
+
+        var chip = _displayChips[paneIndex];
+        var width = System.Math.Max(_displayMenu.DesiredSize.Width, 148);
+        var height = System.Math.Max(_displayMenu.DesiredSize.Height, 132);
+        var x = System.Math.Max(8, chip.Bounds.Right - width);
+        var y = chip.Bounds.Bottom + 4;
+        if (y + height > size.Height - 8)
+            y = System.Math.Max(8, chip.Bounds.Top - height - 4);
+        _displayMenu.Arrange(new Rect(x, y, width, height));
+    }
+
+    private CadDraftDisplayMode? PaneOverride(int pane) =>
+        _layout == CadDraft3DLayout.Quad ? _paneDisplay[pane] : _paneDisplay[0];
 
     private int ActivePaneIndex => _layout == CadDraft3DLayout.Quad ? _activePane : 0;
 
@@ -1758,6 +1931,7 @@ public sealed class CadDraft3DViewport : Panel
             ApplyStandardView(_paneOrbits[2], CadStandardView.Front);
             ApplyStandardView(_paneOrbits[3], CadStandardView.Right);
             _activePane = 1;
+            Array.Clear(_paneDisplay);
         }
 
         _layout = CadDraft3DLayout.Quad;
@@ -1766,7 +1940,13 @@ public sealed class CadDraft3DViewport : Panel
     private void LeaveQuadLayout()
     {
         if (_layout == CadDraft3DLayout.Quad)
+        {
             CopyOrbit(_paneOrbits[_activePane], _paneOrbits[0]);
+            _paneDisplay[0] = _paneDisplay[_activePane];
+            for (var i = 1; i < _paneDisplay.Length; i++)
+                _paneDisplay[i] = null;
+        }
+
         _activePane = 0;
         _layout = CadDraft3DLayout.Single;
     }
@@ -1836,7 +2016,8 @@ public sealed class CadDraft3DViewport : Panel
                 CadDraftDisplay.SimpleLook(look),
                 CadDraftDisplay.DrawEdges(look),
                 CadDraftDisplay.FillCanvas(look),
-                CadDraftDisplay.LightEdges(look));
+                CadDraftDisplay.LightEdges(look),
+                CadDraftDisplay.UsesMeshShade(look));
         }
 
         return gl;

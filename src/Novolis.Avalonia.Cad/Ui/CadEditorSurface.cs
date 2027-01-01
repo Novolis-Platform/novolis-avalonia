@@ -183,6 +183,11 @@ public sealed class CadEditorSurface : Panel
         Draft3DViewport.SetDisplayMode(mode);
     }
 
+    public void SetPaneDisplayMode(int pane, CadDraftDisplayMode mode)
+    {
+        Draft3DViewport.SetPaneDisplayMode(pane, mode);
+    }
+
     public void SetDraft3DLayout(CadDraft3DLayout layout) => Draft3DViewport.SetDraft3DLayout(layout);
 
     public void ToggleDraft3DLayout() => Draft3DViewport.ToggleDraft3DLayout();

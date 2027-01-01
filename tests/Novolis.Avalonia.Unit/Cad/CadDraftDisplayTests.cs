@@ -36,6 +36,27 @@ public sealed class CadDraftDisplayTests
     }
 
     [Test]
+    public async Task PaneOverride_WinsOverDirectionalSimple()
+    {
+        await Assert.That(CadDraftDisplay.ForPane(
+            CadDraftDisplayMode.Shaded,
+            CadDraft3DLayout.Single,
+            CadStandardView.Iso,
+            0f,
+            0f,
+            CadDraftDisplayMode.Shaded))
+            .IsEqualTo(CadDraftDisplayMode.Shaded);
+        await Assert.That(CadDraftDisplay.ForPane(
+            CadDraftDisplayMode.ShadedEdges,
+            CadDraft3DLayout.Quad,
+            CadStandardView.Front,
+            0f,
+            0f,
+            CadDraftDisplayMode.Wire))
+            .IsEqualTo(CadDraftDisplayMode.Wire);
+    }
+
+    [Test]
     public async Task Parser_AcceptsSimple()
     {
         await Assert.That(CadDraftDisplayModeParser.TryParse("simple", out var mode)).IsTrue();
