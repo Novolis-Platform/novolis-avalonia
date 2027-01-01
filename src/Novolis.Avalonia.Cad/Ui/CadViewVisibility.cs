@@ -7,6 +7,7 @@ internal static class CadViewVisibility
 {
     public static bool IsShown(CadDocumentSession session, CadEntity entity) =>
         entity.Visible
+        && session.IsLayerVisible(entity)
         && session.Visibility.IsEntityEffectivelyVisible(entity.Id)
         && BelowSlice(session, entity);
 

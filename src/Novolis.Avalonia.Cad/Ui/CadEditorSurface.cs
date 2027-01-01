@@ -38,6 +38,7 @@ public sealed class CadEditorSurface : Panel
         SelectionModeBar = new CadSelectionModeBar();
         ToolStrip = new CadToolStrip();
         SceneTree = new CadSceneTree(session);
+        ClassificationPanel = new CadClassificationPanel(session);
         FeatureTimeline = new CadFeatureTimeline(session);
         PropertyPanel = new CadPropertyPanel(session);
 
@@ -123,6 +124,8 @@ public sealed class CadEditorSurface : Panel
     public CadToolStrip ToolStrip { get; }
 
     public CadSceneTree SceneTree { get; }
+
+    public CadClassificationPanel ClassificationPanel { get; }
 
     public CadFeatureTimeline FeatureTimeline { get; }
 

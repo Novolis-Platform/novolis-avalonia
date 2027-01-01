@@ -100,6 +100,7 @@ public sealed class CadSessionService : ICadSession
                 _editor.Tools.SessionExecute = Execute;
                 _editor.PropertyPanel.SessionService = this;
                 _editor.SceneTree.SessionService = this;
+                _editor.ClassificationPanel.SessionService = this;
                 _editor.DraftViewport.SessionService = this;
                 _editor.Draft3DViewport.SessionService = this;
             }
@@ -319,10 +320,25 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.Extend => CadModify2dActions.Extend(_bus, _document, command),
             CadSessionActionIds.IsolateSubgraph => IsolateSubgraph(command),
             CadSessionActionIds.IsolateSpace => IsolateSpace(command),
+            CadSessionActionIds.IsolateObjects => IsolateObjects(),
+            CadSessionActionIds.EndIsolateObjects => EndIsolateObjects(),
+            CadSessionActionIds.IsolateAsFile => IsolateAsFile(command),
+            CadSessionActionIds.InsertReference => InsertReference(command),
+            CadSessionActionIds.OpenReference => OpenReference(),
+            CadSessionActionIds.ReloadReferences => ReloadReferences(),
             CadSessionActionIds.CommitWorkingSet => CommitWorkingSet(),
             CadSessionActionIds.SetWorkingSpace => SetWorkingSpace(command),
             CadSessionActionIds.LeaveWorkingSet => LeaveWorkingSet(),
             CadSessionActionIds.IncludeSupport => IncludeSupport(),
+            CadSessionActionIds.Move => CadMoveAlignActions.Move(_bus, _document, command),
+            CadSessionActionIds.Align => CadMoveAlignActions.Align(_bus, _document, command),
+            CadSessionActionIds.SetLayerVisible => CadClassificationActions.SetLayerVisible(_document, command),
+            CadSessionActionIds.SetLayerLocked => CadClassificationActions.SetLayerLocked(_document, command),
+            CadSessionActionIds.SoloLayer => CadClassificationActions.SoloLayer(_document, command),
+            CadSessionActionIds.AddLayer => CadClassificationActions.AddLayer(_document, command),
+            CadSessionActionIds.SelectLayer => CadClassificationActions.SelectLayer(_document, command),
+            CadSessionActionIds.SelectSpace => CadClassificationActions.SelectSpace(_document, command),
+            CadSessionActionIds.SelectTag => CadClassificationActions.SelectTag(_document, command),
             CadSessionActionIds.FrameSelection => FrameSelection(),
             CadSessionActionIds.Rename => CadObjectActions.Rename(_bus, _document, command),
             CadSessionActionIds.Hide => CadObjectActions.SetVisible(_bus, _document, command, visible: false),
@@ -540,12 +556,64 @@ public sealed class CadSessionService : ICadSession
         return Ok(CadSessionActionIds.IsolateSpace, WorkingSetMessage());
     }
 
+    private CadCommandResultDto IsolateObjects()
+    {
+        _document.IsolateObjects();
+        FitHandler?.Invoke();
+        Editor?.Fit();
+        return Ok(CadSessionActionIds.IsolateObjects, "Isolated the selected objects. End isolate to show the rest.");
+    }
+
+    private CadCommandResultDto EndIsolateObjects()
+    {
+        if (!_document.ObjectsIsolated)
+            return Fail(CadSessionActionIds.EndIsolateObjects, "No object isolation is active.", "noIsolation");
+        _document.EndIsolateObjects();
+        FitHandler?.Invoke();
+        Editor?.Fit();
+        return Ok(CadSessionActionIds.EndIsolateObjects, "Ended object isolation.");
+    }
+
+    private CadCommandResultDto IsolateAsFile(CadCommandDto command)
+    {
+        var path = _document.IsolateAsFile(command.Path ?? command.Prompt ?? command.Kind);
+        FitHandler?.Invoke();
+        Editor?.Fit();
+        return Ok(CadSessionActionIds.IsolateAsFile, $"Isolated as file {Path.GetFileName(path)}.", [path]);
+    }
+
+    private CadCommandResultDto InsertReference(CadCommandDto command)
+    {
+        if (string.IsNullOrWhiteSpace(command.Path) || !File.Exists(command.Path))
+            return Fail(CadSessionActionIds.InsertReference, "path required / missing.", "badPath");
+        var name = command.Prompt ?? command.Kind ?? Path.GetFileNameWithoutExtension(command.Path);
+        var x = command.Center is { Length: >= 1 } ? command.Center[0] : 0f;
+        var y = command.Center is { Length: >= 2 } ? command.Center[1] : 0f;
+        var z = command.Center is { Length: >= 3 } ? command.Center[2] : 0f;
+        _document.InsertReference(command.Path, name, x, y, z);
+        return Ok(CadSessionActionIds.InsertReference, $"Inserted reference {name}.");
+    }
+
+    private CadCommandResultDto OpenReference()
+    {
+        var path = _document.ReferencePathOfSelection();
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return Fail(CadSessionActionIds.OpenReference, "Select a referenced CADJSON insert.", "noReference");
+        return Ok(CadSessionActionIds.OpenReference, path, [path]);
+    }
+
+    private CadCommandResultDto ReloadReferences()
+    {
+        _document.ReloadReferences();
+        return Ok(CadSessionActionIds.ReloadReferences, "Reloaded referenced CADJSON files.");
+    }
+
     private CadCommandResultDto CommitWorkingSet()
     {
         _document.CommitWorkingSet();
         FitHandler?.Invoke();
         Editor?.Fit();
-        return Ok(CadSessionActionIds.CommitWorkingSet, "Committed working set to the parent document.");
+        return Ok(CadSessionActionIds.CommitWorkingSet, "Applied the isolation to the model.");
     }
 
     private CadCommandResultDto SetWorkingSpace(CadCommandDto command)
@@ -559,17 +627,17 @@ public sealed class CadSessionService : ICadSession
     private CadCommandResultDto LeaveWorkingSet()
     {
         if (!_document.InWorkingSet)
-            return Fail(CadSessionActionIds.LeaveWorkingSet, "No working set is open.", "noWorkingSet");
+            return Fail(CadSessionActionIds.LeaveWorkingSet, "No isolation is open.", "noWorkingSet");
         _document.DiscardWorkingSet();
         FitHandler?.Invoke();
         Editor?.Fit();
-        return Ok(CadSessionActionIds.LeaveWorkingSet, "Left the working set without committing.");
+        return Ok(CadSessionActionIds.LeaveWorkingSet, "Left isolation without applying edits.");
     }
 
     private CadCommandResultDto IncludeSupport()
     {
         if (!_document.InWorkingSet)
-            return Fail(CadSessionActionIds.IncludeSupport, "No working set is open.", "noWorkingSet");
+            return Fail(CadSessionActionIds.IncludeSupport, "No isolation is open.", "noWorkingSet");
         try
         {
             var added = _document.IncludeSupports();
@@ -799,7 +867,7 @@ public sealed class CadSessionService : ICadSession
         var origin = CadWorkFrame.OriginOf(_document.Document);
         var space = CadWorkFrame.SpaceOf(_document.Document);
         var spaceText = string.IsNullOrWhiteSpace(space) ? "" : $" space {space}";
-        return $"Working set {_document.Document.Entities.Count} entities{spaceText} in {mode} space, origin {origin[0]:0.###},{origin[1]:0.###},{origin[2]:0.###}.";
+        return $"Isolation {_document.Document.Entities.Count} entities{spaceText} in {mode} space, origin {origin[0]:0.###},{origin[1]:0.###},{origin[2]:0.###}.";
     }
 
     private CadCommandResultDto Select(CadCommandDto command)
@@ -1311,10 +1379,30 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.AddMannequin, "Add mannequin", true),
         A(CadSessionActionIds.PoseMannequin, "Pose mannequin", true),
         A(CadSessionActionIds.RigMannequin, "Rig mannequin", true),
-        A(CadSessionActionIds.IsolateSubgraph, "Isolate subgraph", _document.SelectedId is not null || _document.SelectedGroupIds.Count > 0, "Select a subgraph"),
-        A(CadSessionActionIds.IsolateSpace, "Isolate space",
+        A(CadSessionActionIds.IsolateSubgraph, "Isolate subgraph for editing", _document.SelectedId is not null || _document.SelectedGroupIds.Count > 0, "Select a subgraph"),
+        A(CadSessionActionIds.IsolateSpace, "Isolate space for editing",
             !string.IsNullOrWhiteSpace(_document.SelectedSpaceName),
             "Select a space or a member of a named space"),
+        A(CadSessionActionIds.IsolateObjects, "Isolate objects in the view",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Select objects"),
+        A(CadSessionActionIds.EndIsolateObjects, "End object isolation", _document.ObjectsIsolated, "No object isolation"),
+        A(CadSessionActionIds.IsolateAsFile, "Isolate selection as a referenced CADJSON file",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Select objects"),
+        A(CadSessionActionIds.InsertReference, "Insert a live CADJSON reference", true),
+        A(CadSessionActionIds.OpenReference, "Open the selected CADJSON reference for edit",
+            _document.SelectedId is not null, "Select a reference"),
+        A(CadSessionActionIds.ReloadReferences, "Reload referenced CADJSON files", true),
+        A(CadSessionActionIds.Move, "Move selection by dx,dy,dz meters",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.Align, "Align selection to a point or destination object",
+            _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Nothing selected"),
+        A(CadSessionActionIds.SetLayerVisible, "Show or hide a layer", true),
+        A(CadSessionActionIds.SetLayerLocked, "Lock or unlock a layer", true),
+        A(CadSessionActionIds.SoloLayer, "Solo a layer", true),
+        A(CadSessionActionIds.AddLayer, "Add a layer", true),
+        A(CadSessionActionIds.SelectLayer, "Select objects on a layer", true),
+        A(CadSessionActionIds.SelectSpace, "Select a space and its contents", true),
+        A(CadSessionActionIds.SelectTag, "Select objects with a tag", true),
         A(CadSessionActionIds.Slope, "Slope selection", _document.SelectedId is not null || _document.SelectedIds.Count > 0, "Select solids"),
         A(CadSessionActionIds.Column, "Column selection", _document.SelectedId is not null, "Select a solid"),
         A(CadSessionActionIds.SetSliceTop, "Slice top", true),
@@ -1322,10 +1410,10 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.SetOrbit, "Set Draft 3D orbit yaw and pitch", true),
         A(CadSessionActionIds.SetState, "Set a CAD state channel on the document", true),
         A(CadSessionActionIds.SetPreviewCamera, "Set Draft 3D preview camera", true),
-        A(CadSessionActionIds.CommitWorkingSet, "Commit working set", _document.InWorkingSet, "No working set"),
-        A(CadSessionActionIds.SetWorkingSpace, "Set working space (local|document)", _document.InWorkingSet, "No working set"),
-        A(CadSessionActionIds.LeaveWorkingSet, "Leave working set", _document.InWorkingSet, "No working set"),
-        A(CadSessionActionIds.IncludeSupport, "Include support", _document.InWorkingSet, "No working set"),
+        A(CadSessionActionIds.CommitWorkingSet, "Apply isolation to the model", _document.InWorkingSet, "No isolation"),
+        A(CadSessionActionIds.SetWorkingSpace, "Set isolation space (local|document)", _document.InWorkingSet, "No isolation"),
+        A(CadSessionActionIds.LeaveWorkingSet, "Leave isolation", _document.InWorkingSet, "No isolation"),
+        A(CadSessionActionIds.IncludeSupport, "Include support", _document.InWorkingSet, "No isolation"),
         A(CadSessionActionIds.FrameSelection, "Frame selection",
             _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.Rename, "Rename selection",

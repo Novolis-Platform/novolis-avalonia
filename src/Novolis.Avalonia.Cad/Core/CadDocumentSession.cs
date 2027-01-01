@@ -73,6 +73,10 @@ public sealed class CadDocumentSession
 
     public bool InWorkingSet => _workingSets.Count > 0;
 
+    public bool ObjectsIsolated => Visibility.HasEntityRevealFilter;
+
+    public Guid? SoloLayerId { get; private set; }
+
     public int WorkingSetDepth => _workingSets.Count;
 
     public CadDocument? ParentDocument => _workingSets.Count == 0 ? null : _workingSets.Peek().Document;
@@ -164,7 +168,7 @@ public sealed class CadDocumentSession
         LeaveWorkingSet(saveIfDirty: true);
         Document = CadDocumentFile.Open(path);
         if (CadDocumentResolve.HasInserts(Document))
-            CadDocumentResolve.Resolve(Document, path);
+            CadInsertDisplay.Expand(Document, path);
         CadVec.EnsureDefaultLayer(Document);
         BindDocumentHierarchy();
         ApplyStackedPlanElevation();
@@ -229,11 +233,11 @@ public sealed class CadDocumentSession
         Notify();
     }
 
-    /// <summary>Leave the working set without writing it back to the parent document.</summary>
+    /// <summary>Leave the isolation without writing it back to the parent document.</summary>
     public void DiscardWorkingSet()
     {
         if (_workingSets.Count == 0)
-            throw new InvalidOperationException("No isolated working set is open.");
+            throw new InvalidOperationException("No isolation is open.");
 
         var frame = _workingSets.Pop();
         Document = frame.Document;
@@ -257,7 +261,7 @@ public sealed class CadDocumentSession
     public void CommitWorkingSet(bool restoreParent = true)
     {
         if (_workingSets.Count == 0)
-            throw new InvalidOperationException("No isolated working set is open.");
+            throw new InvalidOperationException("No isolation is open.");
 
         var frame = _workingSets.Peek();
         CadWorkFrame.Commit(frame.Document, Document);
@@ -290,7 +294,7 @@ public sealed class CadDocumentSession
     public void SetWorkingSpaceMode(bool local)
     {
         if (!InWorkingSet)
-            throw new InvalidOperationException("Local and document space apply to an isolated working set.");
+            throw new InvalidOperationException("Local and document space apply to an isolation.");
         CadWorkFrame.SetMode(Document, local);
         ApplyWorkingSetElevation();
         BoundIsolatedSpaceOverhead();
@@ -298,11 +302,11 @@ public sealed class CadDocumentSession
         Notify();
     }
 
-    /// <summary>Add the parent solids the open working set stands on, without leaving the parent document.</summary>
+    /// <summary>Add the parent solids the open isolation stands on, without leaving the parent document.</summary>
     public int IncludeSupports()
     {
         if (_workingSets.Count == 0)
-            throw new InvalidOperationException("No isolated working set is open.");
+            throw new InvalidOperationException("No isolation is open.");
 
         var added = CadWorkFrame.IncludeSupports(_workingSets.Peek().Document, Document);
         if (added == 0)
@@ -358,6 +362,133 @@ public sealed class CadDocumentSession
         IsDirty = true;
         Document.ModifiedAt = DateTime.UtcNow.ToString("O");
         Notify();
+    }
+
+    public void IsolateObjects()
+    {
+        var seeds = SelectedGroupIds.Count > 0
+            ? SelectedGroupIds.ToArray()
+            : SelectedIds.Count > 0 ? SelectedIds.ToArray() : SelectedId is { } id ? [id] : [];
+        if (seeds.Length == 0)
+            throw new InvalidOperationException("Select the objects that should stay visible.");
+
+        var ids = CadWorkFrame.Expand(Document, seeds, related: true);
+        Visibility.SetEntityRevealFilter(ids);
+        Notify();
+    }
+
+    public void EndIsolateObjects()
+    {
+        Visibility.ClearEntityRevealFilter();
+        Notify();
+    }
+
+    public void SetSoloLayer(Guid? layerId)
+    {
+        SoloLayerId = layerId;
+        Notify();
+    }
+
+    public bool IsLayerVisible(CadEntity entity)
+    {
+        if (entity.LayerId is not { } layerId)
+            return SoloLayerId is null;
+        if (SoloLayerId is { } solo && solo != layerId)
+            return false;
+        var layer = Document.Layers.FirstOrDefault(candidate => candidate.Id == layerId);
+        return layer is null || layer.Visible;
+    }
+
+    public bool IsLayerLocked(CadEntity entity)
+    {
+        if (entity.LayerId is not { } layerId)
+            return false;
+        return Document.Layers.FirstOrDefault(candidate => candidate.Id == layerId)?.Locked == true;
+    }
+
+    public void ReloadReferences()
+    {
+        if (string.IsNullOrWhiteSpace(DocumentPath))
+            throw new InvalidOperationException("Save the document before reloading references.");
+        if (!CadDocumentResolve.HasInserts(Document) && !CadInsertDisplay.IsExpanded(Document))
+            throw new InvalidOperationException("This document has no referenced CADJSON files.");
+        CadInsertDisplay.Expand(Document, DocumentPath);
+        BindDocumentHierarchy();
+        Notify();
+    }
+
+    public string? ReferencePathOfSelection()
+    {
+        var entity = SelectedEntity;
+        if (entity is null)
+            return null;
+        var insert = CadInsert.Is(entity)
+            ? entity
+            : Document.Entities.FirstOrDefault(candidate =>
+                CadInsert.Is(candidate) && CadInsertDisplay.MembersOf(Document, candidate.Id).Contains(entity.Id));
+        if (insert?.Source is null || string.IsNullOrWhiteSpace(DocumentPath))
+            return null;
+        return CadInsert.ResolvePath(DocumentPath, insert.Source);
+    }
+
+    /// <summary>Place a live CADJSON reference. The parent file keeps the insert.</summary>
+    public void InsertReference(string unitPath, string name, float x, float y, float z, float yawDegrees = 0f)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(unitPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (string.IsNullOrWhiteSpace(DocumentPath))
+            throw new InvalidOperationException("Save the document before inserting a reference.");
+        CadInsertDisplay.Place(Document, DocumentPath, unitPath, name, new System.Numerics.Vector3(x, y, z), yawDegrees * (MathF.PI / 180f));
+        CadVec.EnsureDefaultLayer(Document);
+        BindDocumentHierarchy();
+        IsDirty = true;
+        Notify();
+    }
+
+    /// <summary>Write the selection to a sibling CADJSON file and replace it with a live insert.</summary>
+    public string IsolateAsFile(string? fileName = null)
+    {
+        if (string.IsNullOrWhiteSpace(DocumentPath))
+            throw new InvalidOperationException("Save the document before isolating a selection as a file.");
+        var seeds = SelectedGroupIds.Count > 0
+            ? SelectedGroupIds.ToArray()
+            : SelectedIds.Count > 0 ? SelectedIds.ToArray() : SelectedId is { } id ? [id] : [];
+        if (seeds.Length == 0)
+            throw new InvalidOperationException("Select the objects to isolate as a file.");
+
+        var ids = CadWorkFrame.Expand(Document, seeds, related: true);
+        if (ids.Any(entityId => CadInsertDisplay.IsMember(Document, entityId)))
+            throw new InvalidOperationException("Open the referenced file to edit referenced objects.");
+
+        var selected = Document.Entities.Where(entity => ids.Contains(entity.Id) && !CadInsert.Is(entity)).ToList();
+        if (selected.Count == 0)
+            throw new InvalidOperationException("Select ordinary objects to isolate as a file.");
+
+        var stem = string.IsNullOrWhiteSpace(fileName)
+            ? SanitizeFileStem(SelectedEntity?.Name ?? selected[0].Name ?? "part")
+            : SanitizeFileStem(fileName);
+        var directory = Path.GetDirectoryName(Path.GetFullPath(DocumentPath))!;
+        var unitPath = UniquePath(directory, stem);
+        var unit = CadDocumentFile.Clone(Document);
+        unit.Name = Path.GetFileNameWithoutExtension(unitPath);
+        unit.Entities = unit.Entities.Where(entity => ids.Contains(entity.Id) && !CadInsert.Is(entity)).ToList();
+        unit.Definitions = null;
+        unit.Instances = null;
+        CadDocumentFile.Save(unit, unitPath);
+
+        Document.Entities.RemoveAll(entity => ids.Contains(entity.Id));
+        var insert = CadInsertDisplay.Place(
+            Document,
+            DocumentPath,
+            unitPath,
+            Path.GetFileNameWithoutExtension(unitPath),
+            System.Numerics.Vector3.Zero);
+        CadVec.EnsureDefaultLayer(Document);
+        BindDocumentHierarchy();
+        SelectEntities([insert.Id]);
+        IsDirty = true;
+        Notify();
+        return unitPath;
     }
 
     /// <summary>Copy a unit document into this session as ordinary named entities.</summary>
@@ -523,6 +654,13 @@ public sealed class CadDocumentSession
         Document = isolated;
         BindWorkingSetLooks(parentLibrary);
         CadVec.EnsureDefaultLayer(Document);
+        CadInsertDisplay.Adopt(Document);
+        if (CadDocumentResolve.HasInserts(Document)
+            && Document.Entities.All(entity => CadInsert.Is(entity) || !CadInsertDisplay.IsMember(Document, entity.Id))
+            && !string.IsNullOrWhiteSpace(DocumentPath))
+        {
+            CadInsertDisplay.Expand(Document, DocumentPath);
+        }
         SelectedId = null;
         ClearSelectionIds();
         BindDocumentHierarchy();
@@ -603,6 +741,26 @@ public sealed class CadDocumentSession
         document.CreatedAt ??= DateTime.UtcNow.ToString("O");
         CadVec.EnsureDefaultLayer(document);
         CadDocumentFile.Save(document, path);
+    }
+
+    private static string SanitizeFileStem(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var stem = new string(name.Trim().Select(ch => invalid.Contains(ch) ? '-' : ch).ToArray()).Trim('-', ' ');
+        return string.IsNullOrWhiteSpace(stem) ? "part" : stem;
+    }
+
+    private static string UniquePath(string directory, string stem)
+    {
+        var path = Path.Combine(directory, stem + ".cadjson");
+        var n = 2;
+        while (File.Exists(path))
+        {
+            path = Path.Combine(directory, $"{stem}-{n}.cadjson");
+            n++;
+        }
+
+        return path;
     }
 
     public static CadDocument CreateStarter()

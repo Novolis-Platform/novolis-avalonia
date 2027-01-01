@@ -1485,9 +1485,12 @@ public sealed class CadCommandDispatcher
     {
         if (!RequireNumbers(call, 3, out var n, out var err))
             return err;
-        if (_session.SelectedId is null)
+        var ids = _session.SelectedIds.Count > 0
+            ? _session.SelectedIds.ToArray()
+            : _session.SelectedId is { } selected ? [selected] : [];
+        if (ids.Length == 0)
             return "Nothing selected.";
-        _bus.Execute(new MoveEntitiesCommand([_session.SelectedId.Value], (float)n[0], (float)n[1], (float)n[2]));
+        _bus.Execute(new MoveEntitiesCommand(ids, (float)n[0], (float)n[1], (float)n[2]));
         return null;
     }
 

@@ -445,7 +445,7 @@ public sealed class CadPropertyPanel : UserControl
         var space = CadWorkFrame.SpaceOf(_document.Document);
         var lines = new List<string>
         {
-            $"Working set: {_document.Document.Entities.Count} entities",
+            $"Isolation: {_document.Document.Entities.Count} entities",
             $"Space mode: {CadWorkFrame.ModeOf(_document.Document)}",
         };
         if (!string.IsNullOrWhiteSpace(space))
