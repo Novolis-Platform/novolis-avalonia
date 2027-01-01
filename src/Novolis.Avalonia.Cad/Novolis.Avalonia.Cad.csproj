@@ -3,6 +3,7 @@
     <PackageId>Novolis.Avalonia.Cad</PackageId>
     <IsPackable>true</IsPackable>
     <Description>Shared Avalonia CAD editor/preview surface (.cadjson), Raylib model view, exports, and localhost HTTP/TCP session for LLM control.</Description>
+    <!-- Rebuild against published Novolis.Cad packages that include insert display and hierarchy order. -->
     <RootNamespace>Novolis.Avalonia.Cad</RootNamespace>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
