@@ -28,6 +28,12 @@ public sealed class CadSnapshotDto
 
     public string SelectionMode { get; set; } = "object";
 
+    public string? SelectedFace { get; set; }
+
+    public string? SelectedEdge { get; set; }
+
+    public string? SelectedPoint { get; set; }
+
     public float DrawElevation { get; set; }
 
     public string DisplayUnit { get; set; } = "meter";

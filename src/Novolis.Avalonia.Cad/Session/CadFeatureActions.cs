@@ -88,10 +88,20 @@ internal static class CadFeatureActions
         float? depth = command.Properties is not null && command.Properties.ContainsKey("depth")
             ? PropFloat(command, "depth", 0f)
             : null;
+        var face = document.SelectedComponent is { Kind: CadComponentKind.Face } selectedFace
+                   && selectedFace.EntityId == entity.Id
+            ? selectedFace
+            : null;
         var center = command.Center is { Length: >= 3 }
             ? CadVec.To(command.Center)
-            : SolidCenterTop(document.Document, entity);
-        var normal = command.Axis is { Length: >= 3 } ? CadVec.To(command.Axis) : System.Numerics.Vector3.UnitY;
+            : face is not null
+                ? face.Point
+                : SolidCenterTop(document.Document, entity);
+        var normal = command.Axis is { Length: >= 3 }
+            ? CadVec.To(command.Axis)
+            : face is not null
+                ? face.Normal
+                : System.Numerics.Vector3.UnitY;
         var hole = CadFeatureAuthoring.AddHole(document.Document, entity.Id, center, normal, diameter, depth, entity.Name);
         bus.Execute(new AddEntityCommand(hole));
         document.SelectedId = hole.Id;

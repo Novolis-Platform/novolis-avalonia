@@ -61,6 +61,7 @@ public sealed class CadDraft3DViewport : Panel
     private GripKind? _activeGrip;
     private CadEntity? _gripEntity;
     private Guid? _hoverId;
+    private CadComponentPick? _hoverComponent;
     private CadMoveAxis _hoverAxis;
     private CadMoveAxis _moveAxis;
     private readonly List<Guid> _moveRootIds = [];
@@ -852,12 +853,14 @@ public sealed class CadDraft3DViewport : Panel
             var eye = _orbit.BuildEyePosition();
             var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
             var hoverId = HitTestScreen(p, vp)?.Id;
+            var hoverComponent = IsComponentMode() ? HitComponent(p, vp) : null;
             var axis = _dispatcher.ActiveTool == CadToolKind.Move && TrySelectionOrigin(out var origin)
                 ? CadMoveGizmo.Hit3D(p, vp, ActiveViewSize, origin, ProjectOrNull)
                 : CadMoveAxis.None;
-            if (hoverId == _hoverId && axis == _hoverAxis)
+            if (hoverId == _hoverId && axis == _hoverAxis && SameComponent(hoverComponent, _hoverComponent))
                 return;
             _hoverId = hoverId;
+            _hoverComponent = hoverComponent;
             _hoverAxis = axis;
             RefreshView();
         }
@@ -988,6 +991,7 @@ public sealed class CadDraft3DViewport : Panel
         CadViewportOrientationHud.DrawDraft3D(context, vp, size, orbit.Target, orbit.Yaw, orbit.Pitch);
         if (pane.Index == ActivePaneIndex)
         {
+            DrawComponents(context, vp, size);
             DrawGrips(context, vp, size);
             DrawMoveGizmo(context, vp, size);
             DrawMarquee(context);
@@ -1042,6 +1046,8 @@ public sealed class CadDraft3DViewport : Panel
     private void DrawGrips(DrawingContext context, Matrix4x4 vp, Size size)
     {
         if (_dispatcher.ActiveTool != CadToolKind.Select)
+            return;
+        if (_session.SelectionMode is CadSelectionMode.Face or CadSelectionMode.Edge or CadSelectionMode.Vertex)
             return;
         var selected = _session.SelectedEntity;
         if (selected is null || !IsEntityVisible(selected))
@@ -1274,6 +1280,16 @@ public sealed class CadDraft3DViewport : Panel
 
         var eye = _orbit.BuildEyePosition();
         var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
+        if (IsComponentMode())
+        {
+            var component = HitComponent(_markStart, vp);
+            if (component is not null)
+                _session.SetComponents([component], additive: e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            else if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                _session.SetSelection(null);
+            return;
+        }
+
         var entity = HitTestScreen(_markStart, vp);
         if (entity is not null)
             ApplyPick(entity.Id, e.KeyModifiers);
@@ -1651,6 +1667,90 @@ public sealed class CadDraft3DViewport : Panel
 
     private static void ResizeBoxAxisZ(CadEntity entity, Vector3 world, bool min) =>
         CadBoxAxisResizer.ResizeZ(entity, world, min);
+
+    private bool IsComponentMode() =>
+        _session.SelectionMode is CadSelectionMode.Face or CadSelectionMode.Edge or CadSelectionMode.Vertex;
+
+    private CadComponentPick? HitComponent(Point screen, Matrix4x4 vp) =>
+        _picker.HitComponent(
+            _session.Document,
+            entity => entity.Visible && IsEntityVisible(entity),
+            _orbit.BuildEyePosition(),
+            _orbit.Target,
+            _orbit.FieldOfViewDegrees,
+            ActiveViewSize,
+            screen,
+            vp,
+            PickPixels,
+            _session.SliceTopY,
+            includeVolumes: EffectiveDisplay() == CadDraftDisplayMode.Wire,
+            _session.SelectionMode);
+
+    private static bool SameComponent(CadComponentPick? left, CadComponentPick? right) =>
+        left is null && right is null
+        || left is not null && right is not null && left.SameAs(right);
+
+    private void DrawComponents(DrawingContext context, Matrix4x4 vp, Size size)
+    {
+        if (!IsComponentMode())
+            return;
+        if (_hoverComponent is { } hover)
+            DrawComponent(context, vp, size, hover, hover: true);
+        foreach (var pick in _session.SelectedComponents)
+            DrawComponent(context, vp, size, pick, hover: false);
+    }
+
+    private void DrawComponent(DrawingContext context, Matrix4x4 vp, Size size, CadComponentPick pick, bool hover)
+    {
+        var fill = hover
+            ? new SolidColorBrush(Color.FromArgb(50, 255, 210, 80))
+            : new SolidColorBrush(Color.FromArgb(80, 80, 170, 255));
+        var pen = hover
+            ? new Pen(new SolidColorBrush(Color.FromRgb(255, 210, 80)), 2)
+            : new Pen(new SolidColorBrush(Color.FromRgb(80, 170, 255)), 2.5);
+        if (pick.Kind == CadComponentKind.Face)
+        {
+            foreach (var (a, b, c) in _picker.FaceTriangles(_session.Document, pick))
+                DrawWorldTriangle(context, vp, size, a, b, c, fill, pen);
+            return;
+        }
+
+        if (pick.Kind == CadComponentKind.Edge)
+        {
+            DrawWorldLine(context, vp, size, pick.Point, pick.PointB, pen);
+            return;
+        }
+
+        if (!TryProject(vp, size, pick.Point, out var screen))
+            return;
+        context.DrawEllipse(fill, pen, screen, 5, 5);
+    }
+
+    private static void DrawWorldTriangle(
+        DrawingContext context,
+        Matrix4x4 vp,
+        Size size,
+        Vector3 a,
+        Vector3 b,
+        Vector3 c,
+        IBrush fill,
+        IPen pen)
+    {
+        if (!TryProject(vp, size, a, out var sa)
+            || !TryProject(vp, size, b, out var sb)
+            || !TryProject(vp, size, c, out var sc))
+            return;
+        var geometry = new StreamGeometry();
+        using (var draw = geometry.Open())
+        {
+            draw.BeginFigure(sa, isFilled: true);
+            draw.LineTo(sb);
+            draw.LineTo(sc);
+            draw.EndFigure(isClosed: true);
+        }
+
+        context.DrawGeometry(fill, pen, geometry);
+    }
 
     private CadEntity? HitTestScreen(Point screen, Matrix4x4 vp) =>
         _picker.Hit(

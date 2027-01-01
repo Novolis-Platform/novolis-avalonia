@@ -959,6 +959,7 @@ public sealed class CadSessionService : ICadSession
     private CadCommandResultDto SetSelectionMode(CadCommandDto command)
     {
         var mode = ParseSelectionMode(command.SelectionMode);
+        _document.SetSelectionMode(mode);
         if (Editor is not null)
             Editor.SetSelectionMode(mode);
         return Ok(CadSessionActionIds.SetSelectionMode, $"Selection {mode}.");
@@ -970,9 +971,9 @@ public sealed class CadSessionService : ICadSession
             "body" => CadSelectionMode.Body,
             "sketch" or "sketchelement" => CadSelectionMode.SketchElement,
             "island" or "meshisland" => CadSelectionMode.MeshIsland,
-            "face" => CadSelectionMode.Face,
+            "face" or "polygon" => CadSelectionMode.Face,
             "edge" => CadSelectionMode.Edge,
-            "vertex" => CadSelectionMode.Vertex,
+            "vertex" or "point" => CadSelectionMode.Vertex,
             "material" or "materialslot" => CadSelectionMode.MaterialSlot,
             "light" => CadSelectionMode.Light,
             "camera" => CadSelectionMode.Camera,
@@ -1475,7 +1476,12 @@ public sealed class CadSessionService : ICadSession
             ActiveTool = _dispatcher.ActiveTool.ToString().ToLowerInvariant(),
             ViewMode = CadWorkspaceMapping.ToStorage(workspace),
             Workspace = CadWorkspaceMapping.ToStorage(workspace),
-            SelectionMode = (Editor?.SelectionMode ?? CadSelectionMode.Object).ToString().ToLowerInvariant(),
+            SelectionMode = _document.SelectionMode.ToString().ToLowerInvariant(),
+            SelectedFace = _document.SelectedComponent is { Kind: CadComponentKind.Face } face ? face.FaceName : null,
+            SelectedEdge = _document.SelectedComponent is { Kind: CadComponentKind.Edge } ? "edge" : null,
+            SelectedPoint = _document.SelectedComponent is { Kind: CadComponentKind.Vertex } point
+                ? $"{point.Point.X:0.###},{point.Point.Y:0.###},{point.Point.Z:0.###}"
+                : null,
             DrawElevation = _settings.Settings.DrawElevation,
             DisplayUnit = _settings.Settings.DisplayUnit,
             SnapToGrid = _settings.Settings.SnapToGrid,

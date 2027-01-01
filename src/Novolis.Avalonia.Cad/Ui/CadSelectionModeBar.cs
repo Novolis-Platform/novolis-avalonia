@@ -36,9 +36,9 @@ public sealed class CadSelectionModeBar : StackPanel
             if (_workspace == value)
                 return;
             _workspace = value;
-            _mode = CadSelectionMode.Object;
+            if (!ModesFor(_workspace).Contains(_mode))
+                _mode = CadSelectionMode.Object;
             Rebuild();
-            SelectionModeChanged?.Invoke(_mode);
         }
     }
 

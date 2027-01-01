@@ -62,8 +62,10 @@ public sealed class CadEditorSurface : Panel
         WorkspaceBar.WorkspaceChanged += SetWorkspace;
         SelectionModeBar.SelectionModeChanged += mode =>
         {
+            Session.SetSelectionMode(mode);
             SelectionMode = mode;
             SelectionModeChanged?.Invoke(mode);
+            Draft3DViewport.Refresh();
         };
         ToolStrip.ToolRequested += id => ToolRequested?.Invoke(id);
         SceneTree.RenameRequested += () => PropertyPanel.FocusName();
@@ -159,8 +161,10 @@ public sealed class CadEditorSurface : Panel
 
     public void SetSelectionMode(CadSelectionMode mode)
     {
+        Session.SetSelectionMode(mode);
         SelectionModeBar.SelectionMode = mode;
         SelectionMode = mode;
+        Draft3DViewport.Refresh();
     }
 
     public void Fit()
@@ -219,7 +223,8 @@ public sealed class CadEditorSurface : Panel
         ToolStrip.Workspace = workspace;
         SceneTree.Workspace = workspace;
         PropertyPanel.Workspace = workspace;
-        SelectionMode = SelectionModeBar.SelectionMode;
+        SelectionMode = Session.SelectionMode;
+        SelectionModeBar.SelectionMode = Session.SelectionMode;
         ModelRenderer.Workspace = workspace;
 
         DraftViewport.IsVisible = workspace == CadWorkspace.Cad;

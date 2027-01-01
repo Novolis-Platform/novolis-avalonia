@@ -94,7 +94,7 @@ internal static class CadDraftingActions
         var coating = command.Kind ?? Prop(command, "coating") ?? Prop(command, "name") ?? "";
         if (string.IsNullOrWhiteSpace(coating))
             return Fail(CadSessionActionIds.Paint, "Paint(coating) or Paint(face, coating).", "usage");
-        var face = Prop(command, "face") ?? command.Mode;
+        var face = Prop(command, "face") ?? command.Mode ?? SelectedFaceName(document);
         bus.Execute(new MutateEntitiesCommand(ids, "Paint", entity =>
         {
             var beforeCoating = entity.Coating;
@@ -118,10 +118,10 @@ internal static class CadDraftingActions
         if (ids.Count == 0)
             return Fail(CadSessionActionIds.Decal, "Select an entity.", "noSelection");
 
-        var face = Prop(command, "face") ?? command.Mode ?? "";
+        var face = Prop(command, "face") ?? command.Mode ?? SelectedFaceName(document) ?? "";
         var artwork = command.Kind ?? Prop(command, "artwork") ?? "";
         if (string.IsNullOrWhiteSpace(face) || string.IsNullOrWhiteSpace(artwork))
-            return Fail(CadSessionActionIds.Decal, "Decal(face, artwork, u, v, width, height[, order]).", "usage");
+            return Fail(CadSessionActionIds.Decal, "Select a face, then Decal(artwork, u, v, width, height[, order]).", "usage");
 
         var u = PropFloat(command, "u", 0f);
         var v = PropFloat(command, "v", 0f);
@@ -562,6 +562,11 @@ internal static class CadDraftingActions
             return fallback;
         return raw is "1" or "true" or "yes" || (bool.TryParse(raw, out var b) && b);
     }
+
+    private static string? SelectedFaceName(CadDocumentSession document) =>
+        document.SelectedComponent is { Kind: CadComponentKind.Face, FaceName: { Length: > 0 } name }
+            ? name
+            : null;
 
     private static string Sanitize(string name)
     {

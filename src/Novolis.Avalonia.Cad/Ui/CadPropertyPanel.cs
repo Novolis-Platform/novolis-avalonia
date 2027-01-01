@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -112,7 +113,7 @@ public sealed class CadPropertyPanel : UserControl
             _title.IsVisible = false;
             _body.Children.Add(Hint(_workspace switch
             {
-                CadWorkspace.Modeling => "Select an object in the viewport or Objects.",
+                CadWorkspace.Modeling => "Select an object, or switch to Point, Edge, or Face.",
                 CadWorkspace.Preview => "Select geometry, material, light, or camera.",
                 _ => "Select an object in the viewport or Objects.",
             }));
@@ -139,6 +140,7 @@ public sealed class CadPropertyPanel : UserControl
         _title.IsVisible = true;
         _title.Text = entity.Name ?? entity.Kind;
         _body.Children.Add(Hint(entity.Kind + WorkspaceHint(entity, cat)));
+        AddComponentEditors();
         AddNameEditor(selected);
         AddSizeEditors(entity);
         AddPoseEditor(entity);
@@ -160,6 +162,36 @@ public sealed class CadPropertyPanel : UserControl
             Content = details,
         });
         AddWorkingSetInfo(entity);
+    }
+
+    private void AddComponentEditors()
+    {
+        if (_document.SelectedComponents.Count == 0)
+            return;
+        var pick = _document.SelectedComponent!;
+        var title = pick.Kind switch
+        {
+            CadComponentKind.Face => "Face",
+            CadComponentKind.Edge => "Edge",
+            _ => "Point",
+        };
+        _body.Children.Add(Hint($"{title}: {pick.Label}"));
+        if (pick.Kind == CadComponentKind.Face)
+        {
+            _body.Children.Add(Hint($"Normal {pick.Normal.X:0.###}, {pick.Normal.Y:0.###}, {pick.Normal.Z:0.###}"));
+            _body.Children.Add(Hint("Hole, Paint, and Decal use this face."));
+            return;
+        }
+
+        if (pick.Kind == CadComponentKind.Edge)
+        {
+            var length = Vector3.Distance(pick.Point, pick.PointB);
+            _body.Children.Add(Hint($"Length {length:0.###} m"));
+            _body.Children.Add(Hint("Fillet and Chamfer use the selected solid."));
+            return;
+        }
+
+        _body.Children.Add(Hint($"{pick.Point.X:0.###}, {pick.Point.Y:0.###}, {pick.Point.Z:0.###} m"));
     }
 
     private List<CadEntity> SelectedEntities()

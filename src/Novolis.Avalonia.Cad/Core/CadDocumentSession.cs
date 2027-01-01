@@ -39,6 +39,15 @@ public sealed class CadDocumentSession
     /// <summary>Ordered multi-selection (Connect, Bridge). First entry mirrors <see cref="SelectedId"/> when set.</summary>
     public List<Guid> SelectedIds { get; } = [];
 
+    /// <summary>Object, Point, Edge, or Face picking in Draft 3D.</summary>
+    public CadSelectionMode SelectionMode { get; private set; } = CadSelectionMode.Object;
+
+    /// <summary>Picked faces, edges, or points. Empty in Object mode.</summary>
+    public List<CadComponentPick> SelectedComponents { get; } = [];
+
+    public CadComponentPick? SelectedComponent =>
+        SelectedComponents.Count > 0 ? SelectedComponents[^1] : null;
+
     /// <summary>Group row selected in Objects. Members highlight in the viewport.</summary>
     public string? SelectedGroupName { get; private set; }
 
@@ -541,10 +550,56 @@ public sealed class CadDocumentSession
     public void SetSelection(Guid? id, bool additive = false)
     {
         if (!additive)
+        {
             ClearSelectionIds();
+            SelectedComponents.Clear();
+        }
+
         if (id is { } g)
             AddSelectionId(g);
         SelectedId = id;
+
+        NotifySelection();
+    }
+
+    public void SetSelectionMode(CadSelectionMode mode)
+    {
+        if (SelectionMode == mode)
+            return;
+        SelectionMode = mode;
+        SelectedComponents.Clear();
+        NotifySelection();
+    }
+
+    public void SetComponents(IReadOnlyList<CadComponentPick> picks, bool additive = false)
+    {
+        ArgumentNullException.ThrowIfNull(picks);
+        if (!additive)
+        {
+            ClearSelectionIds();
+            SelectedComponents.Clear();
+        }
+
+        foreach (var pick in picks)
+        {
+            var existing = SelectedComponents.FindIndex(candidate => candidate.SameAs(pick));
+            if (additive && existing >= 0)
+            {
+                SelectedComponents.RemoveAt(existing);
+                continue;
+            }
+
+            if (existing < 0)
+                SelectedComponents.Add(pick);
+            AddSelectionId(pick.EntityId);
+        }
+
+        if (SelectedComponents.Count == 0 && !additive)
+            SelectedId = null;
+        else if (SelectedComponents.Count > 0)
+            _selectedId = SelectedComponents[^1].EntityId;
+        else
+            SelectedId = SelectedIds.Count > 0 ? SelectedIds[0] : null;
 
         NotifySelection();
     }
@@ -613,6 +668,7 @@ public sealed class CadDocumentSession
             AddSelectionId(id);
 
         SelectedId = SelectedIds.Count > 0 ? SelectedIds[0] : null;
+        SelectedComponents.Clear();
         NotifySelection();
     }
 
@@ -629,6 +685,7 @@ public sealed class CadDocumentSession
         }
 
         _selectedId = null;
+        SelectedComponents.Clear();
         NotifySelection();
     }
 
@@ -637,6 +694,7 @@ public sealed class CadDocumentSession
         SelectedIds.Clear();
         SelectedGroupIds.Clear();
         SelectedGroupName = null;
+        SelectedComponents.Clear();
         _selectedLookup.Clear();
     }
 

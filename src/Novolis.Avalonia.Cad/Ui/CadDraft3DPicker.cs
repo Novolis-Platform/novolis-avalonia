@@ -1,7 +1,9 @@
 using System.Numerics;
 using Avalonia;
+using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Services;
 using Novolis.Cad.Evaluation;
+using Novolis.Cad.Query;
 using Novolis.Cad.Primitives;
 using Novolis.Cad.SceneBridge;
 using Novolis.Math.Geometry;
@@ -17,6 +19,7 @@ internal sealed class CadDraft3DPicker
     private readonly Dictionary<Guid, CadEntity> _entities = [];
     private readonly Dictionary<Guid, EvaluatedMesh> _meshById = [];
     private readonly Dictionary<Guid, (Vector3 Min, Vector3 Max)> _bounds = [];
+    private readonly Dictionary<Guid, CadMeshFeatureSet> _features = [];
     private CadDocument? _document;
     private bool _dirty = true;
     private float? _clipY;
@@ -75,6 +78,77 @@ internal sealed class CadDraft3DPicker
         return best;
     }
 
+    internal CadComponentPick? HitComponent(
+        CadDocument document,
+        Func<CadEntity, bool> visible,
+        Vector3 eye,
+        Vector3 target,
+        float fieldOfViewDegrees,
+        Size size,
+        Point screen,
+        Matrix4x4 vp,
+        float pickPixels,
+        float? clipY,
+        bool includeVolumes,
+        CadSelectionMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(visible);
+        if (size.Width < 1 || size.Height < 1)
+            return null;
+
+        bool Shown(CadEntity entity) => entity.Visible && visible(entity);
+        EnsureMeshes(document, Shown, clipY, includeVolumes);
+        var ray = BuildRay(eye, target, fieldOfViewDegrees, size, screen);
+        var faceHit = MeshPicker.Pick(_meshes, ray, SceneEditMode.Polygon, maxDistance: 2000f);
+        if (faceHit is not { } hit || !_meshById.TryGetValue(hit.SourceId, out var mesh))
+            return null;
+        if (!_entities.TryGetValue(hit.SourceId, out var solid) || !visible(solid))
+            return null;
+
+        return mode switch
+        {
+            CadSelectionMode.Face => FacePick(document, solid, mesh, hit, ray),
+            CadSelectionMode.Edge => EdgePick(mesh, hit, screen, vp, size, pickPixels),
+            CadSelectionMode.Vertex => PointPick(mesh, hit, screen, vp, size, pickPixels),
+            _ => null,
+        };
+    }
+
+    internal bool TryMesh(Guid id, out EvaluatedMesh mesh) => _meshById.TryGetValue(id, out mesh!);
+
+    internal IReadOnlyList<(Vector3 A, Vector3 B, Vector3 C)> FaceTriangles(CadDocument document, CadComponentPick pick)
+    {
+        if (!_meshById.TryGetValue(pick.EntityId, out var mesh)
+            || !_entities.TryGetValue(pick.EntityId, out var entity))
+            return [];
+
+        var faces = CadLookFaces.List(document, entity);
+        var triangles = new List<(Vector3, Vector3, Vector3)>();
+        for (var t = 0; t + 2 < mesh.Indices.Length; t += 3)
+        {
+            var ia = mesh.Indices[t];
+            var ib = mesh.Indices[t + 1];
+            var ic = mesh.Indices[t + 2];
+            var a = CadMeshFeatureTopology.World(mesh, ia);
+            var b = CadMeshFeatureTopology.World(mesh, ib);
+            var c = CadMeshFeatureTopology.World(mesh, ic);
+            var normal = CadMeshFeatureTopology.TriangleNormal(mesh, ia, ib, ic);
+            var center = (a + b + c) / 3f;
+            var matched = CadLookFaces.Match(faces, center, normal);
+            if (matched is null)
+                continue;
+            if (!string.IsNullOrWhiteSpace(pick.FaceName)
+                && !string.Equals(matched.Value.Name, pick.FaceName, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (string.IsNullOrWhiteSpace(pick.FaceName) && t / 3 != pick.Index)
+                continue;
+            triangles.Add((a, b, c));
+        }
+
+        return triangles;
+    }
+
     internal void Invalidate()
     {
         _dirty = true;
@@ -110,6 +184,7 @@ internal sealed class CadDraft3DPicker
         _entities.Clear();
         _meshById.Clear();
         _bounds.Clear();
+        _features.Clear();
         _document = document;
         _dirty = false;
         _visibilityStamp = visibilityStamp;
@@ -149,6 +224,181 @@ internal sealed class CadDraft3DPicker
             _bounds[entity.Id] = (evaluated.Bounds.Min, evaluated.Bounds.Max);
             _meshes.Add(evaluated);
         }
+    }
+
+    private CadComponentPick FacePick(
+        CadDocument document,
+        CadEntity solid,
+        EvaluatedMesh mesh,
+        MeshPickHit hit,
+        Novolis.Modeling.Ray ray)
+    {
+        var triangle = hit.Index * 3;
+        var ia = mesh.Indices[triangle];
+        var ib = mesh.Indices[triangle + 1];
+        var ic = mesh.Indices[triangle + 2];
+        var normal = CadMeshFeatureTopology.TriangleNormal(mesh, ia, ib, ic);
+        var point = ray.Position + ray.Direction * hit.Distance;
+        var face = CadLookFaces.Match(CadLookFaces.List(document, solid), point, normal);
+        return new CadComponentPick
+        {
+            EntityId = solid.Id,
+            Kind = CadComponentKind.Face,
+            FaceName = face?.Name,
+            Index = hit.Index,
+            Point = point,
+            Normal = face?.Normal ?? normal,
+        };
+    }
+
+    private CadComponentPick? EdgePick(
+        EvaluatedMesh mesh,
+        MeshPickHit faceHit,
+        Point screen,
+        Matrix4x4 vp,
+        Size size,
+        float pickPixels)
+    {
+        var features = Features(mesh);
+        CadMeshFeatureEdge? best = null;
+        var bestDist = pickPixels;
+        foreach (var edge in features.Edges)
+        {
+            var dist = CadDraft3DProjection.ScreenDistSegment(screen, vp, size, edge.PointA, edge.PointB);
+            if (dist >= bestDist)
+                continue;
+            bestDist = dist;
+            best = edge;
+        }
+
+        if (best is not { } chosen)
+            return TriangleEdgeFallback(mesh, faceHit, screen, vp, size, pickPixels);
+
+        return new CadComponentPick
+        {
+            EntityId = mesh.SourceId,
+            Kind = CadComponentKind.Edge,
+            Index = chosen.A,
+            IndexB = chosen.B,
+            Point = chosen.PointA,
+            PointB = chosen.PointB,
+        };
+    }
+
+    private CadComponentPick? PointPick(
+        EvaluatedMesh mesh,
+        MeshPickHit faceHit,
+        Point screen,
+        Matrix4x4 vp,
+        Size size,
+        float pickPixels)
+    {
+        var features = Features(mesh);
+        CadMeshFeatureVertex? best = null;
+        var bestDist = pickPixels;
+        foreach (var vertex in features.Vertices)
+        {
+            if (!CadDraft3DProjection.TryProject(vp, size, vertex.Point, out var projected))
+                continue;
+            var dist = (float)Point.Distance(screen, projected);
+            if (dist >= bestDist)
+                continue;
+            bestDist = dist;
+            best = vertex;
+        }
+
+        if (best is not { } chosen)
+            return TrianglePointFallback(mesh, faceHit, screen, vp, size, pickPixels);
+
+        return new CadComponentPick
+        {
+            EntityId = mesh.SourceId,
+            Kind = CadComponentKind.Vertex,
+            Index = chosen.Index,
+            Point = chosen.Point,
+        };
+    }
+
+    private CadComponentPick? TriangleEdgeFallback(
+        EvaluatedMesh mesh,
+        MeshPickHit faceHit,
+        Point screen,
+        Matrix4x4 vp,
+        Size size,
+        float pickPixels)
+    {
+        var triangle = faceHit.Index * 3;
+        var ids = new[] { mesh.Indices[triangle], mesh.Indices[triangle + 1], mesh.Indices[triangle + 2] };
+        CadMeshFeatureEdge? best = null;
+        var bestDist = pickPixels;
+        for (var i = 0; i < 3; i++)
+        {
+            var a = ids[i];
+            var b = ids[(i + 1) % 3];
+            var pa = CadMeshFeatureTopology.World(mesh, a);
+            var pb = CadMeshFeatureTopology.World(mesh, b);
+            var dist = CadDraft3DProjection.ScreenDistSegment(screen, vp, size, pa, pb);
+            if (dist >= bestDist)
+                continue;
+            bestDist = dist;
+            best = new CadMeshFeatureEdge(a, b, pa, pb);
+        }
+
+        if (best is not { } chosen)
+            return null;
+        return new CadComponentPick
+        {
+            EntityId = mesh.SourceId,
+            Kind = CadComponentKind.Edge,
+            Index = chosen.A,
+            IndexB = chosen.B,
+            Point = chosen.PointA,
+            PointB = chosen.PointB,
+        };
+    }
+
+    private CadComponentPick? TrianglePointFallback(
+        EvaluatedMesh mesh,
+        MeshPickHit faceHit,
+        Point screen,
+        Matrix4x4 vp,
+        Size size,
+        float pickPixels)
+    {
+        var triangle = faceHit.Index * 3;
+        CadMeshFeatureVertex? best = null;
+        var bestDist = pickPixels;
+        for (var i = 0; i < 3; i++)
+        {
+            var index = mesh.Indices[triangle + i];
+            var point = CadMeshFeatureTopology.World(mesh, index);
+            if (!CadDraft3DProjection.TryProject(vp, size, point, out var projected))
+                continue;
+            var dist = (float)Point.Distance(screen, projected);
+            if (dist >= bestDist)
+                continue;
+            bestDist = dist;
+            best = new CadMeshFeatureVertex(index, point);
+        }
+
+        if (best is not { } chosen)
+            return null;
+        return new CadComponentPick
+        {
+            EntityId = mesh.SourceId,
+            Kind = CadComponentKind.Vertex,
+            Index = chosen.Index,
+            Point = chosen.Point,
+        };
+    }
+
+    private CadMeshFeatureSet Features(EvaluatedMesh mesh)
+    {
+        if (_features.TryGetValue(mesh.SourceId, out var cached))
+            return cached;
+        var built = CadMeshFeatureTopology.Build(mesh);
+        _features[mesh.SourceId] = built;
+        return built;
     }
 
     private float EdgeOrCurveDistance(
