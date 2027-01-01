@@ -471,7 +471,7 @@ public sealed class CadDocumentSession
         if (seeds.Length == 0)
             throw new InvalidOperationException("Select the objects to isolate as a file.");
 
-        var ids = CadWorkFrame.Expand(Document, seeds, related: true);
+        var ids = CadAssembly.IncludePlacementMembers(Document, CadWorkFrame.Expand(Document, seeds, related: true));
         if (ids.Any(entityId => CadInsertDisplay.IsMember(Document, entityId)))
             throw new InvalidOperationException("Open the referenced file to edit referenced objects.");
 
@@ -492,6 +492,7 @@ public sealed class CadDocumentSession
         CadDocumentFile.Save(unit, unitPath);
 
         Document.Entities.RemoveAll(entity => ids.Contains(entity.Id));
+        CadAssembly.DropPlacementsTouching(Document, ids);
         var insert = CadInsertDisplay.Place(
             Document,
             DocumentPath,
