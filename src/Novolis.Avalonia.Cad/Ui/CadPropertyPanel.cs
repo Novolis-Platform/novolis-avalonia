@@ -180,6 +180,7 @@ public sealed class CadPropertyPanel : UserControl
         {
             _body.Children.Add(Hint($"Normal {pick.Normal.X:0.###}, {pick.Normal.Y:0.###}, {pick.Normal.Z:0.###}"));
             _body.Children.Add(Hint("Hole, Paint, and Decal use this face."));
+            _body.Children.Add(Hint("Move, Rotate, and Scale edit this face."));
             return;
         }
 
@@ -187,11 +188,12 @@ public sealed class CadPropertyPanel : UserControl
         {
             var length = Vector3.Distance(pick.Point, pick.PointB);
             _body.Children.Add(Hint($"Length {length:0.###} m"));
-            _body.Children.Add(Hint("Fillet and Chamfer use the selected solid."));
+            _body.Children.Add(Hint("Move, Rotate, and Scale edit this edge."));
             return;
         }
 
         _body.Children.Add(Hint($"{pick.Point.X:0.###}, {pick.Point.Y:0.###}, {pick.Point.Z:0.###} m"));
+        _body.Children.Add(Hint("Move, Rotate, and Scale edit this point."));
     }
 
     private List<CadEntity> SelectedEntities()

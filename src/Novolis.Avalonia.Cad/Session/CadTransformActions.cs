@@ -32,11 +32,26 @@ internal static class CadTransformActions
 
     public static CadCommandResultDto Rotate(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
+        var degrees = PropFloat(command, "degrees", PropFloat(command, "arg0", 90f));
+        var yaw = degrees * (MathF.PI / 180f);
+        if (CadComponentEdit.IsComponentMode(document.SelectionMode))
+        {
+            if (!CadComponentEdit.TryPivot(document, out var componentPivot))
+                return Fail(CadSessionActionIds.Rotate, "Select a point, edge, or face to rotate.", "noSelection");
+            var componentOrigin = command.Center is { Length: >= 3 } ? CadVec.To(command.Center) : componentPivot;
+            if (!CadComponentEdit.TryCommit(
+                    bus,
+                    document,
+                    "Rotate",
+                    state => CadComponentEdit.RotateY(document.Document, state, componentOrigin, yaw),
+                    out var error))
+                return Fail(CadSessionActionIds.Rotate, error, "noSelection");
+            return Ok(CadSessionActionIds.Rotate, $"Rotated {degrees.ToString("0.###", CultureInfo.InvariantCulture)}°.");
+        }
+
         var roots = SelectedRoots(document, command);
         if (roots.Count == 0)
             return Fail(CadSessionActionIds.Rotate, "Select objects to rotate.", "noSelection");
-        var degrees = PropFloat(command, "degrees", PropFloat(command, "arg0", 90f));
-        var yaw = degrees * (MathF.PI / 180f);
         var ids = GraphIds(document.Document, roots);
         var live = ids.Select(id => document.Document.Entities.First(e => e.Id == id)).ToList();
         var before = live.Select(CadReplaceEntitiesCommand.Clone).ToList();
@@ -54,12 +69,27 @@ internal static class CadTransformActions
 
     public static CadCommandResultDto Scale(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
-        var roots = SelectedRoots(document, command);
-        if (roots.Count == 0)
-            return Fail(CadSessionActionIds.Scale, "Select objects to scale.", "noSelection");
         var factor = PropFloat(command, "factor", PropFloat(command, "arg0", 0f));
         if (factor <= 1e-5f)
             return Fail(CadSessionActionIds.Scale, "Scale factor must be greater than zero.", "badArgs");
+        if (CadComponentEdit.IsComponentMode(document.SelectionMode))
+        {
+            if (!CadComponentEdit.TryPivot(document, out var componentPivot))
+                return Fail(CadSessionActionIds.Scale, "Select a point, edge, or face to scale.", "noSelection");
+            var componentOrigin = command.Center is { Length: >= 3 } ? CadVec.To(command.Center) : componentPivot;
+            if (!CadComponentEdit.TryCommit(
+                    bus,
+                    document,
+                    "Scale",
+                    state => CadComponentEdit.Scale(document.Document, state, componentOrigin, factor),
+                    out var error))
+                return Fail(CadSessionActionIds.Scale, error, "noSelection");
+            return Ok(CadSessionActionIds.Scale, $"Scaled by {factor.ToString("0.###", CultureInfo.InvariantCulture)}.");
+        }
+
+        var roots = SelectedRoots(document, command);
+        if (roots.Count == 0)
+            return Fail(CadSessionActionIds.Scale, "Select objects to scale.", "noSelection");
         var ids = GraphIds(document.Document, roots);
         var live = ids.Select(id => document.Document.Entities.First(e => e.Id == id)).ToList();
         var before = live.Select(CadReplaceEntitiesCommand.Clone).ToList();

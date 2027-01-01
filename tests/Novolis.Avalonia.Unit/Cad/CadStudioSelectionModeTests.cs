@@ -74,6 +74,110 @@ public sealed class CadStudioSelectionModeTests
     }
 
     [Test]
+    public async Task Move_InPointMode_MovesTheSelectedCorner()
+    {
+        var root = NewRoot();
+        try
+        {
+            var (doc, cad) = OpenSession(root);
+            var box = AddBox(doc, "Crate");
+            doc.SetSelectionMode(CadSelectionMode.Vertex);
+            doc.SetComponents(
+            [
+                new CadComponentPick
+                {
+                    EntityId = box.Id,
+                    Kind = CadComponentKind.Vertex,
+                    Index = 5,
+                    Point = new Vector3(0.4f, 0f, 0.4f),
+                },
+            ]);
+
+            var result = cad.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Move,
+                Prompt = "0.1, 0, 0",
+            });
+            await Assert.That(result.Ok).IsTrue().Because(result.Message);
+            var edited = doc.Document.Entities.Single(entity => entity.Id == box.Id);
+            await Assert.That(edited.Kind).IsEqualTo("mesh");
+            await Assert.That(edited.MeshVertices![5][0]).IsEqualTo(0.5f);
+            await Assert.That(edited.MeshVertices[0][0]).IsEqualTo(-0.4f);
+            await Assert.That(doc.SelectedComponent!.Point.X).IsEqualTo(0.5f);
+            await Assert.That(doc.SelectedComponent.Point.Y).IsEqualTo(0f);
+            await Assert.That(doc.SelectedComponent.Point.Z).IsEqualTo(0.4f);
+
+            cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.Undo });
+            var restored = doc.Document.Entities.Single(entity => entity.Id == box.Id);
+            await Assert.That(restored.Kind).IsEqualTo("box");
+            await Assert.That(restored.Center![0]).IsEqualTo(0f);
+        }
+        finally { TryDelete(root); }
+    }
+
+    [Test]
+    public async Task Move_InFaceMode_MovesTheSelectedFace()
+    {
+        var root = NewRoot();
+        try
+        {
+            var (doc, cad) = OpenSession(root);
+            var box = AddBox(doc, "Crate");
+            doc.SetSelectionMode(CadSelectionMode.Face);
+            doc.SetComponents(
+            [
+                new CadComponentPick
+                {
+                    EntityId = box.Id,
+                    Kind = CadComponentKind.Face,
+                    FaceName = "right",
+                    Index = 10,
+                    Point = new Vector3(0.4f, 0.5f, 0f),
+                    Normal = Vector3.UnitX,
+                },
+            ]);
+
+            var result = cad.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Move,
+                Properties = new Dictionary<string, string>
+                {
+                    ["dx"] = "0.2",
+                    ["dy"] = "0",
+                    ["dz"] = "0",
+                },
+            });
+            await Assert.That(result.Ok).IsTrue().Because(result.Message);
+            var edited = doc.Document.Entities.Single(entity => entity.Id == box.Id);
+            await Assert.That(edited.MeshVertices![1][0]).IsEqualTo(0.6f);
+            await Assert.That(edited.MeshVertices[5][0]).IsEqualTo(0.6f);
+            await Assert.That(edited.MeshVertices[0][0]).IsEqualTo(-0.4f);
+        }
+        finally { TryDelete(root); }
+    }
+
+    [Test]
+    public async Task Move_InObjectMode_StillMovesTheSolid()
+    {
+        var root = NewRoot();
+        try
+        {
+            var (doc, cad) = OpenSession(root);
+            var box = AddBox(doc, "Crate");
+            doc.SetSelection(box.Id);
+            var result = cad.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Move,
+                Prompt = "1, 0, 0",
+            });
+            await Assert.That(result.Ok).IsTrue().Because(result.Message);
+            await Assert.That(box.Kind).IsEqualTo("box");
+            await Assert.That(box.Center![0]).IsEqualTo(1f);
+        }
+        finally { TryDelete(root); }
+    }
+
+    [Test]
     public async Task FeatureTopology_KeepsBoxCreasesAndDropsDiagonals()
     {
         var mesh = new EvaluatedMesh

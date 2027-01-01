@@ -11,12 +11,26 @@ internal static class CadMoveAlignActions
 {
     public static CadCommandResultDto Move(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
+        if (!TryDelta(command, out var dx, out var dy, out var dz))
+            return Fail(CadSessionActionIds.Move, "Enter a distance as dx,dy,dz in meters.", "badDistance");
+
+        if (CadComponentEdit.IsComponentMode(document.SelectionMode))
+        {
+            if (!CadComponentEdit.HasSelection(document))
+                return Fail(CadSessionActionIds.Move, "Select a point, edge, or face to move.", "noSelection");
+            if (!CadComponentEdit.TryCommit(
+                    bus,
+                    document,
+                    "Move",
+                    state => CadComponentEdit.Translate(document.Document, state, new Vector3(dx, dy, dz)),
+                    out var error))
+                return Fail(CadSessionActionIds.Move, error, "noSelection");
+            return Ok(CadSessionActionIds.Move, $"Moved {dx:0.###}, {dy:0.###}, {dz:0.###} m.");
+        }
+
         var roots = MovableRoots(document, command);
         if (roots.Count == 0)
             return Fail(CadSessionActionIds.Move, "Select unlocked objects to move.", "noSelection");
-
-        if (!TryDelta(command, out var dx, out var dy, out var dz))
-            return Fail(CadSessionActionIds.Move, "Enter a distance as dx,dy,dz in meters.", "badDistance");
 
         bus.Execute(new MoveEntitiesCommand(ExpandMoveIds(document, roots), dx, dy, dz));
         return Ok(CadSessionActionIds.Move, $"Moved {dx:0.###}, {dy:0.###}, {dz:0.###} m.");
@@ -25,7 +39,7 @@ internal static class CadMoveAlignActions
     public static CadCommandResultDto Align(CadCommandBus bus, CadDocumentSession document, CadCommandDto command)
     {
         var roots = MovableRoots(document, command);
-        if (roots.Count == 0)
+        if (roots.Count == 0 && !CadComponentEdit.HasSelection(document))
             return Fail(CadSessionActionIds.Align, "Select unlocked objects to align.", "noSelection");
 
         Vector3 destination;
@@ -49,13 +63,28 @@ internal static class CadMoveAlignActions
             return Fail(CadSessionActionIds.Align, "Enter a destination as x,y,z, or select a destination object.", "badTarget");
         }
 
+        if (CadComponentEdit.IsComponentMode(document.SelectionMode))
+        {
+            if (!CadComponentEdit.TryPivot(document, out var source))
+                return Fail(CadSessionActionIds.Align, "Select a point, edge, or face to align.", "noSelection");
+            var delta = destination - source;
+            if (!CadComponentEdit.TryCommit(
+                    bus,
+                    document,
+                    "Align",
+                    state => CadComponentEdit.Translate(document.Document, state, delta),
+                    out var error))
+                return Fail(CadSessionActionIds.Align, error, "noSelection");
+            return Ok(CadSessionActionIds.Align, $"Aligned to {destination.X:0.###}, {destination.Y:0.###}, {destination.Z:0.###}.");
+        }
+
         var moving = roots.Select(id => document.Document.Entities.First(entity => entity.Id == id)).ToList();
-        if (!TryCentroid(moving, out var source))
+        if (!TryCentroid(moving, out var sourceCentroid))
             return Fail(CadSessionActionIds.Align, "The selection has no measurable point.", "badSelection");
 
-        var dx = destination.X - source.X;
-        var dy = destination.Y - source.Y;
-        var dz = destination.Z - source.Z;
+        var dx = destination.X - sourceCentroid.X;
+        var dy = destination.Y - sourceCentroid.Y;
+        var dz = destination.Z - sourceCentroid.Z;
         bus.Execute(new MoveEntitiesCommand(ExpandMoveIds(document, roots), dx, dy, dz));
         return Ok(CadSessionActionIds.Align, $"Aligned to {destination.X:0.###}, {destination.Y:0.###}, {destination.Z:0.###}.");
     }

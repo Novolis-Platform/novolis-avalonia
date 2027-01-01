@@ -65,6 +65,8 @@ public sealed class CadDraft3DViewport : Panel
     private CadMoveAxis _hoverAxis;
     private CadMoveAxis _moveAxis;
     private readonly List<Guid> _moveRootIds = [];
+    private bool _movingComponents;
+    private CadComponentEditState? _componentEdit;
     private readonly HashSet<Guid> _findingIds = [];
     private readonly CadDraft3DShadePainter _shade = new();
     private readonly CadDraft3DPicker _picker = new();
@@ -748,6 +750,33 @@ public sealed class CadDraft3DViewport : Panel
     {
         var eye = _orbit.BuildEyePosition();
         var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
+        if (IsComponentMode())
+        {
+            if (CadComponentEdit.HasSelection(_session) && TrySelectionOrigin(out var componentOrigin))
+            {
+                var componentAxis = CadMoveGizmo.Hit3D(p, vp, ActiveViewSize, componentOrigin, ProjectOrNull);
+                if (componentAxis != CadMoveAxis.None)
+                {
+                    BeginMoveSelection(e, p, componentAxis);
+                    return;
+                }
+            }
+
+            var component = HitComponent(p, vp);
+            if (component is not null)
+            {
+                _session.SetComponents(
+                    [component],
+                    additive: e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                BeginMoveSelection(e, p, CadMoveAxis.None);
+                return;
+            }
+
+            RefreshView();
+            e.Handled = true;
+            return;
+        }
+
         if (TrySelectionOrigin(out var origin))
         {
             var axis = CadMoveGizmo.Hit3D(p, vp, ActiveViewSize, origin, ProjectOrNull);
@@ -776,7 +805,22 @@ public sealed class CadDraft3DViewport : Panel
         _moveAxis = axis;
         _moveApplied = Vector3.Zero;
         _moveRootIds.Clear();
-        _moveRootIds.AddRange(_session.SelectedIds);
+        _movingComponents = false;
+        _componentEdit = null;
+        if (IsComponentMode())
+        {
+            if (!CadComponentEdit.TryBegin(_session, out var state, out _))
+            {
+                _moving = false;
+                e.Handled = true;
+                return;
+            }
+
+            _movingComponents = true;
+            _componentEdit = state;
+        }
+        else
+            _moveRootIds.AddRange(_session.SelectedIds);
         _movePointerStart = p;
         _lastPointer = p;
         TryHitElevation(p, out _moveStartHit);
@@ -910,6 +954,8 @@ public sealed class CadDraft3DViewport : Panel
         _moveAxis = CadMoveAxis.None;
         _moveApplied = Vector3.Zero;
         _moveRootIds.Clear();
+        _movingComponents = false;
+        _componentEdit = null;
         _activeGrip = null;
         _gripEntity = null;
         e.Pointer.Capture(null);
@@ -1357,6 +1403,29 @@ public sealed class CadDraft3DViewport : Panel
 
     private void FinishMove()
     {
+        if (_movingComponents && _componentEdit is { } edit)
+        {
+            var after = CadComponentEdit.Capture(_session.Document, edit);
+            var afterPicks = edit.Picks.ToList();
+            CadComponentEdit.Restore(_session.Document, edit.Before);
+            if (_moveApplied != Vector3.Zero)
+            {
+                _bus.Execute(new CadMoveComponentsCommand(
+                    "Move",
+                    edit.Before,
+                    after,
+                    edit.BeforePicks,
+                    afterPicks));
+            }
+            else
+            {
+                _session.SetComponents(edit.BeforePicks);
+                _session.Notify();
+            }
+
+            return;
+        }
+
         if (_moveRootIds.Count == 0 || _moveApplied == Vector3.Zero)
             return;
         CadQuery.TranslateGraphs(_session.Document, _moveRootIds, -_moveApplied.X, -_moveApplied.Y, -_moveApplied.Z);
@@ -1368,6 +1437,15 @@ public sealed class CadDraft3DViewport : Panel
         var step = wanted - _moveApplied;
         if (step == Vector3.Zero)
             return;
+        if (_movingComponents && _componentEdit is { } edit)
+        {
+            CadComponentEdit.Translate(_session.Document, edit, step);
+            _session.SetComponents(edit.Picks);
+            _moveApplied = wanted;
+            _session.Notify();
+            return;
+        }
+
         CadQuery.TranslateGraphs(_session.Document, _moveRootIds, step.X, step.Y, step.Z);
         _moveApplied = wanted;
         _session.Notify();
@@ -1375,6 +1453,9 @@ public sealed class CadDraft3DViewport : Panel
 
     private bool TrySelectionOrigin(out Vector3 origin)
     {
+        if (CadComponentEdit.TryPivot(_session, out origin))
+            return true;
+
         origin = default;
         var any = false;
         var min = Vector3.Zero;
