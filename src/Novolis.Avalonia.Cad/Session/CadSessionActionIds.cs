@@ -34,6 +34,11 @@ public static class CadSessionActionIds
     public const string Connect = "connect";
     public const string Split = "split";
     public const string Group = "group";
+    public const string Ungroup = "ungroup";
+    public const string Reparent = "reparent";
+    public const string Reorder = "reorder";
+    public const string MoveOut = "moveout";
+    public const string SelectChildren = "selectchildren";
     public const string MeshFromSolid = "meshfromsolid";
     public const string Weld = "weld";
     public const string Optimize = "optimize";

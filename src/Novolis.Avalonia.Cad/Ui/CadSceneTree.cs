@@ -67,15 +67,38 @@ public sealed class CadSceneTree : UserControl
     private HashSet<Guid>? _allowed;
     private bool _expandMatches;
     private readonly DispatcherTimer _filterDelay = new() { Interval = TimeSpan.FromMilliseconds(160) };
+    private readonly StackPanel _axes;
+    private readonly Button _filtersToggle = Tool("Filters", "cad.studio.sceneTree.filters");
+    private readonly Button _groupBtn = Tool("Group", "cad.studio.sceneTree.group");
+    private readonly Button _ungroupBtn = Tool("Ungroup", "cad.studio.sceneTree.ungroup");
+    private readonly Button _outBtn = Tool("Out", "cad.studio.sceneTree.out");
+    private readonly Button _upBtn = Tool("Up", "cad.studio.sceneTree.up");
+    private readonly Button _downBtn = Tool("Down", "cad.studio.sceneTree.down");
+    private readonly Button _branchBtn = Tool("Branch", "cad.studio.sceneTree.branch");
+    private readonly Button _branchUp = Tool("↑", "cad.studio.sceneTree.branchUp");
+    private readonly TextBlock _branchPath = new()
+    {
+        FontSize = 11,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(4, 0, 4, 0),
+        Name = "cad.studio.sceneTree.branchPath",
+    };
+    private readonly DockPanel _branchBar = new() { IsVisible = false, Margin = new Thickness(2, 0, 2, 2) };
+    private Guid? _branchId;
+    private Guid? _dragId;
+    private PointerPressedEventArgs? _press;
+    private Point _pressPoint;
+    private TreeViewItem? _dropItem;
     private const int ChildPageSize = 64;
 
     public CadSceneTree(CadDocumentSession session)
     {
         _session = session;
-        var axes = new StackPanel
+        _axes = new StackPanel
         {
             Spacing = 2,
             Margin = new Thickness(4, 0, 4, 4),
+            IsVisible = false,
             Children =
             {
                 AxisRow("Space", _spaceFilter),
@@ -83,7 +106,15 @@ public sealed class CadSceneTree : UserControl
                 AxisRow("Tag", _tagFilter),
             },
         };
-        var top = new StackPanel { Children = { _filter, _spaceHit, axes } };
+        var tools = new WrapPanel
+        {
+            Margin = new Thickness(2, 0, 2, 2),
+            Children = { _filtersToggle, _groupBtn, _ungroupBtn, _outBtn, _upBtn, _downBtn, _branchBtn },
+        };
+        DockPanel.SetDock(_branchUp, Dock.Left);
+        _branchBar.Children.Add(_branchUp);
+        _branchBar.Children.Add(_branchPath);
+        var top = new StackPanel { Children = { _filter, _spaceHit, tools, _branchBar, _axes } };
         var layout = new DockPanel();
         DockPanel.SetDock(top, Dock.Top);
         layout.Children.Add(top);
@@ -96,6 +127,17 @@ public sealed class CadSceneTree : UserControl
         _tree.MinHeight = 160;
         _tree.HorizontalAlignment = HorizontalAlignment.Stretch;
         _tree.VerticalAlignment = VerticalAlignment.Stretch;
+        DragDrop.SetAllowDrop(_tree, true);
+        _tree.AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        _tree.AddHandler(DragDrop.DropEvent, OnDrop);
+        _filtersToggle.Click += (_, _) => _axes.IsVisible = !_axes.IsVisible;
+        _groupBtn.Click += (_, _) => Run(CadSessionActionIds.Group);
+        _ungroupBtn.Click += (_, _) => Run(CadSessionActionIds.Ungroup);
+        _outBtn.Click += (_, _) => Run(CadSessionActionIds.MoveOut);
+        _upBtn.Click += (_, _) => MoveSibling(before: true);
+        _downBtn.Click += (_, _) => MoveSibling(before: false);
+        _branchBtn.Click += (_, _) => ShowBranch();
+        _branchUp.Click += (_, _) => LeaveBranch();
         _filterDelay.Tick += (_, _) =>
         {
             _filterDelay.Stop();
@@ -180,7 +222,9 @@ public sealed class CadSceneTree : UserControl
             _shown.Clear();
             _depth.Clear();
             _roots.Clear();
-            if (ToItem(_model, depth: 0) is { } root)
+            var view = BranchRoot(_model);
+            UpdateBranchBar(view);
+            if (ToItem(view, depth: 0) is { } root)
             {
                 root.IsExpanded = true;
                 _roots.Add(root);
@@ -225,6 +269,7 @@ public sealed class CadSceneTree : UserControl
         hash.Add(layer);
         hash.Add(tag);
         hash.Add(_workspace);
+        hash.Add(_branchId);
         hash.Add(document.Entities.Count);
         foreach (var entity in document.Entities)
         {
@@ -233,6 +278,7 @@ public sealed class CadSceneTree : UserControl
             hash.Add(entity.Kind);
             hash.Add(entity.Visible);
             hash.Add(CadEntityOwnership.ParentOf(entity));
+            hash.Add(entity.Order);
         }
 
         foreach (var id in CadConsumedOperands.Collect(document).OrderBy(id => id))
@@ -395,6 +441,13 @@ public sealed class CadSceneTree : UserControl
         };
         _depth[item] = depth;
         item.ContextRequested += (_, _) => item.ContextMenu ??= BuildContextMenu(node);
+        DragDrop.SetAllowDrop(item, true);
+        if (entity is not null)
+        {
+            item.PointerPressed += (_, e) => OnRowPointerPressed(item, entity.Id, e);
+            item.PointerMoved += async (_, e) => await OnRowPointerMoved(item, entity.Id, e);
+        }
+
         if (MatchingChildren(node).Count > 0)
         {
             item.Items.Add(Placeholder());
@@ -684,6 +737,31 @@ public sealed class CadSceneTree : UserControl
             SelectNode(node, members: node.EntityId is not null);
             SessionService?.Execute(new CadCommandDto { ActionId = CadSessionActionIds.FrameSelection });
         }));
+        menu.Items.Add(Menu("Select children", () =>
+        {
+            SelectNode(node, members: false);
+            Run(CadSessionActionIds.SelectChildren);
+        }));
+        menu.Items.Add(Menu("Show this branch", () =>
+        {
+            SelectNode(node, members: false);
+            ShowBranch();
+        }));
+        menu.Items.Add(Menu("Group", () =>
+        {
+            SelectNode(node, members: node.EntityId is null);
+            Run(CadSessionActionIds.Group);
+        }));
+        menu.Items.Add(Menu("Ungroup", () =>
+        {
+            SelectNode(node, members: false);
+            Run(CadSessionActionIds.Ungroup);
+        }));
+        menu.Items.Add(Menu("Move out", () =>
+        {
+            SelectNode(node, members: false);
+            Run(CadSessionActionIds.MoveOut);
+        }));
         menu.Items.Add(Menu(NodeVisible(node) ? "Hide" : "Show", () => ToggleVisible(node)));
         menu.Items.Add(Menu("Render selection", () =>
         {
@@ -960,5 +1038,242 @@ public sealed class CadSceneTree : UserControl
         if (string.IsNullOrWhiteSpace(value) || string.Equals(value, allLabel, StringComparison.OrdinalIgnoreCase))
             return null;
         return value;
+    }
+
+    private static Button Tool(string label, string name) => new()
+    {
+        Content = label,
+        FontSize = 11,
+        MinHeight = 22,
+        Padding = new Thickness(6, 1),
+        Margin = new Thickness(1),
+        Name = name,
+    };
+
+    private void Run(string actionId) =>
+        SessionService?.Execute(new CadCommandDto { ActionId = actionId });
+
+    private void MoveSibling(bool before)
+    {
+        if (_session.SelectedId is not { } id)
+            return;
+        var entity = _session.Document.Entities.FirstOrDefault(candidate => candidate.Id == id);
+        if (entity is null)
+            return;
+        var siblings = CadHierarchyEdit.Siblings(_session.Document, CadEntityOwnership.ParentOf(entity));
+        var index = siblings.ToList().FindIndex(candidate => candidate.Id == id);
+        if (index < 0)
+            return;
+        if (before)
+        {
+            if (index == 0)
+                return;
+            SessionService?.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Reorder,
+                MemberIds = [id],
+                TargetId = siblings[index - 1].Id,
+                Mode = "before",
+            });
+            return;
+        }
+
+        if (index + 1 >= siblings.Count)
+            return;
+        SessionService?.Execute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Reorder,
+            MemberIds = [id],
+            TargetId = siblings[index + 1].Id,
+            Mode = "after",
+        });
+    }
+
+    private void ShowBranch()
+    {
+        if (_session.SelectedId is not { } id)
+            return;
+        _branchId = id;
+        _structureKey = null;
+        Refresh();
+    }
+
+    private void LeaveBranch()
+    {
+        if (_branchId is not { } id)
+            return;
+        var entity = _session.Document.Entities.FirstOrDefault(candidate => candidate.Id == id);
+        _branchId = entity is null ? null : CadEntityOwnership.ParentOf(entity);
+        _structureKey = null;
+        Refresh();
+    }
+
+    private CadHierarchyNode BranchRoot(CadHierarchyNode model)
+    {
+        if (_branchId is not { } id)
+            return model;
+        return FindNode(model, id) ?? model;
+    }
+
+    private void UpdateBranchBar(CadHierarchyNode view)
+    {
+        _branchBar.IsVisible = _branchId is not null;
+        _branchPath.Text = _branchId is null ? "" : DisplayName(view);
+    }
+
+    private static CadHierarchyNode? FindNode(CadHierarchyNode node, Guid id)
+    {
+        if (node.EntityId == id)
+            return node;
+        foreach (var child in node.Children)
+        {
+            if (FindNode(child, id) is { } match)
+                return match;
+        }
+
+        return null;
+    }
+
+    private void OnRowPointerPressed(TreeViewItem item, Guid id, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(item).Properties.IsLeftButtonPressed)
+            return;
+        _dragId = id;
+        _press = e;
+        _pressPoint = e.GetPosition(item);
+    }
+
+    private async Task OnRowPointerMoved(TreeViewItem item, Guid id, PointerEventArgs e)
+    {
+        if (_dragId != id || _press is null || !e.GetCurrentPoint(item).Properties.IsLeftButtonPressed)
+            return;
+        var point = e.GetPosition(item);
+        if (System.Math.Abs(point.X - _pressPoint.X) < 4 && System.Math.Abs(point.Y - _pressPoint.Y) < 4)
+            return;
+        var data = new DataTransfer();
+        data.Add(DataTransferItem.CreateText(id.ToString()));
+        var press = _press;
+        _press = null;
+        await DragDrop.DoDragDropAsync(press, data, DragDropEffects.Move);
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = _dragId is null ? DragDropEffects.None : DragDropEffects.Move;
+        HighlightDrop(FindDropItem(e.Source as Control), e);
+        e.Handled = true;
+    }
+
+    private void OnDrop(object? sender, DragEventArgs e)
+    {
+        ClearDropHighlight();
+        var source = _dragId;
+        if (source is null && e.DataTransfer.TryGetText() is { } text && Guid.TryParse(text, out var parsed))
+            source = parsed;
+        _dragId = null;
+        if (source is not { } moving)
+            return;
+
+        var targetItem = FindDropItem(e.Source as Control);
+        var target = targetItem?.Tag as CadHierarchyNode;
+        var ids = _session.SelectedIds.Contains(moving) && _session.SelectedIds.Count > 1
+            ? _session.SelectedIds.ToArray()
+            : [moving];
+        if (target is null || target.Kind is "document" || target.EntityId is null)
+        {
+            SessionService?.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Reparent,
+                MemberIds = ids,
+                Mode = "root",
+            });
+            e.Handled = true;
+            return;
+        }
+
+        if (target.EntityId == moving)
+            return;
+
+        var mode = DropMode(targetItem!, e);
+        if (mode == "child")
+        {
+            SessionService?.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Reparent,
+                MemberIds = ids,
+                TargetId = target.EntityId,
+            });
+        }
+        else
+        {
+            SessionService?.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Reorder,
+                MemberIds = ids,
+                TargetId = target.EntityId,
+                Mode = mode,
+            });
+        }
+
+        e.Handled = true;
+    }
+
+    private static string DropMode(TreeViewItem item, DragEventArgs e)
+    {
+        var y = e.GetPosition(item).Y;
+        var height = System.Math.Max(item.Bounds.Height, 1);
+        if (y < height * 0.28)
+            return "before";
+        if (y > height * 0.72)
+            return "after";
+        return "child";
+    }
+
+    private void HighlightDrop(TreeViewItem? item, DragEventArgs e)
+    {
+        if (ReferenceEquals(_dropItem, item))
+        {
+            if (item is not null)
+                PaintDrop(item, DropMode(item, e));
+            return;
+        }
+
+        ClearDropHighlight();
+        _dropItem = item;
+        if (item is not null)
+            PaintDrop(item, DropMode(item, e));
+    }
+
+    private static void PaintDrop(TreeViewItem item, string mode)
+    {
+        item.Background = mode == "child" ? Profile.AccentBrush : Profile.SurfaceBrush;
+        item.BorderBrush = Profile.AccentBrush;
+        item.BorderThickness = mode == "before"
+            ? new Thickness(0, 2, 0, 0)
+            : mode == "after"
+                ? new Thickness(0, 0, 0, 2)
+                : new Thickness(1);
+    }
+
+    private void ClearDropHighlight()
+    {
+        if (_dropItem is null)
+            return;
+        _dropItem.Background = Brushes.Transparent;
+        _dropItem.BorderThickness = new Thickness(0);
+        _dropItem = null;
+    }
+
+    private static TreeViewItem? FindDropItem(Control? source)
+    {
+        var current = source;
+        while (current is not null)
+        {
+            if (current is TreeViewItem item)
+                return item;
+            current = current.Parent as Control;
+        }
+
+        return null;
     }
 }

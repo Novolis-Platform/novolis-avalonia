@@ -264,7 +264,12 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.Instance => ActInstance(command),
             CadSessionActionIds.Connect => ActConnect(command),
             CadSessionActionIds.Split => ActSplit(command),
-            CadSessionActionIds.Group => ActGroup(command),
+            CadSessionActionIds.Group => CadHierarchyActions.Group(_bus, _document, command),
+            CadSessionActionIds.Ungroup => CadHierarchyActions.Ungroup(_bus, _document, command),
+            CadSessionActionIds.Reparent => CadHierarchyActions.Reparent(_bus, _document, command),
+            CadSessionActionIds.Reorder => CadHierarchyActions.Reorder(_bus, _document, command),
+            CadSessionActionIds.MoveOut => CadHierarchyActions.MoveOut(_bus, _document, command),
+            CadSessionActionIds.SelectChildren => CadHierarchyActions.SelectChildren(_document, command),
             CadSessionActionIds.MeshFromSolid => ActMeshFromSolid(command),
             CadSessionActionIds.Weld => ActWeld(command),
             CadSessionActionIds.Optimize => ActOptimize(command),
@@ -1047,15 +1052,6 @@ public sealed class CadSessionService : ICadSession
         return Ok(CadSessionActionIds.Split, $"Split {id}.");
     }
 
-    private CadCommandResultDto ActGroup(CadCommandDto command)
-    {
-        var members = command.MemberIds is { Length: > 0 }
-            ? command.MemberIds
-            : _document.SelectedIds.ToArray();
-        var id = CadModelingActions.AddGroup(_bus, _document, "Group", members.Length > 0 ? members : null);
-        return Ok(CadSessionActionIds.Group, $"Group {id}.");
-    }
-
     private CadCommandResultDto ActMeshFromSolid(CadCommandDto command)
     {
         var source = command.SourceId ?? command.EntityId ?? _document.SelectedId;
@@ -1319,6 +1315,11 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.Connect, "Connect", true),
         A(CadSessionActionIds.Split, "Split", true),
         A(CadSessionActionIds.Group, "Group", true),
+        A(CadSessionActionIds.Ungroup, "Ungroup", true),
+        A(CadSessionActionIds.Reparent, "Move under parent", true),
+        A(CadSessionActionIds.Reorder, "Reorder in hierarchy", true),
+        A(CadSessionActionIds.MoveOut, "Move out of parent", true),
+        A(CadSessionActionIds.SelectChildren, "Select with children", true),
         A(CadSessionActionIds.MeshFromSolid, "Mesh From Solid", true),
         A(CadSessionActionIds.Weld, "Weld", true),
         A(CadSessionActionIds.Optimize, "Optimize", true),
