@@ -58,7 +58,8 @@ public sealed class CadToolController
 
     public bool IsDrawingTool => _dispatcher.ActiveTool is
         CadToolKind.Line or CadToolKind.Circle or CadToolKind.Rect
-        or CadToolKind.Wall or CadToolKind.Dimension or CadToolKind.Spline;
+        or CadToolKind.Wall or CadToolKind.Dimension or CadToolKind.Spline
+        or CadToolKind.Polyline or CadToolKind.Arc;
 
     public bool HasTypedInput => _typed.Length > 0;
 
@@ -86,6 +87,17 @@ public sealed class CadToolController
                 CadToolKind.Spline => _points.Count == 0
                     ? "Spline: points or type x,z (near start closes · Enter finishes)"
                     : $"Spline: {_points.Count} pts — click / type x,z / near start closes / Enter",
+                CadToolKind.Polyline when _closeSplineHint =>
+                    "Polyline: near start — click to close",
+                CadToolKind.Polyline => _points.Count == 0
+                    ? "Polyline: points or type x,z (near start closes · Enter finishes)"
+                    : $"Polyline: {_points.Count} pts — click / type x,z / near start closes / Enter",
+                CadToolKind.Arc => _points.Count switch
+                {
+                    0 => "Arc: center or type x,z",
+                    1 => "Arc: start point or type radius",
+                    _ => "Arc: end point",
+                },
                 CadToolKind.Wall => _points.Count == 0
                     ? "Wall: first point or type x,z"
                     : "Wall: next point or type length / x,z (Enter finishes)",
@@ -101,7 +113,18 @@ public sealed class CadToolController
 
     public bool IsCollectingSpline => _dispatcher.ActiveTool == CadToolKind.Spline && _points.Count > 0;
 
+    public bool IsCollectingPolyline => _dispatcher.ActiveTool == CadToolKind.Polyline && _points.Count > 0;
+
     public bool IsCollectingWall => _dispatcher.ActiveTool == CadToolKind.Wall && _points.Count > 0;
+
+    public bool TryCommitActive()
+    {
+        if (TryCommitSpline())
+            return true;
+        if (TryCommitPolyline())
+            return true;
+        return TryCommitWall();
+    }
 
     public bool TryCommitWall()
     {
@@ -218,7 +241,41 @@ public sealed class CadToolController
         if (_dispatcher.ActiveTool != CadToolKind.Spline || _points.Count < 2)
             return false;
 
-        _dispatcher.EmitAdd(CadSplineEntityFactory.FromFitPoints(_points, closed), keepTool: false);
+        var pts = string.Join(';', _points.Select(VecProp));
+        CommitViaSessionOrBus(
+            CadSessionActionIds.AddSpline,
+            () => CadSplineEntityFactory.FromFitPoints(_points, closed),
+            new Dictionary<string, string>
+            {
+                ["points"] = pts,
+                ["closed"] = closed ? "true" : "false",
+            });
+        _points.Clear();
+        _closeSplineHint = false;
+        Changed?.Invoke();
+        return true;
+    }
+
+    public bool TryCommitPolyline(bool closed = false)
+    {
+        if (_dispatcher.ActiveTool != CadToolKind.Polyline || _points.Count < 2)
+            return false;
+
+        var pts = string.Join(';', _points.Select(VecProp));
+        CommitViaSessionOrBus(
+            CadSessionActionIds.AddPolyline,
+            () => new CadEntity
+            {
+                Name = "Polyline",
+                Kind = "polyline",
+                Points = _points.Select(CadVec.From).ToList(),
+                Closed = closed,
+            },
+            new Dictionary<string, string>
+            {
+                ["points"] = pts,
+                ["closed"] = closed ? "true" : "false",
+            });
         _points.Clear();
         _closeSplineHint = false;
         Changed?.Invoke();
@@ -228,7 +285,7 @@ public sealed class CadToolController
     public void OnHover(Vector3 world)
     {
         _hover = world;
-        _closeSplineHint = ShouldCloseSpline(world);
+        _closeSplineHint = ShouldCloseSpline(world) || ShouldClosePolyline(world);
         Changed?.Invoke();
     }
 
@@ -290,6 +347,50 @@ public sealed class CadToolController
                 }
 
                 _points.Add(world);
+                break;
+
+            case CadToolKind.Polyline:
+                if (ShouldClosePolyline(world) && _points.Count >= 2)
+                {
+                    TryCommitPolyline(closed: true);
+                    break;
+                }
+
+                _points.Add(world);
+                break;
+
+            case CadToolKind.Arc:
+                _points.Add(world);
+                if (_points.Count >= 3)
+                {
+                    var c = _points[0];
+                    var start = _points[1];
+                    var end = _points[2];
+                    var r = Vector3.Distance(new Vector3(c.X, 0, c.Z), new Vector3(start.X, 0, start.Z));
+                    var a0 = MathF.Atan2(start.Z - c.Z, start.X - c.X);
+                    var a1 = MathF.Atan2(end.Z - c.Z, end.X - c.X);
+                    CommitViaSessionOrBus(
+                        CadSessionActionIds.AddArc,
+                        () => new CadEntity
+                        {
+                            Name = "Arc",
+                            Kind = "arc",
+                            Center = CadVec.From(c),
+                            Radius = r,
+                            StartAngle = a0,
+                            EndAngle = a1,
+                            Normal = [0f, 1f, 0f],
+                        },
+                        new Dictionary<string, string>
+                        {
+                            ["center"] = VecProp(c),
+                            ["radius"] = r.ToString(CultureInfo.InvariantCulture),
+                            ["start"] = a0.ToString(CultureInfo.InvariantCulture),
+                            ["end"] = a1.ToString(CultureInfo.InvariantCulture),
+                        });
+                    _points.Clear();
+                }
+
                 break;
 
             case CadToolKind.Wall:
@@ -364,6 +465,18 @@ public sealed class CadToolController
     {
         if (_dispatcher.ActiveTool != CadToolKind.Spline || _points.Count < 2)
             return false;
+        return NearFirstPoint(world);
+    }
+
+    private bool ShouldClosePolyline(Vector3 world)
+    {
+        if (_dispatcher.ActiveTool != CadToolKind.Polyline || _points.Count < 2)
+            return false;
+        return NearFirstPoint(world);
+    }
+
+    private bool NearFirstPoint(Vector3 world)
+    {
         var first = _points[0];
         var dx = world.X - first.X;
         var dz = world.Z - first.Z;
@@ -438,7 +551,7 @@ public sealed class CadToolController
         if (!TryParseDisplay(body, unit, out var length) || length <= 0f)
             return false;
 
-        if (_dispatcher.ActiveTool == CadToolKind.Circle)
+        if (_dispatcher.ActiveTool is CadToolKind.Circle or CadToolKind.Arc)
         {
             if (_points.Count == 0)
                 return false;

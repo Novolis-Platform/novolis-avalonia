@@ -629,6 +629,12 @@ public sealed class CadDraftViewport : Control
             case "spline" when entity.ControlPoints is { Count: >= 2 } && entity.Knots is not null:
                 DrawPlanSplineEntity(context, pen, entity);
                 break;
+            case "polyline" when entity.Points is { Count: >= 2 }:
+                DrawPlanPolylineEntity(context, pen, entity);
+                break;
+            case "arc" when entity.Center is not null:
+                DrawPlanArcEntity(context, pen, entity);
+                break;
             case "box" when CadBoxGeometry.TryGetBox(entity, out var boxCenter, out var he):
                 DrawPlanBoxEntity(context, selected, dimmed, boxCenter, he);
                 break;
@@ -641,7 +647,7 @@ public sealed class CadDraftViewport : Control
             case "opening":
                 DrawPlanOpeningEntity(context, pen, entity, alpha, selected);
                 break;
-            case "cylinder" or "cone" when entity.Center is not null:
+            case "cylinder" or "cone" or "tube" when entity.Center is not null:
                 DrawPlanRadialSolidEntity(context, entity, selected, dimmed);
                 break;
             case "sphere" when entity.Center is not null:
@@ -688,6 +694,22 @@ public sealed class CadDraftViewport : Control
         var c = WorldToScreen(CadVec.To(entity.Center!));
         var r = entity.Radius * _scale;
         context.DrawEllipse(null, pen, c, r, r);
+    }
+
+    private void DrawPlanPolylineEntity(DrawingContext context, IPen pen, CadEntity entity)
+    {
+        var pts = entity.Points!;
+        for (var i = 1; i < pts.Count; i++)
+            context.DrawLine(pen, WorldToScreen(CadVec.To(pts[i - 1])), WorldToScreen(CadVec.To(pts[i])));
+        if (entity.Closed && pts.Count >= 3)
+            context.DrawLine(pen, WorldToScreen(CadVec.To(pts[^1])), WorldToScreen(CadVec.To(pts[0])));
+    }
+
+    private void DrawPlanArcEntity(DrawingContext context, IPen pen, CadEntity entity)
+    {
+        var samples = CadVec.EnumerateWorldPoints(entity).ToArray();
+        for (var i = 1; i < samples.Length; i++)
+            context.DrawLine(pen, WorldToScreen(samples[i - 1]), WorldToScreen(samples[i]));
     }
 
     private void DrawPlanSplineEntity(DrawingContext context, IPen pen, CadEntity entity)
@@ -1006,7 +1028,7 @@ public sealed class CadDraftViewport : Control
                     new Vector3(CadVec.To(entity.Center).X, 0, CadVec.To(entity.Center).Z)) - entity.Radius),
             "rect" when entity.A is not null && entity.B is not null =>
                 DistToRect(p, CadVec.To(entity.A), CadVec.To(entity.B)),
-            "spline" => CadVec.EnumerateWorldPoints(entity)
+            "spline" or "polyline" or "arc" => CadVec.EnumerateWorldPoints(entity)
                 .Select(s => Vector3.Distance(new Vector3(p.X, 0, p.Z), new Vector3(s.X, 0, s.Z)))
                 .DefaultIfEmpty(float.MaxValue)
                 .Min(),
@@ -1017,7 +1039,7 @@ public sealed class CadDraftViewport : Control
             "space" when entity.Points is { Count: >= 2 } =>
                 DistToPolygon(p, entity.Points),
             "opening" => DistToOpening(entity, p),
-            "cylinder" or "cone" or "sphere" when entity.Center is not null =>
+            "cylinder" or "cone" or "sphere" or "tube" when entity.Center is not null =>
                 System.Math.Abs(Vector3.Distance(
                     new Vector3(p.X, 0, p.Z),
                     new Vector3(CadVec.To(entity.Center).X, 0, CadVec.To(entity.Center).Z)) - entity.Radius),

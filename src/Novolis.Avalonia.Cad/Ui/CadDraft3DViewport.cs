@@ -1007,6 +1007,9 @@ public sealed class CadDraft3DViewport : Panel
             case "circle" when entity.Center is not null:
                 DrawCircleEntity(context, vp, size, entity, pen);
                 break;
+            case "arc" or "polyline" or "spline":
+                DrawEntityPolylineFallback(context, vp, size, entity, pen);
+                break;
             case "box" when CadBoxGeometry.TryGetBox(entity, out _, out _):
                 CadDraft3DBoxWirePainter.Draw(context, vp, size, entity, pen);
                 break;
@@ -1102,6 +1105,8 @@ public sealed class CadDraft3DViewport : Panel
         var pts = CadVec.EnumerateWorldPoints(entity).ToList();
         for (var i = 1; i < pts.Count; i++)
             DrawWorldLine(context, vp, size, pts[i - 1], pts[i], pen);
+        if (entity.Closed && pts.Count >= 3)
+            DrawWorldLine(context, vp, size, pts[^1], pts[0], pen);
     }
 
     private static void DrawCircleOnPlane(

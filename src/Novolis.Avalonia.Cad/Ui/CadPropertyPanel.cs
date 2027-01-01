@@ -339,6 +339,12 @@ public sealed class CadPropertyPanel : UserControl
             _body.Children.Add(Label("Size (m)"));
             _body.Children.Add(TripleRow(("W", width), ("H", height), ("D", depth)));
         }
+        else if (kind is "tube")
+        {
+            Size("Outer diameter", "diameter", entity.Radius * 2f);
+            Size("Height", "height", entity.Height);
+            _body.Children.Add(Hint($"Inner diameter {entity.RadiusTop * 2f:0.###} m"));
+        }
         else if (kind is "cylinder" or "hole")
         {
             Size("Diameter", "diameter", entity.Radius * 2f);

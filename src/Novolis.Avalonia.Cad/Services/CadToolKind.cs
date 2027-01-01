@@ -18,6 +18,8 @@ public enum CadToolKind
     Circle,
     Rect,
     Spline,
+    Polyline,
+    Arc,
     Wall,
     Dimension,
 }

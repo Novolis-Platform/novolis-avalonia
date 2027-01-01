@@ -78,6 +78,8 @@ public sealed class CadCommandDispatcher
                 "circle" => EnterTool(CadToolKind.Circle),
                 "rect" or "rectangle" => EnterTool(CadToolKind.Rect),
                 "spline" => EnterTool(CadToolKind.Spline),
+                "polyline" or "pline" => EnterTool(CadToolKind.Polyline),
+                "arc" => EnterTool(CadToolKind.Arc),
                 "wall" => EnterTool(CadToolKind.Wall),
                 "dimension" or "dim" => EnterTool(CadToolKind.Dimension),
                 "select" => EnterTool(CadToolKind.Select),
@@ -99,7 +101,17 @@ public sealed class CadCommandDispatcher
                 "level" or "elevation" or "zlevel" => "Level(y) sets drawing elevation (world Y).",
                 "box" => "Box(w,h,d) or Box(x,y,z,w,h,d).",
                 "cylinder" => "Cylinder(r,h), Cylinder(x,y,z,r,h), or Cylinder(x,y,z,r,h,ax,ay,az).",
+                "sphere" => "Sphere(r) or Sphere(x,y,z,r).",
+                "cone" => "Cone(r,h) or Cone(x,y,z,r,h).",
+                "wedge" => "Wedge(w,h,d) or Wedge(x,y,z,w,h,d).",
                 "tube" => "Tube(rOuter,rInner,h), Tube(x,y,z,rOuter,rInner,h), or Tube(x,y,z,rOuter,rInner,h,ax,ay,az).",
+                "copy" => ExecSession(CadSessionActionIds.Copy),
+                "rotate" => "Rotate(degrees).",
+                "scale" => "Scale(factor).",
+                "polararray" or "polar" => ExecSession(CadSessionActionIds.PolarArray),
+                "offset" => "Offset(distance).",
+                "trim" => ExecSession(CadSessionActionIds.Trim),
+                "extend" => ExecSession(CadSessionActionIds.Extend),
                 "normal" or "cylindernormal" => "Normal(ax,ay,az) sets the selected cylinder axis.",
                 "door" => "Door(x1,y1,z1,x2,y2,z2[, height]) adds a swinging door.",
                 "hatch" => "Hatch(x1,y1,z1,x2,y2,z2[, height[, face]]) adds a double-leaf hatch.",
@@ -132,6 +144,8 @@ public sealed class CadCommandDispatcher
             "circle" => AddCircle(call),
             "rect" or "rectangle" => AddRect(call),
             "spline" => AddSpline(call),
+            "polyline" or "pline" => AddPolyline(call),
+            "arc" => AddArc(call),
             "wall" => AddWall(call),
             "dimension" or "dim" => AddDimension(call),
             "box" => AddBox(call),
@@ -142,6 +156,15 @@ public sealed class CadCommandDispatcher
             "hatch" => AddDoor(call, french: true),
             "swing" => SwingDoor(call),
             "sphere" => AddSphere(call),
+            "cone" => AddCone(call),
+            "wedge" => AddWedge(call),
+            "copy" => SessionCopy(call),
+            "rotate" => SessionRotate(call),
+            "scale" => SessionScale(call),
+            "polararray" or "polar" => SessionPolar(call),
+            "offset" => SessionOffset(call),
+            "trim" => ExecSession(CadSessionActionIds.Trim),
+            "extend" => ExecSession(CadSessionActionIds.Extend),
             "move" => Move(call),
             "level" or "elevation" or "zlevel" => SetLevel(call),
             "extrude" or "extrudeprofile" => Extrude(call),
@@ -1277,6 +1300,185 @@ public sealed class CadCommandDispatcher
         _bus.Execute(new AddEntityCommand(placed));
         _session.SelectEntities([placed.Id]);
         return null;
+    }
+
+    private string? AddCone(FunctionCall call)
+    {
+        if (call.Arguments.Count == 2)
+        {
+            if (!RequireNumbers(call, 2, out var n, out var err))
+                return err;
+            return SessionResult(SessionOrFail(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.AddCone,
+                Properties = new Dictionary<string, string>
+                {
+                    ["radius"] = n[0].ToString(CultureInfo.InvariantCulture),
+                    ["height"] = n[1].ToString(CultureInfo.InvariantCulture),
+                },
+            }));
+        }
+
+        if (!RequireNumbers(call, 5, out var m, out var err5))
+            return err5;
+        return SessionResult(SessionOrFail(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.AddCone,
+            Center = [(float)m[0], (float)m[1], (float)m[2]],
+            Properties = new Dictionary<string, string>
+            {
+                ["radius"] = m[3].ToString(CultureInfo.InvariantCulture),
+                ["height"] = m[4].ToString(CultureInfo.InvariantCulture),
+            },
+        }));
+    }
+
+    private string? AddWedge(FunctionCall call)
+    {
+        if (call.Arguments.Count == 3)
+        {
+            if (!RequireNumbers(call, 3, out var n, out var err))
+                return err;
+            return SessionResult(SessionOrFail(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.AddWedge,
+                Spacing = [(float)n[0] * 0.5f, (float)n[1] * 0.5f, (float)n[2] * 0.5f],
+            }));
+        }
+
+        if (!RequireNumbers(call, 6, out var m, out var err6))
+            return err6;
+        return SessionResult(SessionOrFail(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.AddWedge,
+            Center = [(float)m[0], (float)m[1], (float)m[2]],
+            Spacing = [(float)m[3] * 0.5f, (float)m[4] * 0.5f, (float)m[5] * 0.5f],
+        }));
+    }
+
+    private string? AddPolyline(FunctionCall call)
+    {
+        var y = _settings.Settings.DrawElevation;
+        var pts = new List<string>();
+        if (call.Arguments.Count >= 2 && call.Arguments.All(a => a.IsCall))
+        {
+            foreach (var arg in call.Arguments)
+            {
+                if (!TryPoint(arg, out var p, out var err))
+                    return err;
+                pts.Add($"{p[0].ToString(CultureInfo.InvariantCulture)},{p[1].ToString(CultureInfo.InvariantCulture)},{p[2].ToString(CultureInfo.InvariantCulture)}");
+            }
+        }
+        else
+        {
+            if (call.Arguments.Count < 4 || call.Arguments.Count % 2 != 0)
+                return "Polyline expects Point(...) args or an even number of XZ values.";
+            for (var i = 0; i < call.Arguments.Count; i += 2)
+            {
+                if (call.Arguments[i].Number is not { } x || call.Arguments[i + 1].Number is not { } z)
+                    return $"Polyline arguments {i + 1}/{i + 2} must be numbers.";
+                pts.Add($"{((float)x).ToString(CultureInfo.InvariantCulture)},{y.ToString(CultureInfo.InvariantCulture)},{((float)z).ToString(CultureInfo.InvariantCulture)}");
+            }
+        }
+
+        return SessionResult(SessionOrFail(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.AddPolyline,
+            Properties = new Dictionary<string, string> { ["points"] = string.Join(';', pts) },
+        }));
+    }
+
+    private string? AddArc(FunctionCall call)
+    {
+        if (call.Arguments.Count == 4 && call.Arguments[0].IsCall)
+        {
+            if (!TryPoint(call.Arguments[0], out var c, out var err))
+                return err;
+            if (call.Arguments[1].Number is not { } r || call.Arguments[2].Number is not { } start || call.Arguments[3].Number is not { } end)
+                return "Arc(Point, radius, startDegrees, endDegrees).";
+            return SessionResult(SessionOrFail(ArcDto(c, (float)r, (float)start, (float)end)));
+        }
+
+        if (!RequireNumbers(call, 6, out var n, out var numErr))
+            return numErr;
+        return SessionResult(SessionOrFail(ArcDto(
+            CadVec.Xyz((float)n[0], (float)n[1], (float)n[2]),
+            (float)n[3],
+            (float)n[4],
+            (float)n[5])));
+    }
+
+    private static CadCommandDto ArcDto(float[] center, float radius, float startDegrees, float endDegrees) => new()
+    {
+        ActionId = CadSessionActionIds.AddArc,
+        Center = center,
+        Properties = new Dictionary<string, string>
+        {
+            ["radius"] = radius.ToString(CultureInfo.InvariantCulture),
+            ["start"] = (startDegrees * (MathF.PI / 180f)).ToString(CultureInfo.InvariantCulture),
+            ["end"] = (endDegrees * (MathF.PI / 180f)).ToString(CultureInfo.InvariantCulture),
+        },
+    };
+
+    private string? SessionCopy(FunctionCall call)
+    {
+        var dto = new CadCommandDto { ActionId = CadSessionActionIds.Copy };
+        if (call.Arguments.Count == 3 && RequireNumbers(call, 3, out var n, out _))
+            dto.Spacing = [(float)n[0], (float)n[1], (float)n[2]];
+        return SessionResult(SessionOrFail(dto));
+    }
+
+    private string? SessionRotate(FunctionCall call)
+    {
+        if (!RequireNumbers(call, 1, out var n, out var err))
+            return err;
+        return SessionResult(SessionOrFail(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Rotate,
+            Properties = new Dictionary<string, string> { ["degrees"] = n[0].ToString(CultureInfo.InvariantCulture) },
+        }));
+    }
+
+    private string? SessionScale(FunctionCall call)
+    {
+        if (!RequireNumbers(call, 1, out var n, out var err))
+            return err;
+        return SessionResult(SessionOrFail(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Scale,
+            Properties = new Dictionary<string, string> { ["factor"] = n[0].ToString(CultureInfo.InvariantCulture) },
+        }));
+    }
+
+    private string? SessionPolar(FunctionCall call)
+    {
+        var count = 6;
+        if (call.Arguments.Count >= 1 && call.Arguments[0].Number is { } n)
+            count = (int)n;
+        return SessionResult(SessionOrFail(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.PolarArray,
+            Counts = [count],
+        }));
+    }
+
+    private string? SessionOffset(FunctionCall call)
+    {
+        if (!RequireNumbers(call, 1, out var n, out var err))
+            return err;
+        return SessionResult(SessionOrFail(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.Offset,
+            Properties = new Dictionary<string, string> { ["distance"] = n[0].ToString(CultureInfo.InvariantCulture) },
+        }));
+    }
+
+    private CadCommandResultDto SessionOrFail(CadCommandDto command)
+    {
+        if (SessionExecute is not null)
+            return SessionExecute(command);
+        var cad = new CadSessionService(_session, _settings, _bus, this);
+        return cad.Execute(command);
     }
 
     private string? Move(FunctionCall call)

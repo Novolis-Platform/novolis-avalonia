@@ -27,8 +27,20 @@ internal static class CadToolPreviewPainter
             return;
         }
 
+        if (activeTool == CadToolKind.Polyline && points.Count > 0)
+        {
+            DrawPolylinePreview(context, worldToScreen, points, hover, closeSplineHint, drawElevation, pen, closePen);
+            return;
+        }
+
         if (points.Count == 0 || hover is null)
             return;
+
+        if (activeTool == CadToolKind.Arc)
+        {
+            DrawArcPreview(context, worldToScreen, pixelsPerMeter, points, ApplyElevation(hover.Value, drawElevation), pen);
+            return;
+        }
 
         DrawPrimitivePreview(context, worldToScreen, pixelsPerMeter, activeTool, points[0], ApplyElevation(hover.Value, drawElevation), pen);
     }
@@ -67,6 +79,43 @@ internal static class CadToolPreviewPainter
             var r = System.Math.Max(6, 10);
             context.DrawEllipse(null, closeSplineHint ? closePen : pen, first, r, r);
         }
+    }
+
+    private static void DrawPolylinePreview(
+        DrawingContext context,
+        Func<Vector3, Point> worldToScreen,
+        IReadOnlyList<Vector3> points,
+        Vector3? hover,
+        bool closeHint,
+        float drawElevation,
+        Pen pen,
+        Pen closePen)
+    {
+        var preview = hover is { } h
+            ? (closeHint ? points.Append(points[0]).ToList() : points.Append(ApplyElevation(h, drawElevation)).ToList())
+            : points;
+        var usePen = closeHint ? closePen : pen;
+        for (var i = 1; i < preview.Count; i++)
+            context.DrawLine(usePen, worldToScreen(preview[i - 1]), worldToScreen(preview[i]));
+        foreach (var p in points)
+            context.DrawEllipse(Brushes.DeepSkyBlue, null, worldToScreen(p), 3.5, 3.5);
+    }
+
+    private static void DrawArcPreview(
+        DrawingContext context,
+        Func<Vector3, Point> worldToScreen,
+        double pixelsPerMeter,
+        IReadOnlyList<Vector3> points,
+        Vector3 hover,
+        Pen pen)
+    {
+        var c = worldToScreen(points[0]);
+        var radiusWorld = points.Count >= 2 ? points[1] : hover;
+        var r = Vector3.Distance(new Vector3(points[0].X, 0, points[0].Z), new Vector3(radiusWorld.X, 0, radiusWorld.Z)) * pixelsPerMeter;
+        context.DrawEllipse(null, pen, c, r, r);
+        context.DrawLine(pen, c, worldToScreen(radiusWorld));
+        if (points.Count >= 2)
+            context.DrawLine(pen, c, worldToScreen(hover));
     }
 
     private static void DrawPrimitivePreview(
