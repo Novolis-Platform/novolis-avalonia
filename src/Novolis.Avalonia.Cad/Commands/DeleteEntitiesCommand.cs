@@ -7,7 +7,6 @@ public sealed class DeleteEntitiesCommand : ICadCommand
 {
     private readonly List<CadEntity> _removed = [];
     private readonly HashSet<Guid> _ids;
-    private List<CadInstance>? _instancesBefore;
 
     public DeleteEntitiesCommand(IEnumerable<Guid> ids) => _ids = ids.ToHashSet();
 
@@ -16,17 +15,13 @@ public sealed class DeleteEntitiesCommand : ICadCommand
     public void Execute(CadDocumentSession session)
     {
         _removed.Clear();
-        var ids = CadAssembly.IncludePlacementMembers(session.Document, _ids);
-        _instancesBefore = session.Document.Instances?.ToList();
-        foreach (var entity in session.Document.Entities.Where(e => ids.Contains(e.Id)).ToList())
+        foreach (var entity in session.Document.Entities.Where(e => _ids.Contains(e.Id)).ToList())
         {
             _removed.Add(entity);
             session.Document.Entities.Remove(entity);
         }
 
-        CadAssembly.DropPlacementsTouching(session.Document, ids);
-
-        if (session.SelectedId is { } sid && ids.Contains(sid))
+        if (session.SelectedId is { } sid && _ids.Contains(sid))
             session.SelectedId = null;
     }
 
@@ -37,8 +32,5 @@ public sealed class DeleteEntitiesCommand : ICadCommand
             if (session.Document.Entities.All(e => e.Id != entity.Id))
                 session.Document.Entities.Add(entity);
         }
-
-        if (_instancesBefore is not null)
-            session.Document.Instances = [.. _instancesBefore];
     }
 }
