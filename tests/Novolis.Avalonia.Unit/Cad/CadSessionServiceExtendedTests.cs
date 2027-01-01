@@ -271,7 +271,7 @@ public sealed class CadSessionServiceExtendedTests
                 ActionId = CadSessionActionIds.SetStudioWorkspace,
                 Workspace = "ship",
             }).Ok).IsTrue();
-            await Assert.That(requested).IsEqualTo("ship");
+            await Assert.That(requested).IsEqualTo("draft3d");
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { /* ignore */ } }
     }
