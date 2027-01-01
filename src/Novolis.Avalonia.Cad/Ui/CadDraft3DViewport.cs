@@ -928,6 +928,7 @@ public sealed class CadDraft3DViewport : Panel
         var vp = BuildViewProjection(eye, orbit.Target, size, orbit);
         var elev = _settings.Settings.DrawElevation;
         DrawVisibleEntities(context, vp, size, eye, elev);
+        CadViewportOrientationHud.DrawDraft3D(context, vp, size, orbit.Target, orbit.Yaw, orbit.Pitch);
         if (pane.Index == ActivePaneIndex)
         {
             DrawGrips(context, vp, size);
@@ -935,8 +936,6 @@ public sealed class CadDraft3DViewport : Panel
             DrawMarquee(context);
             DrawHud(context, size);
         }
-        else if (_layout == CadDraft3DLayout.Quad)
-            DrawPaneLabel(context, pane.Label);
     }
 
 
@@ -1186,7 +1185,7 @@ public sealed class CadDraft3DViewport : Panel
             typeface,
             12,
             HudBrush);
-        context.DrawText(formatted, new Point(10, size.Height - 22));
+        context.DrawText(formatted, new Point(78, size.Height - 20));
     }
 
     private void DrawMoveGizmo(DrawingContext context, Matrix4x4 vp, Size size)
@@ -1818,20 +1817,6 @@ public sealed class CadDraft3DViewport : Panel
             new SolidColorBrush(active ? Color.FromRgb(255, 200, 90) : Color.FromArgb(140, 80, 100, 120)),
             active ? 1.6 : 1);
         context.DrawRectangle(null, pen, new Rect(pane.X + 0.5, pane.Y + 0.5, pane.Width - 1, pane.Height - 1));
-        if (pane.Index == _activePane)
-            DrawPaneLabel(context, pane.Label, pane.X, pane.Y);
-    }
-
-    private void DrawPaneLabel(DrawingContext context, string label, double x = 8, double y = 6)
-    {
-        var formatted = new FormattedText(
-            label,
-            System.Globalization.CultureInfo.CurrentUICulture,
-            FlowDirection.LeftToRight,
-            new Typeface("Segoe UI, Consolas, monospace"),
-            12,
-            HudBrush);
-        context.DrawText(formatted, new Point(x + 8, y + 6));
     }
 
     private static bool CadEntityTessellatorHasMesh(CadEntity entity) =>

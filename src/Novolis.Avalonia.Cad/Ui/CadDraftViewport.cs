@@ -532,6 +532,7 @@ public sealed class CadDraftViewport : Control
         DrawPlanMarquee(context);
         DrawScaleBar(context);
         DrawLevelBadge(context);
+        CadViewportOrientationHud.DrawPlan(context, Bounds.Size);
 
         if (_hoverScreen is { } hp)
         {
