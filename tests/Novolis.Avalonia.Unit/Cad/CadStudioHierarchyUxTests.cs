@@ -2,6 +2,7 @@ using Novolis.Avalonia.Cad.Commands;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Services;
 using Novolis.Avalonia.Cad.Session;
+using Novolis.Avalonia.Cad.Ui;
 using Novolis.Cad.Primitives;
 
 namespace Novolis.Avalonia.Unit.Cad;
@@ -93,6 +94,34 @@ public sealed class CadStudioHierarchyUxTests
             });
             await Assert.That(reordered.Ok).IsTrue().Because(reordered.Message);
             await Assert.That(doc.Document.Entities.First(entity => entity.Name == "Other").Order).IsNotNull();
+        }
+        finally { TryDelete(root); }
+    }
+
+    [Test]
+    public async Task ViewportSelection_RevealsTheMatchingHierarchyRow()
+    {
+        var root = NewRoot();
+        try
+        {
+            var (doc, cad) = OpenSession(root);
+            var parent = AddBox(doc, "Parent");
+            var child = AddBox(doc, "Child");
+            var nested = cad.Execute(new CadCommandDto
+            {
+                ActionId = CadSessionActionIds.Reparent,
+                MemberIds = [child.Id],
+                TargetId = parent.Id,
+            });
+            await Assert.That(nested.Ok).IsTrue().Because(nested.Message);
+
+            var tree = new CadSceneTree(doc);
+            tree.Refresh();
+            doc.SelectEntities([child.Id]);
+            tree.RevealSelectionNow();
+
+            await Assert.That(tree.SelectedTreeEntityId).IsEqualTo(child.Id);
+            await Assert.That(tree.IsTreeExpandedTo(child.Id)).IsTrue();
         }
         finally { TryDelete(root); }
     }

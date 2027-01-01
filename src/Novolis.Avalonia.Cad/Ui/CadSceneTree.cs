@@ -201,6 +201,53 @@ public sealed class CadSceneTree : UserControl
 
     public event Action? RenameRequested;
 
+    internal Guid? SelectedTreeEntityId =>
+        _tree.SelectedItem is TreeViewItem { Tag: CadHierarchyNode node } ? node.EntityId : null;
+
+    internal void RevealSelectionNow()
+    {
+        var sid = _session.SelectedId
+            ?? (_session.SelectedGroupIds.Count > 0 ? _session.SelectedGroupIds[0] : null);
+        _suppress = true;
+        try
+        {
+            if (sid is { } id)
+                RevealEntity(id);
+            else if (_session.SelectedGroupName is null)
+                _tree.SelectedItem = null;
+        }
+        finally
+        {
+            _suppress = false;
+        }
+    }
+
+    internal bool IsTreeExpandedTo(Guid id)
+    {
+        if (_model is null)
+            return false;
+        var path = new List<CadHierarchyNode>();
+        if (!FindPath(_model, id, path))
+            return false;
+        var view = BranchRoot(_model);
+        var start = path.FindIndex(node => ReferenceEquals(node, view));
+        if (start < 0)
+            return false;
+        TreeViewItem? current = _roots.FirstOrDefault(root => ReferenceEquals(root.Tag, view));
+        if (current is null)
+            return false;
+        for (var i = start; i < path.Count - 1; i++)
+        {
+            if (!current.IsExpanded)
+                return false;
+            current = FindChild(current, path[i + 1]);
+            if (current is null)
+                return false;
+        }
+
+        return current.Tag is CadHierarchyNode selected && selected.EntityId == id;
+    }
+
     public void Refresh()
     {
         if (!Dispatcher.UIThread.CheckAccess())
@@ -324,14 +371,15 @@ public sealed class CadSceneTree : UserControl
 
     private void QueueSelect()
     {
-        var sid = _session.SelectedId;
+        var sid = _session.SelectedId
+            ?? (_session.SelectedGroupIds.Count > 0 ? _session.SelectedGroupIds[0] : null);
         Dispatcher.UIThread.Post(() =>
         {
             _suppress = true;
             try
             {
                 if (sid is { } id)
-                    SelectByEntity(id);
+                    RevealEntity(id);
                 else if (_session.SelectedGroupName is null)
                     _tree.SelectedItem = null;
             }
@@ -933,22 +981,36 @@ public sealed class CadSceneTree : UserControl
         EntitiesSelected?.Invoke(ids);
     }
 
-    private void SelectByEntity(Guid id)
+    private void RevealEntity(Guid id)
     {
         if (_model is null)
             return;
+
+        if (_branchId is { } branchId)
+        {
+            var branch = FindNode(_model, branchId) ?? _model;
+            if (!ContainsEntity(branch, id))
+            {
+                _branchId = null;
+                _structureKey = null;
+                Refresh();
+                return;
+            }
+        }
+
         var path = new List<CadHierarchyNode>();
         if (!FindPath(_model, id, path))
             return;
-        if (path.Count > 0 && ReferenceEquals(path[0], _model))
-            path.RemoveAt(0);
-        if (path.Count == 0)
+
+        var view = BranchRoot(_model);
+        var start = path.FindIndex(node => ReferenceEquals(node, view));
+        if (start < 0)
             return;
 
         TreeViewItem? current = null;
         foreach (var root in _roots)
         {
-            if (ReferenceEquals(root.Tag, path[0]))
+            if (ReferenceEquals(root.Tag, view))
             {
                 current = root;
                 break;
@@ -958,32 +1020,29 @@ public sealed class CadSceneTree : UserControl
         if (current is null)
             return;
 
-        for (var i = 0; i < path.Count; i++)
+        for (var i = start; i < path.Count; i++)
         {
             if (!ReferenceEquals(current.Tag, path[i]))
-            {
-                current.IsExpanded = true;
-                EnsureChildren(current);
-                current = FindChild(current, path[i]);
-                if (current is null)
-                    return;
-            }
+                return;
+            if (i == path.Count - 1)
+                break;
 
-            if (i < path.Count - 1)
-            {
-                current.IsExpanded = true;
-                EnsureChildren(current);
-                var next = FindChild(current, path[i + 1]);
-                if (next is null)
-                    return;
-                current = next;
-            }
+            current.IsExpanded = true;
+            EnsureChildren(current);
+            var next = FindChild(current, path[i + 1]);
+            if (next is null)
+                return;
+            current = next;
         }
 
         current.IsSelected = true;
         _tree.SelectedItem = current;
         current.BringIntoView();
+        Dispatcher.UIThread.Post(current.BringIntoView, DispatcherPriority.Loaded);
     }
+
+    private static bool ContainsEntity(CadHierarchyNode node, Guid id) =>
+        node.EntityId == id || node.EntityIds.Contains(id) || node.Children.Any(child => ContainsEntity(child, id));
 
     private static bool FindPath(CadHierarchyNode node, Guid id, List<CadHierarchyNode> path)
     {
@@ -995,6 +1054,9 @@ public sealed class CadSceneTree : UserControl
             if (FindPath(child, id, path))
                 return true;
         }
+
+        if (node.EntityId is null && node.Children.Count == 0 && node.EntityIds.Contains(id))
+            return true;
 
         path.RemoveAt(path.Count - 1);
         return false;
