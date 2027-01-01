@@ -696,7 +696,7 @@ public sealed class CadSessionService : ICadSession
     {
         var name = command.Kind ?? command.Mode ?? command.Prompt;
         if (!CadDraftDisplayModeParser.TryParse(name, out var mode))
-            return Fail(CadSessionActionIds.SetDisplayMode, "Use wire, hidden, shaded, or shadededges.", "badArgs");
+            return Fail(CadSessionActionIds.SetDisplayMode, "Use wire, hidden, simple, shaded, or shadededges.", "badArgs");
         _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
         Editor?.SetDisplayMode(mode);
         return Ok(CadSessionActionIds.SetDisplayMode, $"Display {CadDraftDisplayModeParser.ToStorage(mode)}.");
@@ -1339,7 +1339,7 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.SetCylinderNormal, "Set cylinder axis",
             _document.SelectedEntity?.Kind == "cylinder", "Select a cylinder"),
         A(CadSessionActionIds.SetStandardView, "Set standard view (iso|top|bottom|front|back|left|right)", true),
-        A(CadSessionActionIds.SetDisplayMode, "Set Draft 3D display (wire|hidden|shaded|shadededges)", true),
+        A(CadSessionActionIds.SetDisplayMode, "Set Draft 3D display (wire|hidden|simple|shaded|shadededges)", true),
         A(CadSessionActionIds.SetDraft3DLayout, "Set Draft 3D layout (single|quad)", true),
         A(CadSessionActionIds.Measure, "Measure selection size or center distance",
             _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),

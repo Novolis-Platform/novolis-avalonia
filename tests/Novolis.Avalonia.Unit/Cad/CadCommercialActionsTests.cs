@@ -16,6 +16,8 @@ public sealed class CadCommercialActionsTests
         await Assert.That(wire).IsEqualTo(CadDraftDisplayMode.Wire);
         await Assert.That(CadDraftDisplayModeParser.TryParse("hidden", out var hidden)).IsTrue();
         await Assert.That(hidden).IsEqualTo(CadDraftDisplayMode.Hidden);
+        await Assert.That(CadDraftDisplayModeParser.TryParse("simple", out var simple)).IsTrue();
+        await Assert.That(simple).IsEqualTo(CadDraftDisplayMode.Simple);
         await Assert.That(CadDraftDisplayModeParser.TryParse("shaded", out var shaded)).IsTrue();
         await Assert.That(shaded).IsEqualTo(CadDraftDisplayMode.Shaded);
         await Assert.That(CadDraftDisplayModeParser.TryParse("shadededges", out var edges)).IsTrue();

@@ -34,6 +34,7 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
     private bool _fillCanvas;
     private bool _drawEdges;
     private bool _lightEdges;
+    private bool _simpleLook;
     private float _gridElev;
     private float _gridStep = 0.5f;
     private float _orbitDistance = 22f;
@@ -69,6 +70,7 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
         bool fillCanvas,
         bool drawEdges,
         bool lightEdges,
+        bool simpleLook,
         float gridElev,
         float gridStep,
         float orbitDistance,
@@ -84,6 +86,7 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
         _fillCanvas = fillCanvas;
         _drawEdges = drawEdges;
         _lightEdges = lightEdges;
+        _simpleLook = simpleLook;
         _gridElev = gridElev;
         _gridStep = gridStep;
         _orbitDistance = orbitDistance;
@@ -174,6 +177,7 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
                 _fillCanvas,
                 _drawEdges,
                 _lightEdges,
+                _simpleLook,
                 rebuild,
                 _gridElev,
                 _gridStep,

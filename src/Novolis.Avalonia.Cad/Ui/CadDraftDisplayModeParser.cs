@@ -5,7 +5,7 @@ public static class CadDraftDisplayModeParser
 {
     public static bool TryParse(string? value, out CadDraftDisplayMode mode)
     {
-        mode = CadDraftDisplayMode.Shaded;
+        mode = CadDraftDisplayMode.Simple;
         if (string.IsNullOrWhiteSpace(value))
             return false;
 
@@ -16,6 +16,9 @@ public static class CadDraftDisplayModeParser
                 return true;
             case "hidden" or "hiddenline" or "hlr":
                 mode = CadDraftDisplayMode.Hidden;
+                return true;
+            case "simple" or "wiresimple" or "wireshaded":
+                mode = CadDraftDisplayMode.Simple;
                 return true;
             case "shaded" or "shade":
                 mode = CadDraftDisplayMode.Shaded;
@@ -32,6 +35,7 @@ public static class CadDraftDisplayModeParser
     {
         CadDraftDisplayMode.Wire => "wire",
         CadDraftDisplayMode.Hidden => "hidden",
+        CadDraftDisplayMode.Simple => "simple",
         CadDraftDisplayMode.Shaded => "shaded",
         _ => "shadededges",
     };

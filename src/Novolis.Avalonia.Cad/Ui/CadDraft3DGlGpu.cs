@@ -42,6 +42,8 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         uniform float uFillCanvas;
         uniform sampler2D uAtlas;
         uniform float uUseAtlas;
+        uniform float uSimple;
+        uniform vec3 uSimpleColor;
         void main() {
             if (uFillCanvas > 0.5) {
                 FragColor = vec4(vColor.rgb, vColor.a);
@@ -50,6 +52,11 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             vec3 n = normalize(vNormal);
             if (!gl_FrontFacing) n = -n;
             float key = max(dot(n, uLight), 0.0);
+            if (uSimple > 0.5) {
+                float lit = 0.74 + 0.26 * key;
+                FragColor = vec4(clamp(uSimpleColor * lit, 0.0, 1.0), 1.0);
+                return;
+            }
             float fill = max(dot(n, uFill), 0.0);
             float lit = 0.32 + 0.68 * (key * 0.78 + fill * 0.22);
             vec3 shaded = clamp(vColor.rgb * lit, 0.0, 1.0);
@@ -102,6 +109,8 @@ internal sealed class CadDraft3DGlGpu : IDisposable
     private readonly int _uFillCanvas;
     private readonly int _uAtlas;
     private readonly int _uUseAtlas;
+    private readonly int _uSimple;
+    private readonly int _uSimpleColor;
     private readonly int _uMvpLine;
     private readonly List<float> _meshFloats = new(262144);
     private readonly List<float> _highlightFloats = new(8192);
@@ -116,6 +125,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
     private bool _fillCanvas;
     private bool _drawEdges;
     private bool _lightEdges;
+    private bool _simpleLook;
     private int _meshVertexCount;
     private int _highlightVertexCount;
     private int _lineVertexCount;
@@ -144,6 +154,8 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         _uFillCanvas = _gl.GetUniformLocation(_meshProgram, "uFillCanvas");
         _uAtlas = _gl.GetUniformLocation(_meshProgram, "uAtlas");
         _uUseAtlas = _gl.GetUniformLocation(_meshProgram, "uUseAtlas");
+        _uSimple = _gl.GetUniformLocation(_meshProgram, "uSimple");
+        _uSimpleColor = _gl.GetUniformLocation(_meshProgram, "uSimpleColor");
         _uMvpLine = _gl.GetUniformLocation(_lineProgram, "uMvp");
 
         _meshVao = _gl.GenVertexArray();
@@ -189,6 +201,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         bool fillCanvas,
         bool drawEdges,
         bool lightEdges,
+        bool simpleLook,
         bool rebuildScene,
         float gridElev,
         float gridStep,
@@ -213,15 +226,17 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             || _fillCanvas != fillCanvas
             || _drawEdges != drawEdges
             || _lightEdges != lightEdges
+            || _simpleLook != simpleLook
             || _meshVertexCount == 0)
         {
-            Rebuild(document, visible, clipY, fillCanvas, drawEdges, lightEdges);
+            Rebuild(document, visible, clipY, fillCanvas, drawEdges, lightEdges, simpleLook);
             _document = document;
             _clipY = clipY;
             _visibilityStamp = stamp;
             _fillCanvas = fillCanvas;
             _drawEdges = drawEdges;
             _lightEdges = lightEdges;
+            _simpleLook = simpleLook;
             _selectionStamp = int.MinValue;
         }
 
@@ -243,7 +258,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
                 EnsureGrid(gridElev, gridStep, pane.OrbitDistance);
                 _gl.Viewport(paneX, paneY, paneWidth, paneHeight);
                 _gl.EnableScissor(paneX, paneY, paneWidth, paneHeight);
-                DrawShaded(pane.ViewProjection, fillCanvas);
+                DrawShaded(pane.ViewProjection, pane.FillCanvas, pane.Simple, pane.DrawEdges);
             }
 
             _gl.DisableScissor();
@@ -252,7 +267,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         else
         {
             EnsureGrid(gridElev, gridStep, orbitDistance);
-            DrawShaded(viewProjection, fillCanvas);
+            DrawShaded(viewProjection, fillCanvas, simpleLook, drawEdges);
         }
 
         if (_msaaReady)
@@ -272,7 +287,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         }
     }
 
-    private void DrawShaded(Matrix4x4 viewProjection, bool fillCanvas)
+    private void DrawShaded(Matrix4x4 viewProjection, bool fillCanvas, bool simple, bool drawEdges)
     {
         if (_meshVertexCount >= 3)
         {
@@ -281,8 +296,10 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             _gl.Uniform3(_uLight, Light.X, Light.Y, Light.Z);
             _gl.Uniform3(_uFill, FillLight.X, FillLight.Y, FillLight.Z);
             _gl.Uniform1(_uFillCanvas, fillCanvas ? 1f : 0f);
+            _gl.Uniform1(_uSimple, simple ? 1f : 0f);
+            _gl.Uniform3(_uSimpleColor, 0.64f, 0.72f, 0.75f);
             _gl.Uniform1(_uAtlas, 0);
-            DrawMeshBatches(_meshVao);
+            DrawMeshBatches(_meshVao, simple);
         }
 
         if (_highlightVertexCount >= 3)
@@ -293,13 +310,14 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             _gl.Uniform3(_uLight, Light.X, Light.Y, Light.Z);
             _gl.Uniform3(_uFill, FillLight.X, FillLight.Y, FillLight.Z);
             _gl.Uniform1(_uFillCanvas, 0f);
+            _gl.Uniform1(_uSimple, 0f);
             _gl.Uniform1(_uUseAtlas, 0f);
             _gl.BindVertexArray(_highlightVao);
             _gl.DrawTriangles(_highlightVertexCount);
             _gl.DisableBlend();
         }
 
-        if (_lineVertexCount >= 2)
+        if (drawEdges && _lineVertexCount >= 2)
         {
             _gl.EnableBlend();
             _gl.UseProgram(_lineProgram);
@@ -460,7 +478,8 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         float? clipY,
         bool fillCanvas,
         bool drawEdges,
-        bool lightEdges)
+        bool lightEdges,
+        bool simpleLook)
     {
         _meshFloats.Clear();
         _lineFloats.Clear();
@@ -495,9 +514,21 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             if (mesh.TriangleCount == 0)
                 continue;
 
-            var finish = CadLook.Shade(document, entity, Vector3.UnitY);
-            ReadAlbedo(finish.Albedo, out var ar, out var ag, out var ab);
-            var alpha = System.Math.Clamp(finish.Alpha, 0f, 1f);
+            float ar, ag, ab, alpha;
+            if (simpleLook)
+            {
+                ar = 0.64f;
+                ag = 0.72f;
+                ab = 0.75f;
+                alpha = 1f;
+            }
+            else
+            {
+                var finish = CadLook.Shade(document, entity, Vector3.UnitY);
+                ReadAlbedo(finish.Albedo, out ar, out ag, out ab);
+                alpha = System.Math.Clamp(finish.Alpha, 0f, 1f);
+            }
+
             if (fillCanvas)
             {
                 ar = 18f / 255f;
@@ -508,7 +539,7 @@ internal sealed class CadDraft3DGlGpu : IDisposable
 
             float[][]? uv = null;
             uint texture = 0;
-            if (!fillCanvas)
+            if (!fillCanvas && !simpleLook)
                 TryBakeLook(document, entity, mesh, liveTextures, out uv, out texture);
 
             var start = _meshFloats.Count / 12;
@@ -658,13 +689,13 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         dest.Add(v);
     }
 
-    private void DrawMeshBatches(uint vao)
+    private void DrawMeshBatches(uint vao, bool simple)
     {
         _gl.BindVertexArray(vao);
         _gl.ActiveTexture0();
         foreach (var batch in _batches)
         {
-            if (batch.Texture != 0)
+            if (!simple && batch.Texture != 0)
             {
                 _gl.BindTexture2D(batch.Texture);
                 _gl.Uniform1(_uUseAtlas, 1f);

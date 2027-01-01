@@ -9,4 +9,8 @@ internal readonly record struct CadDraft3DGlPane(
     float Y,
     float Width,
     float Height,
-    float OrbitDistance);
+    float OrbitDistance,
+    bool Simple = false,
+    bool DrawEdges = false,
+    bool FillCanvas = false,
+    bool LightEdges = false);

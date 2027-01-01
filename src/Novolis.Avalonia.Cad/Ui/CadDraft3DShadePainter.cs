@@ -34,7 +34,9 @@ internal sealed class CadDraft3DShadePainter
     private Size _faceProjectSize;
     private Size _faceRasterSize;
     private bool _faceFillCanvas;
+    private bool _faceSimpleLook;
     private int _faceStride;
+    private bool _simpleLook;
 
     private static readonly Vector3 Light = Vector3.Normalize(new Vector3(0.38f, 0.86f, 0.34f));
     private static readonly Vector3 FillLight = Vector3.Normalize(new Vector3(-0.46f, 0.28f, -0.52f));
@@ -55,7 +57,7 @@ internal sealed class CadDraft3DShadePainter
         CadDocument document,
         Func<CadEntity, bool> visible,
         float? clipY = null) =>
-        EnsureScene(document, visible, clipY);
+        EnsureScene(document, visible, clipY, simpleLook: false);
 
     public WriteableBitmap Draw(
         Matrix4x4 vp,
@@ -71,9 +73,10 @@ internal sealed class CadDraft3DShadePainter
         float? clipY = null,
         Func<Guid, bool>? finding = null,
         float pixelScale = 1f,
-        int triangleStride = 1)
+        int triangleStride = 1,
+        bool simpleLook = false)
     {
-        EnsureScene(document, visible, clipY);
+        EnsureScene(document, visible, clipY, simpleLook);
 
         var scale = pixelScale is > 0.2f and < 0.999f ? pixelScale : 1f;
         var width = System.Math.Max(1, (int)System.Math.Ceiling(size.Width * scale));
@@ -86,18 +89,20 @@ internal sealed class CadDraft3DShadePainter
             && _faceProjectSize.Equals(size)
             && _faceRasterSize.Equals(drawSize)
             && _faceFillCanvas == fillCanvas
+            && _faceSimpleLook == simpleLook
             && _faceStride == stride)
         {
             Recolor(selected, hover, finding, fillCanvas);
         }
         else
         {
-            CollectFaces(eye, vp, size, drawSize, selected, hover, fillCanvas, finding, stride);
+            CollectFaces(eye, vp, size, drawSize, selected, hover, fillCanvas, simpleLook, finding, stride);
             _faceVp = vp;
             _faceEye = eye;
             _faceProjectSize = size;
             _faceRasterSize = drawSize;
             _faceFillCanvas = fillCanvas;
+            _faceSimpleLook = simpleLook;
             _faceStride = stride;
             _facesValid = true;
         }
@@ -108,12 +113,15 @@ internal sealed class CadDraft3DShadePainter
         return _bitmap!;
     }
 
-    private void EnsureScene(CadDocument document, Func<CadEntity, bool> visible, float? clipY)
+    private void EnsureScene(CadDocument document, Func<CadEntity, bool> visible, float? clipY, bool simpleLook)
     {
         if (!_sceneDirty
             && ReferenceEquals(_document, document)
-            && Nullable.Equals(_clipY, clipY))
+            && Nullable.Equals(_clipY, clipY)
+            && _simpleLook == simpleLook)
             return;
+
+        _simpleLook = simpleLook;
 
         _parts.Clear();
         ClearAtlases();
@@ -154,8 +162,11 @@ internal sealed class CadDraft3DShadePainter
             if (mesh.TriangleCount == 0)
                 continue;
 
-            var finish = CadLook.Shade(document, entity, Vector3.UnitY);
-            TryBakeLook(document, entity, mesh, out var atlas, out var uv);
+            var finish = simpleLook ? new CadResolvedMaterial() : CadLook.Shade(document, entity, Vector3.UnitY);
+            SKBitmap? atlas = null;
+            float[][]? uv = null;
+            if (!simpleLook)
+                TryBakeLook(document, entity, mesh, out atlas, out uv);
             _parts.Add(new ShadePart(
                 entity.Id,
                 BuildTriangles(mesh, uv),
@@ -174,6 +185,7 @@ internal sealed class CadDraft3DShadePainter
         Func<Guid, bool> selected,
         Func<Guid, bool> hover,
         bool fillCanvas,
+        bool simpleLook,
         Func<Guid, bool>? finding,
         int stride)
     {
@@ -186,7 +198,7 @@ internal sealed class CadDraft3DShadePainter
             foreach (var part in _parts)
             {
                 var highlight = Highlight(selected, hover, finding, part.Id);
-                Collect(part, eye, vp, projectSize, scaleX, scaleY, highlight, fillCanvas, stride, _opaque, _transparent);
+                Collect(part, eye, vp, projectSize, scaleX, scaleY, highlight, fillCanvas, simpleLook, stride, _opaque, _transparent);
             }
 
             return;
@@ -200,7 +212,7 @@ internal sealed class CadDraft3DShadePainter
             var highlight = Highlight(selected, hover, finding, part.Id);
             var opaque = new List<Face>();
             var transparent = new List<Face>();
-            Collect(part, eye, vp, projectSize, scaleX, scaleY, highlight, fillCanvas, stride, opaque, transparent);
+            Collect(part, eye, vp, projectSize, scaleX, scaleY, highlight, fillCanvas, simpleLook, stride, opaque, transparent);
             opaqueBags[i] = opaque;
             transparentBags[i] = transparent;
         });
@@ -219,6 +231,7 @@ internal sealed class CadDraft3DShadePainter
         float scaleY,
         Color? highlight,
         bool fillCanvas,
+        bool simpleLook,
         int stride,
         List<Face> opaque,
         List<Face> transparent)
@@ -226,7 +239,7 @@ internal sealed class CadDraft3DShadePainter
         for (var i = 0; i < part.Triangles.Length; i += stride)
         {
             var tri = part.Triangles[i];
-            if (!TryFace(part, tri, eye, vp, size, scaleX, scaleY, highlight, fillCanvas, out var face))
+            if (!TryFace(part, tri, eye, vp, size, scaleX, scaleY, highlight, fillCanvas, simpleLook, out var face))
                 continue;
             if (face.Alpha == 255)
                 opaque.Add(face);
@@ -245,6 +258,7 @@ internal sealed class CadDraft3DShadePainter
         float scaleY,
         Color? highlight,
         bool fillCanvas,
+        bool simpleLook,
         out Face face)
     {
         face = default;
@@ -271,6 +285,14 @@ internal sealed class CadDraft3DShadePainter
             cg = Canvas.G;
             cb = Canvas.B;
         }
+        else if (simpleLook)
+        {
+            var ndot = System.Math.Max(0f, Vector3.Dot(tri.Normal, Light));
+            var lit = 0.74f + 0.26f * ndot;
+            cr = Chan(0.64f * lit);
+            cg = Chan(0.72f * lit);
+            cb = Chan(0.75f * lit);
+        }
         else
         {
             CadMaterialShade.EvaluateMeshRgb(part.Stock, tri.Normal, Light, out var kr, out var kg, out var kb);
@@ -289,7 +311,7 @@ internal sealed class CadDraft3DShadePainter
             cr, cg, cb,
             fillCanvas ? null : highlight,
             fillCanvas ? (byte)255 : part.Alpha,
-            fillCanvas ? null : part.Atlas,
+            fillCanvas || simpleLook ? null : part.Atlas,
             tri.Ua, tri.Va, tri.Ub, tri.Vb, tri.Uc, tri.Vc,
             AlbedoByte(part.Stock.Albedo, 0),
             AlbedoByte(part.Stock.Albedo, 1),

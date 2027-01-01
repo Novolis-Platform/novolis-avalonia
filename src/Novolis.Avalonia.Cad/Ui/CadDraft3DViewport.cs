@@ -170,7 +170,7 @@ public sealed class CadDraft3DViewport : Panel
             return;
 
         EnsureFitted();
-        var display = CurrentDisplayMode();
+        var display = EffectiveDisplay();
         if (display == CadDraftDisplayMode.Wire)
         {
             if (_shadeView.IsVisible)
@@ -191,6 +191,18 @@ public sealed class CadDraft3DViewport : Panel
             var panes = _layout == CadDraft3DLayout.Quad ? BuildGlPanes(size) : null;
             var eye = _orbit.BuildEyePosition();
             var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
+            var rebuildSimple = panes is null
+                ? CadDraftDisplay.SimpleLook(display)
+                : panes.All(pane => pane.Simple);
+            var rebuildEdges = panes is null
+                ? CadDraftDisplay.DrawEdges(display)
+                : panes.Any(pane => pane.DrawEdges);
+            var rebuildFill = panes is null
+                ? CadDraftDisplay.FillCanvas(display)
+                : panes.Any(pane => pane.FillCanvas);
+            var rebuildLight = panes is null
+                ? CadDraftDisplay.LightEdges(display)
+                : panes.Any(pane => pane.LightEdges);
             _glView.Present(
                 _session.Document,
                 entity => IsShownAtLevel(entity, elev),
@@ -199,9 +211,10 @@ public sealed class CadDraft3DViewport : Panel
                 id => _findingIds.Contains(id),
                 vp,
                 _session.SliceTopY,
-                fillCanvas: display == CadDraftDisplayMode.Hidden,
-                drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
-                lightEdges: display == CadDraftDisplayMode.Hidden,
+                fillCanvas: rebuildFill,
+                drawEdges: rebuildEdges,
+                lightEdges: rebuildLight,
+                simpleLook: rebuildSimple,
                 gridElev: gridElev,
                 gridStep: _settings.Settings.GridStep,
                 orbitDistance: _orbit.Distance,
@@ -228,11 +241,12 @@ public sealed class CadDraft3DViewport : Panel
             entity => IsShownAtLevel(entity, elev),
             id => _session.IsSelected(id),
             id => id == _hoverId,
-            fillCanvas: display == CadDraftDisplayMode.Hidden,
-            drawEdges: display is CadDraftDisplayMode.ShadedEdges or CadDraftDisplayMode.Hidden,
-            lightEdges: display == CadDraftDisplayMode.Hidden,
+            fillCanvas: CadDraftDisplay.FillCanvas(display),
+            drawEdges: CadDraftDisplay.DrawEdges(display),
+            lightEdges: CadDraftDisplay.LightEdges(display),
             clipY: _session.SliceTopY,
             finding: id => _findingIds.Contains(id),
+            simpleLook: CadDraftDisplay.SimpleLook(display),
             pixelScale: size.Width >= 640
                 && (CameraInteracting || _session.Document.Entities.Count > 1500 || _shade.ShadedPartCount > 1500)
                 ? 0.5f
@@ -900,7 +914,7 @@ public sealed class CadDraft3DViewport : Panel
         CadDraft3DBoxGridPainter.Draw(
             context, vp, size, gridElev, gridExtent, _settings.Settings.GridStep,
             GridFloorPen, GridMajorPen, GridVertPen,
-            volume: CurrentDisplayMode() == CadDraftDisplayMode.Wire);
+            volume: EffectiveDisplay(pane) == CadDraftDisplayMode.Wire);
         DrawLevelPlane(context, vp, size, gridElev);
     }
 
@@ -927,7 +941,7 @@ public sealed class CadDraft3DViewport : Panel
         var eye = orbit.BuildEyePosition();
         var vp = BuildViewProjection(eye, orbit.Target, size, orbit);
         var elev = _settings.Settings.DrawElevation;
-        DrawVisibleEntities(context, vp, size, eye, elev);
+        DrawVisibleEntities(context, vp, size, eye, elev, EffectiveDisplay(pane));
         CadViewportOrientationHud.DrawDraft3D(context, vp, size, orbit.Target, orbit.Yaw, orbit.Pitch);
         if (pane.Index == ActivePaneIndex)
         {
@@ -939,9 +953,14 @@ public sealed class CadDraft3DViewport : Panel
     }
 
 
-    private void DrawVisibleEntities(DrawingContext context, Matrix4x4 vp, Size size, Vector3 eye, float elev)
+    private void DrawVisibleEntities(
+        DrawingContext context,
+        Matrix4x4 vp,
+        Size size,
+        Vector3 eye,
+        float elev,
+        CadDraftDisplayMode display)
     {
-        var display = CurrentDisplayMode();
         var wires = display == CadDraftDisplayMode.Wire
             || (_layout == CadDraft3DLayout.Quad && _glView.LastError is not null);
         foreach (var entity in _session.Document.Entities)
@@ -1169,13 +1188,7 @@ public sealed class CadDraft3DViewport : Panel
             lockAxis = "FREE";
         else
             lockAxis = "LOCK " + lockAxis;
-        var mode = CurrentDisplayMode() switch
-        {
-            CadDraftDisplayMode.Wire => "Wire",
-            CadDraftDisplayMode.Hidden => "Hidden",
-            CadDraftDisplayMode.Shaded => "Shaded",
-            _ => "Shaded edges",
-        };
+        var mode = CadDraftDisplay.HudName(EffectiveDisplay());
         var text = $"{mode}  ·  {snap}  ·  grid {_settings.Settings.GridStep:0.##} m  ·  {lockAxis}  ·  MMB orbit";
         var typeface = new Typeface("Segoe UI, Consolas, monospace");
         var formatted = new FormattedText(
@@ -1609,7 +1622,7 @@ public sealed class CadDraft3DViewport : Panel
             vp,
             PickPixels,
             _session.SliceTopY,
-            includeVolumes: CurrentDisplayMode() == CadDraftDisplayMode.Wire);
+            includeVolumes: EffectiveDisplay() == CadDraftDisplayMode.Wire);
 
     private static IEnumerable<(GripKind Kind, Vector3 World)> EnumerateGrips(CadEntity entity)
     {
@@ -1668,7 +1681,21 @@ public sealed class CadDraft3DViewport : Panel
     public CadDraftDisplayMode CurrentDisplayMode() =>
         CadDraftDisplayModeParser.TryParse(_settings.Settings.DisplayMode, out var mode)
             ? mode
-            : CadDraftDisplayMode.Shaded;
+            : CadDraftDisplayMode.Simple;
+
+    private CadDraftDisplayMode EffectiveDisplay() =>
+        EffectiveDisplay(VisiblePanes(Bounds.Size)[ActivePaneIndex]);
+
+    private CadDraftDisplayMode EffectiveDisplay(CadDraft3DPane pane)
+    {
+        var orbit = OrbitForPane(pane.Index);
+        return CadDraftDisplay.ForPane(
+            CurrentDisplayMode(),
+            _layout,
+            pane.DefaultView,
+            orbit.Yaw,
+            orbit.Pitch);
+    }
 
     public void SetDisplayMode(CadDraftDisplayMode mode)
     {
@@ -1798,13 +1825,18 @@ public sealed class CadDraft3DViewport : Panel
             var orbit = _paneOrbits[i];
             var paneSize = new Size(pane.Width, pane.Height);
             var eye = orbit.BuildEyePosition();
+            var look = EffectiveDisplay(pane);
             gl[i] = new CadDraft3DGlPane(
                 BuildViewProjection(eye, orbit.Target, paneSize, orbit),
                 (float)pane.X,
                 (float)pane.Y,
                 (float)pane.Width,
                 (float)pane.Height,
-                orbit.Distance);
+                orbit.Distance,
+                CadDraftDisplay.SimpleLook(look),
+                CadDraftDisplay.DrawEdges(look),
+                CadDraftDisplay.FillCanvas(look),
+                CadDraftDisplay.LightEdges(look));
         }
 
         return gl;
