@@ -893,6 +893,7 @@ public sealed class SceneSessionService : ISceneSession
             case "fov":
             case "roughness":
             case "follow":
+            case "state":
                 if (!TryReadScalar(command, out var scalar))
                     return Fail(SceneSessionActionIds.SetKeyframe, "value required.", "badArgs");
                 key.Scalar = scalar;
@@ -901,13 +902,18 @@ public sealed class SceneSessionService : ISceneSession
                 return Fail(SceneSessionActionIds.SetKeyframe, $"Unknown channel '{channel}'.", "badArgs");
         }
 
+        var stateId = command.Get("stateId") ?? command.Name;
+        if (channel == "state" && string.IsNullOrWhiteSpace(stateId))
+            return Fail(SceneSessionActionIds.SetKeyframe, "stateId required.", "badArgs");
+
         _document.Tracks ??= [];
         var track = _document.Tracks.FirstOrDefault(candidate =>
             candidate.NodeId == node.Id
-            && string.Equals(candidate.Channel, channel, StringComparison.OrdinalIgnoreCase));
+            && string.Equals(candidate.Channel, channel, StringComparison.OrdinalIgnoreCase)
+            && (channel != "state" || string.Equals(candidate.StateId, stateId, StringComparison.OrdinalIgnoreCase)));
         if (track is null)
         {
-            track = new SceneTrack { NodeId = node.Id, Channel = channel };
+            track = new SceneTrack { NodeId = node.Id, Channel = channel, StateId = channel == "state" ? stateId : null };
             _document.Tracks.Add(track);
         }
 

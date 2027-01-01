@@ -28,16 +28,19 @@ public sealed class SceneChromeShell : UserControl
     private SceneEditMode _lastMode = (SceneEditMode)(-1);
     private bool _stagePreview;
     private readonly bool _compactFile;
+    private readonly bool _staging;
 
     public SceneChromeShell(
         SceneEditorSurface surface,
         string? dumpsDirectoryTooltip = null,
         Control? hostTools = null,
-        bool compactFile = false)
+        bool compactFile = false,
+        bool staging = false)
     {
         _surface = surface ?? throw new ArgumentNullException(nameof(surface));
         _session = surface.Session;
         _compactFile = compactFile;
+        _staging = staging;
 
         _primitivesGroup = Chrome.Group("Primitives", surface.PrimitivePalette);
         _generatorsGroup = Chrome.Group("Generators", surface.GeneratorTools);
@@ -54,13 +57,14 @@ public sealed class SceneChromeShell : UserControl
         var row1Children = new List<Control>
         {
             Chrome.Group(_compactFile ? "View" : "File", BuildFileCluster(dumpsDirectoryTooltip)),
-            Chrome.Group("Edit", surface.EditModeBar),
-            Chrome.Group("Display", surface.DisplayModeBar),
-            Chrome.Group("Render", surface.RenderTools),
-            Chrome.Group("Transform", surface.TransformHud),
         };
+        if (!_staging)
+            row1Children.Add(Chrome.Group("Edit", surface.EditModeBar));
+        row1Children.Add(Chrome.Group("Display", surface.DisplayModeBar));
+        row1Children.Add(Chrome.Group("Render", surface.RenderTools));
+        row1Children.Add(Chrome.Group("Transform", surface.TransformHud));
         if (hostTools is not null)
-            row1Children.Add(Chrome.Group("Scene", hostTools));
+            row1Children.Add(Chrome.Group(_staging ? "Stage" : "Scene", hostTools));
 
         var row1 = BuildRow([.. row1Children]);
 
@@ -167,7 +171,7 @@ public sealed class SceneChromeShell : UserControl
         _lastMode = mode;
 
         _contextRow.Children.Clear();
-        if (_stagePreview)
+        if (_stagePreview || _staging)
         {
             _contextRow.Children.Add(_lookGroup);
             return;

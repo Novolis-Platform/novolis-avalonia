@@ -16,7 +16,8 @@ public sealed class SceneEditorSurface : UserControl
     public SceneEditorSurface(
         SceneSessionService? session = null,
         bool composeDefaultLayout = true,
-        SceneViewportBackendKind backend = SceneViewportBackendKind.OpenGl)
+        SceneViewportBackendKind backend = SceneViewportBackendKind.OpenGl,
+        bool staging = false)
     {
         _session = session ?? new SceneSessionService();
         ObjectManager = new ObjectManagerControl(_session) { Width = 320 };
@@ -28,7 +29,7 @@ public sealed class SceneEditorSurface : UserControl
         PrimitivePalette = new PrimitivePalette(_session);
         GeneratorTools = new GeneratorToolStrip(_session);
         MeshEditTools = new MeshEditToolStrip(_session);
-        LookTools = new LookToolStrip(_session);
+        LookTools = new LookToolStrip(_session, staging);
         RenderTools = new SceneRenderToolStrip(_session, () => this);
         MeshAttributes = new MeshAttributePanel(_session) { Width = 280 };
         TransformHud = new TransformHud(_session);
@@ -126,9 +127,9 @@ public sealed class SceneEditorSurface : UserControl
     public SceneChromeShell? Chrome { get; private set; }
 
     /// <summary>Builds the shared two-row chrome (call once per surface — reparents tool strips).</summary>
-    public SceneChromeShell CreateChrome(string? dumpsDirectoryTooltip = null, Control? hostTools = null, bool compactFile = false)
+    public SceneChromeShell CreateChrome(string? dumpsDirectoryTooltip = null, Control? hostTools = null, bool compactFile = false, bool staging = false)
     {
-        Chrome = new SceneChromeShell(this, dumpsDirectoryTooltip, hostTools, compactFile);
+        Chrome = new SceneChromeShell(this, dumpsDirectoryTooltip, hostTools, compactFile, staging);
         return Chrome;
     }
 
