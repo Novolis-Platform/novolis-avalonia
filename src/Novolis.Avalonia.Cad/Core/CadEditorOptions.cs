@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+﻿using System.Text.Json.Serialization;
 
 namespace Novolis.Avalonia.Cad.Core;
 
@@ -40,5 +40,7 @@ public sealed class CadEditorOptions
     public string Draft3DLayout { get; set; } = "single";
 
     /// <summary>Hide geometry whose lowest point is at or above this world Y. Null shows the full model.</summary>
+    /// <remarks>Session view only. Opening a document starts with the full model.</remarks>
+    [JsonIgnore]
     public float? SliceTopY { get; set; }
 }

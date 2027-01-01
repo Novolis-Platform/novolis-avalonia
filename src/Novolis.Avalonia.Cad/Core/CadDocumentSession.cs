@@ -130,6 +130,7 @@ public sealed class CadDocumentSession
             Document = CreateStarter();
             CadMaterialLibrary.Bind(Document, null);
             BindDocumentHierarchy();
+            ShowFullModel();
             DocumentPath = _settings.DocumentPath;
             Save();
             return;
@@ -138,6 +139,7 @@ public sealed class CadDocumentSession
         Document = CreateStarter();
         CadMaterialLibrary.Bind(Document, null);
         BindDocumentHierarchy();
+        ShowFullModel();
         DocumentPath = _settings.DocumentPath;
         Save();
     }
@@ -149,6 +151,7 @@ public sealed class CadDocumentSession
         CadMaterialLibrary.Bind(Document, null);
         BindDocumentHierarchy();
         ApplyStackedPlanElevation();
+        ShowFullModel();
         DocumentPath = _settings.DocumentPath;
         SelectedId = null;
         ClearSelectionIds();
@@ -165,6 +168,7 @@ public sealed class CadDocumentSession
         CadMaterialLibrary.Bind(Document, null);
         BindDocumentHierarchy();
         ApplyStackedPlanElevation();
+        ShowFullModel();
         DocumentPath = string.Empty;
         SelectedId = null;
         ClearSelectionIds();
@@ -181,6 +185,7 @@ public sealed class CadDocumentSession
         CadVec.EnsureDefaultLayer(Document);
         BindDocumentHierarchy();
         ApplyStackedPlanElevation();
+        ShowFullModel();
         DocumentPath = path;
         _settings.Settings.LastDocumentPath = path;
         _settings.RememberRecentDocument(path);
@@ -210,6 +215,7 @@ public sealed class CadDocumentSession
         ClearSelectionIds();
         BindDocumentHierarchy();
         ApplyStackedPlanElevation();
+        ShowFullModel();
         IsDirty = markDirty;
         Notify();
     }
@@ -633,6 +639,8 @@ public sealed class CadDocumentSession
 
         BindHierarchy(registry);
     }
+
+    private void ShowFullModel() => _settings.Settings.SliceTopY = null;
 
     private void ApplyStackedPlanElevation()
     {

@@ -28,10 +28,16 @@ public sealed class CadDocumentSessionTests
             session.SaveTo(path);
             await Assert.That(File.Exists(path)).IsTrue();
 
+            session.SliceTopY = 3.2f;
+            settings.Save();
+            var reloaded = new CadEditorSettings(root);
+            reloaded.Load();
+            await Assert.That(reloaded.Settings.SliceTopY).IsNull();
             session.OpenFromPath(path);
             await Assert.That(session.IsDirty).IsFalse();
             await Assert.That(session.Document.Format).IsEqualTo("novolis.cad");
             await Assert.That(session.Document.Entities.Count).IsGreaterThan(0);
+            await Assert.That(session.SliceTopY).IsNull();
         }
         finally
         {
