@@ -20,9 +20,9 @@ public sealed class SceneEditorSurface : UserControl
         bool staging = false)
     {
         _session = session ?? new SceneSessionService();
-        ObjectManager = new ObjectManagerControl(_session) { Width = 320 };
+        ObjectManager = new ObjectManagerControl(_session, staging) { Width = 320 };
         Viewport = new SceneViewportControl(_session, backend);
-        Properties = new PropertyInspectorControl(_session) { Width = 320 };
+        Properties = new PropertyInspectorControl(_session, staging) { Width = 320 };
         Properties.ViewportCamera = Viewport.Camera;
         EditModeBar = new SceneEditModeBar(_session);
         DisplayModeBar = new SceneDisplayModeBar(_session, shaded => SetShadedPreview(shaded));

@@ -15,12 +15,14 @@ namespace Novolis.Avalonia.Modeling.Ui;
 public sealed class PropertyInspectorControl : UserControl
 {
     private readonly SceneSessionService _session;
+    private readonly bool _staging;
     private readonly StackPanel _body = new() { Margin = new Thickness(8), Spacing = 6 };
     private bool _suppress;
 
-    public PropertyInspectorControl(SceneSessionService session)
+    public PropertyInspectorControl(SceneSessionService session, bool staging = false)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _staging = staging;
         Content = new DockPanel
         {
             Children =
@@ -98,14 +100,34 @@ public sealed class PropertyInspectorControl : UserControl
 
         _body.Children.Add(Label($"Name: {node.Name}"));
         _body.Children.Add(Label($"Kind: {node.GetType().Name}"));
-        _body.Children.Add(Label("Position"));
-        _body.Children.Add(NumericRow("X", (decimal)node.Transform.Position[0], v => SetPos(node, 0, (float)v), "scene.pos.x"));
-        _body.Children.Add(NumericRow("Y", (decimal)node.Transform.Position[1], v => SetPos(node, 1, (float)v), "scene.pos.y"));
-        _body.Children.Add(NumericRow("Z", (decimal)node.Transform.Position[2], v => SetPos(node, 2, (float)v), "scene.pos.z"));
-        _body.Children.Add(Label("Rotation °"));
-        _body.Children.Add(NumericRow("X", (decimal)node.Transform.RotationDeg[0], v => SetRot(node, 0, (float)v), "scene.rot.x"));
-        _body.Children.Add(NumericRow("Y", (decimal)node.Transform.RotationDeg[1], v => SetRot(node, 1, (float)v), "scene.rot.y"));
-        _body.Children.Add(NumericRow("Z", (decimal)node.Transform.RotationDeg[2], v => SetRot(node, 2, (float)v), "scene.rot.z"));
+        var readOnlyPart = _staging && IsStageInternal(node);
+        if (readOnlyPart)
+        {
+            var model = _session.Document.FindModelForNode(node.Id);
+            _body.Children.Add(Label("Linked model part. Geometry is read-only. Set hatch or lamp state in Model state; the timeline can key that state."));
+            if (model is not null && _session.Document.Find(model.GroupId) is { } group)
+            {
+                _body.Children.Add(Label("Model placement"));
+                _body.Children.Add(Label($"Position: {group.Transform.Position[0]:0.###}, {group.Transform.Position[1]:0.###}, {group.Transform.Position[2]:0.###}"));
+                _body.Children.Add(Label($"Rotation °: {group.Transform.RotationDeg[0]:0.###}, {group.Transform.RotationDeg[1]:0.###}, {group.Transform.RotationDeg[2]:0.###}"));
+                _body.Children.Add(Label($"Scale: {group.Transform.Scale[0]:0.###}, {group.Transform.Scale[1]:0.###}, {group.Transform.Scale[2]:0.###}"));
+            }
+        }
+        else
+        {
+            _body.Children.Add(Label("Position"));
+            _body.Children.Add(NumericRow("X", (decimal)node.Transform.Position[0], v => SetPos(node, 0, (float)v), "scene.pos.x"));
+            _body.Children.Add(NumericRow("Y", (decimal)node.Transform.Position[1], v => SetPos(node, 1, (float)v), "scene.pos.y"));
+            _body.Children.Add(NumericRow("Z", (decimal)node.Transform.Position[2], v => SetPos(node, 2, (float)v), "scene.pos.z"));
+            _body.Children.Add(Label("Rotation °"));
+            _body.Children.Add(NumericRow("X", (decimal)node.Transform.RotationDeg[0], v => SetRot(node, 0, (float)v), "scene.rot.x"));
+            _body.Children.Add(NumericRow("Y", (decimal)node.Transform.RotationDeg[1], v => SetRot(node, 1, (float)v), "scene.rot.y"));
+            _body.Children.Add(NumericRow("Z", (decimal)node.Transform.RotationDeg[2], v => SetRot(node, 2, (float)v), "scene.rot.z"));
+            _body.Children.Add(Label("Scale"));
+            _body.Children.Add(NumericRow("X", (decimal)node.Transform.Scale[0], v => SetScale(node, 0, (float)v), "scene.scale.x"));
+            _body.Children.Add(NumericRow("Y", (decimal)node.Transform.Scale[1], v => SetScale(node, 1, (float)v), "scene.scale.y"));
+            _body.Children.Add(NumericRow("Z", (decimal)node.Transform.Scale[2], v => SetScale(node, 2, (float)v), "scene.scale.z"));
+        }
 
         if (node is LightNode light)
         {
@@ -117,7 +139,8 @@ public sealed class PropertyInspectorControl : UserControl
             if (light.LightKind == LightKind.Area)
                 _body.Children.Add(Label($"Area: {light.AreaSize[0]:0.##} × {light.AreaSize[1]:0.##}"));
 
-            _body.Children.Add(IntensitySlider(light));
+            if (!readOnlyPart)
+                _body.Children.Add(IntensitySlider(light));
         }
 
         if (node is CameraNode cam)
@@ -549,6 +572,19 @@ public sealed class PropertyInspectorControl : UserControl
         _session.Execute(cmd);
     }
 
+    private void SetScale(SceneNode node, int axis, float value)
+    {
+        if (_suppress)
+            return;
+        var scale = new[] { node.Transform.Scale[0], node.Transform.Scale[1], node.Transform.Scale[2] };
+        scale[axis] = value <= 0 ? 0.001f : value;
+        _session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetTransform,
+            NodeId = node.Id.ToString(),
+        }.With("sx", scale[0]).With("sy", scale[1]).With("sz", scale[2]));
+    }
+
     private Control NumericRow(string label, decimal value, Action<decimal> onChanged, string? agentId = null)
     {
         var box = new NumericUpDown
@@ -586,5 +622,11 @@ public sealed class PropertyInspectorControl : UserControl
         row.Children.Add(caption);
         row.Children.Add(box);
         return row;
+    }
+
+    private bool IsStageInternal(SceneNode node)
+    {
+        var model = _session.Document.FindModelForNode(node.Id);
+        return model is not null && node.Id != model.GroupId;
     }
 }

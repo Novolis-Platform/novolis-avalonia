@@ -23,6 +23,7 @@ public sealed class ObjectManagerControl : UserControl
     private const int ChildPageSize = 80;
 
     private readonly SceneSessionService _session;
+    private readonly bool _staging;
     private readonly TreeView _tree;
     private readonly TextBox _filter;
     private readonly ComboBox _kind;
@@ -37,9 +38,10 @@ public sealed class ObjectManagerControl : UserControl
     private string _activeFilter = "";
     private string _activeKind = "All";
 
-    public ObjectManagerControl(SceneSessionService session)
+    public ObjectManagerControl(SceneSessionService session, bool staging = false)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _staging = staging;
 
         _filter = new TextBox
         {
@@ -251,12 +253,14 @@ public sealed class ObjectManagerControl : UserControl
         return depth <= 1 && childCount > 0;
     }
 
-    private List<SceneNode> MatchingChildren(SceneNode node) =>
-        _session.Document.ChildrenOf(node.Id)
+    private List<SceneNode> MatchingChildren(SceneNode node)
+    {
+        return _session.Document.ChildrenOf(node.Id)
             .Where(NodeOrDescendantMatches)
             .OrderBy(SortKey)
             .ThenBy(child => child.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
 
     private bool NodeOrDescendantMatches(SceneNode node)
     {
@@ -311,10 +315,14 @@ public sealed class ObjectManagerControl : UserControl
         menu.Items.Add(MenuItem("Show", () => SetVisible(node, true)));
         menu.Items.Add(MenuItem("Isolate", () => Isolate(node)));
         menu.Items.Add(MenuItem("Show all", ShowAll));
-        menu.Items.Add(new Separator());
-        menu.Items.Add(MenuItem("Rename", () => BeginRename(node)));
-        menu.Items.Add(MenuItem("Group", () => GroupSelection(node)));
-        menu.Items.Add(MenuItem("Delete", DeleteSelection));
+        if (!_staging || !IsStageInternal(node))
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuItem("Rename", () => BeginRename(node)));
+            menu.Items.Add(MenuItem("Group", () => GroupSelection(node)));
+            menu.Items.Add(MenuItem("Delete", DeleteSelection));
+        }
+
         return menu;
     }
 
@@ -501,7 +509,8 @@ public sealed class ObjectManagerControl : UserControl
         }
         else if (e.Key == Key.F2 && _session.Document.SelectionId is { } id && _session.Document.Find(id) is { } node)
         {
-            BeginRename(node);
+            if (!_staging || !IsStageInternal(node))
+                BeginRename(node);
             e.Handled = true;
         }
         else if (e.Key == Key.H && e.KeyModifiers.HasFlag(KeyModifiers.Control)
@@ -547,6 +556,12 @@ public sealed class ObjectManagerControl : UserControl
     }
 
     private static bool ContainsId(IEnumerable<TreeViewItem> items, Guid id) => FindItem(items, id) is not null;
+
+    private bool IsStageInternal(SceneNode node)
+    {
+        var model = _session.Document.FindModelForNode(node.Id);
+        return model is not null && node.Id != model.GroupId;
+    }
 
     private void CaptureExpanded(IEnumerable<TreeViewItem> items)
     {

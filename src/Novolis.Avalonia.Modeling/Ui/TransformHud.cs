@@ -19,6 +19,9 @@ public sealed class TransformHud : UserControl
     private readonly NumericUpDown _rx = Num("transform.rot.x");
     private readonly NumericUpDown _ry = Num("transform.rot.y");
     private readonly NumericUpDown _rz = Num("transform.rot.z");
+    private readonly NumericUpDown _sx = Num("transform.scale.x");
+    private readonly NumericUpDown _sy = Num("transform.scale.y");
+    private readonly NumericUpDown _sz = Num("transform.scale.z");
     private bool _suppress;
 
     public TransformHud(SceneSessionService session)
@@ -32,6 +35,7 @@ public sealed class TransformHud : UserControl
             {
                 Row("P", _px, _py, _pz),
                 Row("R", _rx, _ry, _rz),
+                Row("S", _sx, _sy, _sz),
             },
         };
         Wire(_px, ApplyPosition);
@@ -40,6 +44,9 @@ public sealed class TransformHud : UserControl
         Wire(_rx, ApplyRotation);
         Wire(_ry, ApplyRotation);
         Wire(_rz, ApplyRotation);
+        Wire(_sx, ApplyScale);
+        Wire(_sy, ApplyScale);
+        Wire(_sz, ApplyScale);
         _session.DocumentChanged += SyncFromSelection;
         SyncFromSelection();
     }
@@ -49,12 +56,16 @@ public sealed class TransformHud : UserControl
         _suppress = true;
         if (_session.Document.SelectionId is { } id && _session.Document.Find(id) is { } node)
         {
-            _px.Value = (decimal)node.Transform.Position[0];
-            _py.Value = (decimal)node.Transform.Position[1];
-            _pz.Value = (decimal)node.Transform.Position[2];
-            _rx.Value = (decimal)node.Transform.RotationDeg[0];
-            _ry.Value = (decimal)node.Transform.RotationDeg[1];
-            _rz.Value = (decimal)node.Transform.RotationDeg[2];
+            var placement = PlacementNode(node);
+            _px.Value = (decimal)placement.Transform.Position[0];
+            _py.Value = (decimal)placement.Transform.Position[1];
+            _pz.Value = (decimal)placement.Transform.Position[2];
+            _rx.Value = (decimal)placement.Transform.RotationDeg[0];
+            _ry.Value = (decimal)placement.Transform.RotationDeg[1];
+            _rz.Value = (decimal)placement.Transform.RotationDeg[2];
+            _sx.Value = (decimal)placement.Transform.Scale[0];
+            _sy.Value = (decimal)placement.Transform.Scale[1];
+            _sz.Value = (decimal)placement.Transform.Scale[2];
             IsEnabled = true;
         }
         else
@@ -65,6 +76,9 @@ public sealed class TransformHud : UserControl
             _rx.Value = 0;
             _ry.Value = 0;
             _rz.Value = 0;
+            _sx.Value = 1;
+            _sy.Value = 1;
+            _sz.Value = 1;
             IsEnabled = false;
         }
 
@@ -97,6 +111,25 @@ public sealed class TransformHud : UserControl
             Ry = (float)(_ry.Value ?? 0),
             Rz = (float)(_rz.Value ?? 0),
         });
+    }
+
+    private void ApplyScale()
+    {
+        if (_suppress || _session.Document.SelectionId is not { } id)
+            return;
+        _session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.SetTransform,
+            NodeId = id.ToString(),
+        }.With("sx", (float)(_sx.Value ?? 1)).With("sy", (float)(_sy.Value ?? 1)).With("sz", (float)(_sz.Value ?? 1)));
+    }
+
+    private SceneNode PlacementNode(SceneNode node)
+    {
+        if (!_session.Document.IsStage)
+            return node;
+        var model = _session.Document.FindModel(node.Id) ?? _session.Document.FindModelForNode(node.Id);
+        return model is not null && _session.Document.Find(model.GroupId) is { } group ? group : node;
     }
 
     private static void Wire(NumericUpDown box, Action apply) =>

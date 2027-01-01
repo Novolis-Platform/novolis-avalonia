@@ -36,7 +36,7 @@ namespace Novolis.Avalonia.Modeling.Session;
 [AgentAction("setboole", Summary = "Edit Boolean params", Params = "nodeId; booleanKind?; targetId?; cutterId?")]
 [AgentAction("addmodifier", Summary = "Add shaping modifier", Params = "modifierKind|weld,subdivision,optimize,bridge,extrude,bevel,inset,dissolve,knife; inputId?; distance?")]
 [AgentAction("setlight", Summary = "Edit light properties", Params = "nodeId; lightKind?; intensity?; name?")]
-[AgentAction("settransform", Summary = "Set node transform", Params = "nodeId; x?; y?; z?; rx?; ry?; rz?")]
+[AgentAction("settransform", Summary = "Set node transform", Params = "nodeId; x?; y?; z?; rx?; ry?; rz?; sx?; sy?; sz?")]
 [AgentAction("setkeyframe", Summary = "Set a scene keyframe on a node channel", Params = "nodeId?; channel?=position; time; x?; y?; z?; value?")]
 [AgentAction("settime", Summary = "Evaluate scene tracks at time", Params = "time")]
 [AgentAction("setactivecamera", Summary = "Set active look-through camera", Params = "nodeId")]

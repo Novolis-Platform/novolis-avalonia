@@ -451,17 +451,37 @@ public sealed class SceneSessionService : ISceneSession
             return Ok(SceneSessionActionIds.Select, "Cleared selection.");
         }
 
-        if (!Guid.TryParse(command.NodeId, out var id) || _document.Find(id) is null)
+        if (!Guid.TryParse(command.NodeId, out var id) || _document.Find(id) is not { } found)
             return Fail(SceneSessionActionIds.Select, "Unknown node.", "badNode");
-        _document.SelectionId = id;
+        _document.SelectionId = found.Id;
         RaiseChanged("select");
-        return Ok(SceneSessionActionIds.Select, $"Selected {id}.");
+        return Ok(SceneSessionActionIds.Select, $"Selected {found.Id}.");
     }
 
     private AgentCommandResult DoDelete()
     {
         if (_document.SelectionId is not { } id)
             return Fail(SceneSessionActionIds.Delete, "Nothing selected.", "noSelection");
+        if (_document.Find(id) is { } found && IsStageInternal(found))
+            return Fail(SceneSessionActionIds.Delete, "Linked model parts stay in the CAD file. Delete the model to unlink it.", "readOnly");
+        if (_document.IsStage && _document.FindModel(id) is { } model)
+        {
+            foreach (var entityId in model.EntityIds.ToList())
+            {
+                var node = _document.Find(entityId);
+                if (node is not null)
+                    _document.Nodes.Remove(node);
+            }
+
+            if (_document.Find(model.GroupId) is { } group)
+                _document.Nodes.Remove(group);
+            _document.Models?.Remove(model);
+            _document.SelectionId = null;
+            _evaluator.InvalidateAll();
+            RaiseChanged("delete");
+            return Ok(SceneSessionActionIds.Delete, "Deleted " + model.Name + ".");
+        }
+
         if (!_document.TryRemove(id))
             return Fail(SceneSessionActionIds.Delete, "Not found.", "badNode");
         _evaluator.InvalidateAll();
@@ -473,6 +493,7 @@ public sealed class SceneSessionService : ISceneSession
     {
         if (!TryResolveNode(command, out var node, out var fail))
             return fail!;
+        node = ResolveStagePlacement(node);
 
         var raw = Param(command, "visible");
         var visible = string.IsNullOrWhiteSpace(raw) ? !node.Visible : ParseFlag(raw);
@@ -486,6 +507,8 @@ public sealed class SceneSessionService : ISceneSession
     {
         if (!TryResolveNode(command, out var node, out var fail))
             return fail!;
+        if (IsStageInternal(node))
+            return Fail(SceneSessionActionIds.Rename, "Linked model parts are read-only. Rename the model or edit the CAD file.", "readOnly");
         var name = command.Name ?? Param(command, "name");
         if (string.IsNullOrWhiteSpace(name))
             return Fail(SceneSessionActionIds.Rename, "name required.", "badName");
@@ -498,6 +521,8 @@ public sealed class SceneSessionService : ISceneSession
     {
         if (!TryResolveNode(command, out var node, out var fail))
             return fail!;
+        if (IsStageInternal(node))
+            return Fail(SceneSessionActionIds.Reparent, "Linked model parts stay inside the model.", "readOnly");
 
         Guid? parentId = null;
         var rawParent = command.ParentId ?? Param(command, "parentId");
@@ -581,6 +606,22 @@ public sealed class SceneSessionService : ISceneSession
 
         node = found;
         return true;
+    }
+
+    private bool IsStageInternal(SceneNode node)
+    {
+        if (!_document.IsStage)
+            return false;
+        var model = _document.FindModelForNode(node.Id);
+        return model is not null && node.Id != model.GroupId;
+    }
+
+    private SceneNode ResolveStagePlacement(SceneNode node)
+    {
+        if (!_document.IsStage)
+            return node;
+        var model = _document.FindModel(node.Id) ?? _document.FindModelForNode(node.Id);
+        return model is not null && _document.Find(model.GroupId) is { } group ? group : node;
     }
 
     private static string? Param(AgentCommand command, string key) =>
@@ -831,8 +872,10 @@ public sealed class SceneSessionService : ISceneSession
 
     private AgentCommandResult DoSetLight(AgentCommand command)
     {
-        if (!TryGetSelectedOrNode(command.NodeId, out var node) || node is not LightNode light)
+        if (!TryGetSelectedOrNode(command.NodeId, out var node, remapPlacement: false) || node is not LightNode light)
             return Fail(SceneSessionActionIds.SetLight, "Select a light.", "badNode");
+        if (IsStageInternal(light))
+            return Fail(SceneSessionActionIds.SetLight, "Ship and station lamps use model state in the scene.", "readOnly");
         if (!string.IsNullOrWhiteSpace(command.LightKind))
             light.LightKind = ParseLightKind(command.LightKind);
         if (command.Intensity is { } intensity)
@@ -848,12 +891,16 @@ public sealed class SceneSessionService : ISceneSession
     {
         if (!TryGetSelectedOrNode(command.NodeId, out var node) || node is null)
             return Fail(SceneSessionActionIds.SetTransform, "Select a node.", "badNode");
+        node = ResolveStagePlacement(node);
         if (command.X is { } x) node.Transform.Position[0] = x;
         if (command.Y is { } y) node.Transform.Position[1] = y;
         if (command.Z is { } z) node.Transform.Position[2] = z;
         if (command.Rx is { } rx) node.Transform.RotationDeg[0] = rx;
         if (command.Ry is { } ry) node.Transform.RotationDeg[1] = ry;
         if (command.Rz is { } rz) node.Transform.RotationDeg[2] = rz;
+        if (TryReadScale(command, "sx", out var sx)) node.Transform.Scale[0] = sx;
+        if (TryReadScale(command, "sy", out var sy)) node.Transform.Scale[1] = sy;
+        if (TryReadScale(command, "sz", out var sz)) node.Transform.Scale[2] = sz;
         _evaluator.NotifyNodeChanged(node);
         RaiseChanged("settransform");
         return Ok(SceneSessionActionIds.SetTransform, "Transform updated.", node.Id.ToString());
@@ -863,6 +910,7 @@ public sealed class SceneSessionService : ISceneSession
     {
         if (!TryGetSelectedOrNode(command.NodeId, out var node) || node is null)
             return Fail(SceneSessionActionIds.SetKeyframe, "Select a node.", "badNode");
+        node = ResolveStagePlacement(node);
         if (!TryReadTime(command, out var time))
             return Fail(SceneSessionActionIds.SetKeyframe, "time required.", "badArgs");
 
@@ -872,6 +920,7 @@ public sealed class SceneSessionService : ISceneSession
         {
             case "position":
             case "rotation":
+            case "scale":
                 key.Vector =
                 [
                     command.X ?? ReadFloat(command, "x") ?? node.Transform.Position[0],
@@ -885,6 +934,15 @@ public sealed class SceneSessionService : ISceneSession
                         command.Rx ?? ReadFloat(command, "rx") ?? node.Transform.RotationDeg[0],
                         command.Ry ?? ReadFloat(command, "ry") ?? node.Transform.RotationDeg[1],
                         command.Rz ?? ReadFloat(command, "rz") ?? node.Transform.RotationDeg[2],
+                    ];
+                }
+                else if (channel == "scale")
+                {
+                    key.Vector =
+                    [
+                        ReadFloat(command, "sx") ?? node.Transform.Scale[0],
+                        ReadFloat(command, "sy") ?? node.Transform.Scale[1],
+                        ReadFloat(command, "sz") ?? node.Transform.Scale[2],
                     ];
                 }
                 break;
@@ -974,6 +1032,15 @@ public sealed class SceneSessionService : ISceneSession
 
     private static float? ReadFloat(AgentCommand command, string key) =>
         command.TryGetDouble(key, out var value) ? (float)value : null;
+
+    private static bool TryReadScale(AgentCommand command, string key, out float value)
+    {
+        value = 0;
+        var raw = command.Get(key);
+        return raw is not null
+            && float.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value)
+            && value > 0;
+    }
 
     private static bool TryReadScalar(AgentCommand command, out float scalar)
     {
@@ -1361,6 +1428,7 @@ public sealed class SceneSessionService : ISceneSession
         {
             if (!TryGetSelectedOrNode(command.NodeId, out var node) || node is null)
                 return Fail(SceneSessionActionIds.MoveSelection, "Select a node.", "noSelection");
+            node = ResolveStagePlacement(node);
             node.Transform.Position[0] += delta.X;
             node.Transform.Position[1] += delta.Y;
             node.Transform.Position[2] += delta.Z;
@@ -1471,18 +1539,22 @@ public sealed class SceneSessionService : ISceneSession
         return _document.Roots().FirstOrDefault()?.Id;
     }
 
-    private bool TryGetSelectedOrNode(string? nodeId, out SceneNode? node)
+    private bool TryGetSelectedOrNode(string? nodeId, out SceneNode? node, bool remapPlacement = true)
     {
         node = null;
         if (!string.IsNullOrWhiteSpace(nodeId) && Guid.TryParse(nodeId, out var id))
         {
             node = _document.Find(id);
+            if (node is not null && remapPlacement)
+                node = ResolveStagePlacement(node);
             return node is not null;
         }
 
         if (_document.SelectionId is { } sel)
         {
             node = _document.Find(sel);
+            if (node is not null && remapPlacement)
+                node = ResolveStagePlacement(node);
             return node is not null;
         }
 
