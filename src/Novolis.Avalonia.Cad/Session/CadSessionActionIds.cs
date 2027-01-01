@@ -86,6 +86,7 @@ public static class CadSessionActionIds
     public const string SetCylinderNormal = "setcylindernormal";
     public const string SetStandardView = "setstandardview";
     public const string SetDisplayMode = "setdisplaymode";
+    public const string SetDraft3DLayout = "setdraft3dlayout";
     public const string Measure = "measure";
     public const string ExportStl = "exportstl";
     public const string ExportObj = "exportobj";

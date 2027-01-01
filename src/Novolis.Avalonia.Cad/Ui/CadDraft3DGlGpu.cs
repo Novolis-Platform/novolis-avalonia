@@ -192,11 +192,13 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         bool rebuildScene,
         float gridElev,
         float gridStep,
-        float orbitDistance)
+        float orbitDistance,
+        CadDraft3DGlPane[]? panes = null)
     {
         EnsureMsaa(width, height);
         _gl.BindFramebuffer(_msaaReady ? (int)_msaaFbo : framebuffer);
         _gl.Viewport(width, height);
+        _gl.DisableScissor();
         _gl.EnableDepthLequal();
         _gl.EnableMultisample();
         _gl.SetCullFace(false);
@@ -230,6 +232,37 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             _hoverId = hoverId;
         }
 
+        if (panes is { Length: > 0 })
+        {
+            foreach (var pane in panes)
+            {
+                var paneWidth = System.Math.Max(1, (int)pane.Width);
+                var paneHeight = System.Math.Max(1, (int)pane.Height);
+                var paneX = (int)pane.X;
+                var paneY = (int)pane.Y;
+                EnsureGrid(gridElev, gridStep, pane.OrbitDistance);
+                _gl.Viewport(paneX, paneY, paneWidth, paneHeight);
+                _gl.EnableScissor(paneX, paneY, paneWidth, paneHeight);
+                DrawShaded(pane.ViewProjection, fillCanvas);
+            }
+
+            _gl.DisableScissor();
+            _gl.Viewport(width, height);
+        }
+        else
+        {
+            EnsureGrid(gridElev, gridStep, orbitDistance);
+            DrawShaded(viewProjection, fillCanvas);
+        }
+
+        if (_msaaReady)
+            _gl.BlitFramebuffer((int)_msaaFbo, framebuffer, width, height);
+        else
+            _gl.BindFramebuffer(framebuffer);
+    }
+
+    private void EnsureGrid(float gridElev, float gridStep, float orbitDistance)
+    {
         if (_gridVertexCount == 0
             || MathF.Abs(_gridElev - gridElev) > 1e-5f
             || MathF.Abs(_gridStep - gridStep) > 1e-5f
@@ -237,7 +270,10 @@ internal sealed class CadDraft3DGlGpu : IDisposable
         {
             RebuildGrid(gridElev, gridStep, orbitDistance);
         }
+    }
 
+    private void DrawShaded(Matrix4x4 viewProjection, bool fillCanvas)
+    {
         if (_meshVertexCount >= 3)
         {
             _gl.UseProgram(_meshProgram);
@@ -282,11 +318,6 @@ internal sealed class CadDraft3DGlGpu : IDisposable
             _gl.DrawLines(_gridVertexCount);
             _gl.DisableBlend();
         }
-
-        if (_msaaReady)
-            _gl.BlitFramebuffer((int)_msaaFbo, framebuffer, width, height);
-        else
-            _gl.BindFramebuffer(framebuffer);
     }
 
     public void ReadRgba(Span<byte> rgba, int width, int height) =>

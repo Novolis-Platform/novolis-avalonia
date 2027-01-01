@@ -28,18 +28,16 @@ public sealed class CadDraft3DViewport : Panel
     private readonly CadCommandBus _bus;
     private readonly CadToolController _tools;
 
-    private readonly OrbitCameraRig _orbit = new()
-    {
-        Target = new Vector3(0f, 0.5f, 0f),
-        Distance = 22f,
-        MinDistance = 0.02f,
-        MaxDistance = 500f,
-        MinPitch = -1.45f,
-        Yaw = 0.85f,
-        Pitch = 0.48f,
-        FieldOfViewDegrees = 50f,
-        SmoothRate = 0f,
-    };
+    private readonly OrbitCameraRig[] _paneOrbits =
+    [
+        CreateOrbit(),
+        CreateOrbit(),
+        CreateOrbit(),
+        CreateOrbit(),
+    ];
+    private CadDraft3DLayout _layout = CadDraft3DLayout.Single;
+    private int _activePane;
+    private OrbitCameraRig _orbit => _paneOrbits[_layout == CadDraft3DLayout.Quad ? _activePane : 0];
 
     private CadDocument? _fittedDocument;
     private CadDocument? _gridBoundsDocument;
@@ -139,7 +137,23 @@ public sealed class CadDraft3DViewport : Panel
         _tools.Changed += () => RefreshView();
         _dispatcher.ToolChanged += () => RefreshView();
         _dispatcher.ElevationChanged += () => RefreshView();
+        if (CadDraft3DLayoutParser.TryParse(_settings.Settings.Draft3DLayout, out var layout)
+            && layout == CadDraft3DLayout.Quad)
+            EnterQuadLayout();
     }
+
+    private static OrbitCameraRig CreateOrbit() => new()
+    {
+        Target = new Vector3(0f, 0.5f, 0f),
+        Distance = 22f,
+        MinDistance = 0.02f,
+        MaxDistance = 500f,
+        MinPitch = -1.45f,
+        Yaw = 0.85f,
+        Pitch = 0.48f,
+        FieldOfViewDegrees = 50f,
+        SmoothRate = 0f,
+    };
 
     private void RefreshView()
     {
@@ -166,8 +180,6 @@ public sealed class CadDraft3DViewport : Panel
             return;
         }
 
-        var eye = _orbit.BuildEyePosition();
-        var vp = BuildViewProjection(eye, _orbit.Target, size);
         var elev = _settings.Settings.DrawElevation;
         var gridElev = GridElevation();
         if (_glView.LastError is null)
@@ -176,6 +188,9 @@ public sealed class CadDraft3DViewport : Panel
                 _shadeView.IsVisible = false;
             if (!_glView.IsVisible)
                 _glView.IsVisible = true;
+            var panes = _layout == CadDraft3DLayout.Quad ? BuildGlPanes(size) : null;
+            var eye = _orbit.BuildEyePosition();
+            var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
             _glView.Present(
                 _session.Document,
                 entity => IsShownAtLevel(entity, elev),
@@ -189,16 +204,26 @@ public sealed class CadDraft3DViewport : Panel
                 lightEdges: display == CadDraftDisplayMode.Hidden,
                 gridElev: gridElev,
                 gridStep: _settings.Settings.GridStep,
-                orbitDistance: _orbit.Distance);
+                orbitDistance: _orbit.Distance,
+                panes: panes);
             return;
         }
 
         if (_glView.IsVisible)
             _glView.IsVisible = false;
+        if (_layout == CadDraft3DLayout.Quad)
+        {
+            if (_shadeView.IsVisible)
+                _shadeView.IsVisible = false;
+            return;
+        }
+
+        var singleEye = _orbit.BuildEyePosition();
+        var singleVp = BuildViewProjection(singleEye, _orbit.Target, size);
         var bitmap = _shade.Draw(
-            vp,
+            singleVp,
             size,
-            eye,
+            singleEye,
             _session.Document,
             entity => IsShownAtLevel(entity, elev),
             id => _session.IsSelected(id),
@@ -440,9 +465,14 @@ public sealed class CadDraft3DViewport : Panel
 
     private void FrameOrbit(Vector3 center, float radius, bool invalidate)
     {
-        _orbit.SnapTarget(center + new Vector3(0, MathF.Max(0.002f, radius * 0.12f), 0));
-        _orbit.Distance = CadDraft3DFrameCamera.DistanceFor(radius, _orbit.MinDistance, _orbit.MaxDistance);
-        CadDraft3DFrameCamera.UnstickFromThinSolids(_orbit, _session.Document, radius);
+        var target = center + new Vector3(0, MathF.Max(0.002f, radius * 0.12f), 0);
+        foreach (var orbit in _paneOrbits)
+        {
+            orbit.SnapTarget(target);
+            orbit.Distance = CadDraft3DFrameCamera.DistanceFor(radius, orbit.MinDistance, orbit.MaxDistance);
+            CadDraft3DFrameCamera.UnstickFromThinSolids(orbit, _session.Document, radius);
+        }
+
         if (!invalidate)
             return;
         RefreshView();
@@ -527,49 +557,38 @@ public sealed class CadDraft3DViewport : Panel
     public void SetFieldOfView(float degrees)
     {
         if (degrees > 1f)
-            _orbit.FieldOfViewDegrees = degrees;
+        {
+            foreach (var orbit in _paneOrbits)
+                orbit.FieldOfViewDegrees = degrees;
+        }
         RefreshView();
         ViewChanged?.Invoke();
     }
 
     public void SetStandardView(CadStandardView view)
     {
-        switch (view)
-        {
-            case CadStandardView.Top:
-                _orbit.Yaw = 0f;
-                _orbit.Pitch = 1.45f;
-                break;
-            case CadStandardView.Bottom:
-                _orbit.Yaw = 0f;
-                _orbit.Pitch = -1.45f;
-                break;
-            case CadStandardView.Front:
-                _orbit.Yaw = 0f;
-                _orbit.Pitch = 0f;
-                break;
-            case CadStandardView.Back:
-                _orbit.Yaw = MathF.PI;
-                _orbit.Pitch = 0f;
-                break;
-            case CadStandardView.Right:
-                _orbit.Yaw = MathF.PI * 0.5f;
-                _orbit.Pitch = 0f;
-                break;
-            case CadStandardView.Left:
-                _orbit.Yaw = -MathF.PI * 0.5f;
-                _orbit.Pitch = 0f;
-                break;
-            default:
-                _orbit.Yaw = 0.85f;
-                _orbit.Pitch = 0.48f;
-                break;
-        }
-
+        ApplyStandardView(_orbit, view);
         CadDraft3DFrameCamera.UnstickFromThinSolids(_orbit, _session.Document, _lastFrameRadius);
         RefreshView();
         ViewChanged?.Invoke();
     }
+
+    public CadDraft3DLayout CurrentLayout() => _layout;
+
+    public void SetDraft3DLayout(CadDraft3DLayout layout)
+    {
+        if (layout == CadDraft3DLayout.Quad)
+            EnterQuadLayout();
+        else
+            LeaveQuadLayout();
+        _settings.Settings.Draft3DLayout = CadDraft3DLayoutParser.ToStorage(_layout);
+        _settings.Save();
+        RefreshView();
+        ViewChanged?.Invoke();
+    }
+
+    public void ToggleDraft3DLayout() =>
+        SetDraft3DLayout(_layout == CadDraft3DLayout.Quad ? CadDraft3DLayout.Single : CadDraft3DLayout.Quad);
 
     public static bool TryParseStandardView(string? text, out CadStandardView view)
     {
@@ -583,15 +602,29 @@ public sealed class CadDraft3DViewport : Panel
     {
         base.OnPointerPressed(e);
         Focus();
-        var p = e.GetPosition(this);
+        var p = MapPointer(e.GetPosition(this), activate: true);
         var props = e.GetCurrentPoint(this).Properties;
+        if (e.ClickCount == 2
+            && _layout == CadDraft3DLayout.Quad
+            && props.IsLeftButtonPressed
+            && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            LeaveQuadLayout();
+            _settings.Settings.Draft3DLayout = CadDraft3DLayoutParser.ToStorage(_layout);
+            _settings.Save();
+            RefreshView();
+            ViewChanged?.Invoke();
+            e.Handled = true;
+            return;
+        }
+
         if (TryBeginOrbitOrPanOnPress(e, p, props))
             return;
 
         if (props.IsRightButtonPressed)
         {
             var eye = _orbit.BuildEyePosition();
-            var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+            var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
             var hit = HitTestScreen(p, vp);
             CadViewportMenu.Open(this, CadViewportMenu.Build(_session, SessionService, hit?.Id));
             e.Handled = true;
@@ -636,7 +669,7 @@ public sealed class CadDraft3DViewport : Panel
     private void HandleSelectToolPress(PointerPressedEventArgs e, Point p)
     {
         var eye = _orbit.BuildEyePosition();
-        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
         if (TryBeginGrip(p, vp))
         {
             e.Pointer.Capture(this);
@@ -656,10 +689,10 @@ public sealed class CadDraft3DViewport : Panel
     private void HandleMoveToolPress(PointerPressedEventArgs e, Point p)
     {
         var eye = _orbit.BuildEyePosition();
-        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
         if (TrySelectionOrigin(out var origin))
         {
-            var axis = CadMoveGizmo.Hit3D(p, vp, Bounds.Size, origin, ProjectOrNull);
+            var axis = CadMoveGizmo.Hit3D(p, vp, ActiveViewSize, origin, ProjectOrNull);
             if (axis != CadMoveAxis.None)
             {
                 BeginMoveSelection(e, p, axis);
@@ -709,7 +742,7 @@ public sealed class CadDraft3DViewport : Panel
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        var p = e.GetPosition(this);
+        var p = MapPointer(e.GetPosition(this), activate: !IsPointerBusy());
         if (_orbiting)
         {
             OrbitDrag((float)(p.X - _lastPointer.X), (float)(p.Y - _lastPointer.Y));
@@ -760,10 +793,10 @@ public sealed class CadDraft3DViewport : Panel
         if (_dispatcher.ActiveTool is CadToolKind.Select or CadToolKind.Move)
         {
             var eye = _orbit.BuildEyePosition();
-            var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+            var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
             var hoverId = HitTestScreen(p, vp)?.Id;
             var axis = _dispatcher.ActiveTool == CadToolKind.Move && TrySelectionOrigin(out var origin)
-                ? CadMoveGizmo.Hit3D(p, vp, Bounds.Size, origin, ProjectOrNull)
+                ? CadMoveGizmo.Hit3D(p, vp, ActiveViewSize, origin, ProjectOrNull)
                 : CadMoveAxis.None;
             if (hoverId == _hoverId && axis == _hoverAxis)
                 return;
@@ -828,6 +861,7 @@ public sealed class CadDraft3DViewport : Panel
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
+        MapPointer(e.GetPosition(this), activate: true);
         Zoom((float)e.Delta.Y);
         e.Handled = true;
     }
@@ -839,10 +873,20 @@ public sealed class CadDraft3DViewport : Panel
             return;
 
         context.FillRectangle(CanvasBrush, new Rect(size));
+        foreach (var pane in VisiblePanes(size))
+        {
+            using (context.PushClip(new Rect(pane.X, pane.Y, pane.Width, pane.Height)))
+            using (context.PushTransform(Matrix.CreateTranslation(pane.X, pane.Y)))
+                PaintBackPane(context, pane);
+        }
+    }
 
-        var eye = _orbit.BuildEyePosition();
-        var target = _orbit.Target;
-        var vp = BuildViewProjection(eye, target, size);
+    private void PaintBackPane(DrawingContext context, CadDraft3DPane pane)
+    {
+        var size = new Size(pane.Width, pane.Height);
+        var orbit = OrbitForPane(pane.Index);
+        var eye = orbit.BuildEyePosition();
+        var vp = BuildViewProjection(eye, orbit.Target, size, orbit);
         var gridElev = GridElevation();
 
         float? modelHalf = null;
@@ -852,7 +896,7 @@ public sealed class CadDraft3DViewport : Panel
             modelHalf = MathF.Max(span.X, span.Z) * 0.5f;
         }
 
-        var gridExtent = CadDraft3DBoxGridExtent.Compute(_orbit.Distance, _settings.Settings.GridStep, modelHalf);
+        var gridExtent = CadDraft3DBoxGridExtent.Compute(orbit.Distance, _settings.Settings.GridStep, modelHalf);
         CadDraft3DBoxGridPainter.Draw(
             context, vp, size, gridElev, gridExtent, _settings.Settings.GridStep,
             GridFloorPen, GridMajorPen, GridVertPen,
@@ -866,22 +910,41 @@ public sealed class CadDraft3DViewport : Panel
         if (size.Width < 2 || size.Height < 2)
             return;
 
-        var eye = _orbit.BuildEyePosition();
-        var target = _orbit.Target;
-        var vp = BuildViewProjection(eye, target, size);
+        foreach (var pane in VisiblePanes(size))
+        {
+            using (context.PushClip(new Rect(pane.X, pane.Y, pane.Width, pane.Height)))
+            using (context.PushTransform(Matrix.CreateTranslation(pane.X, pane.Y)))
+                PaintFrontPane(context, pane);
+            if (_layout == CadDraft3DLayout.Quad)
+                DrawPaneChrome(context, pane);
+        }
+    }
+
+    private void PaintFrontPane(DrawingContext context, CadDraft3DPane pane)
+    {
+        var size = new Size(pane.Width, pane.Height);
+        var orbit = OrbitForPane(pane.Index);
+        var eye = orbit.BuildEyePosition();
+        var vp = BuildViewProjection(eye, orbit.Target, size, orbit);
         var elev = _settings.Settings.DrawElevation;
         DrawVisibleEntities(context, vp, size, eye, elev);
-        DrawGrips(context, vp, size);
-        DrawMoveGizmo(context, vp, size);
-        DrawMarquee(context);
-        DrawHud(context, size);
+        if (pane.Index == ActivePaneIndex)
+        {
+            DrawGrips(context, vp, size);
+            DrawMoveGizmo(context, vp, size);
+            DrawMarquee(context);
+            DrawHud(context, size);
+        }
+        else if (_layout == CadDraft3DLayout.Quad)
+            DrawPaneLabel(context, pane.Label);
     }
 
 
     private void DrawVisibleEntities(DrawingContext context, Matrix4x4 vp, Size size, Vector3 eye, float elev)
     {
         var display = CurrentDisplayMode();
-        var wires = display == CadDraftDisplayMode.Wire;
+        var wires = display == CadDraftDisplayMode.Wire
+            || (_layout == CadDraft3DLayout.Quad && _glView.LastError is not null);
         foreach (var entity in _session.Document.Entities)
         {
             if (!entity.Visible || !IsShownAtLevel(entity, elev))
@@ -1151,7 +1214,7 @@ public sealed class CadDraft3DViewport : Panel
         }
 
         var eye = _orbit.BuildEyePosition();
-        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
         var entity = HitTestScreen(_markStart, vp);
         if (entity is not null)
             ApplyPick(entity.Id, e.KeyModifiers);
@@ -1163,7 +1226,7 @@ public sealed class CadDraft3DViewport : Panel
     {
         var rect = new Rect(_markStart, _markEnd);
         var eye = _orbit.BuildEyePosition();
-        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
+        var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
         var hits = new List<Guid>();
         foreach (var entity in _session.Document.Entities)
         {
@@ -1171,7 +1234,7 @@ public sealed class CadDraft3DViewport : Panel
                 continue;
             if (!CadQuery.TryBounds(_session.Document, entity, out var bounds))
                 continue;
-            if (BoundsHitMarquee(bounds, rect, vp, Bounds.Size))
+            if (BoundsHitMarquee(bounds, rect, vp, ActiveViewSize))
                 hits.Add(entity.Id);
         }
 
@@ -1276,12 +1339,15 @@ public sealed class CadDraft3DViewport : Panel
         IPen pen) =>
         CadDraft3DWorldLine.Draw(context, vp, size, a, b, pen);
 
-    private Matrix4x4 BuildViewProjection(Vector3 eye, Vector3 target, Size size)
+    private Matrix4x4 BuildViewProjection(Vector3 eye, Vector3 target, Size size) =>
+        BuildViewProjection(eye, target, size, _orbit);
+
+    private static Matrix4x4 BuildViewProjection(Vector3 eye, Vector3 target, Size size, OrbitCameraRig orbit)
     {
         var view = CadDraft3DProjection.CreateLookAt(eye, target, Vector3.UnitY);
         var aspect = (float)(size.Width / System.Math.Max(1, size.Height));
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(
-            _orbit.FieldOfViewDegrees * (MathF.PI / 180f),
+            orbit.FieldOfViewDegrees * (MathF.PI / 180f),
             aspect,
             0.05f,
             2000f);
@@ -1296,7 +1362,7 @@ public sealed class CadDraft3DViewport : Panel
             _orbit.BuildEyePosition(),
             _orbit.Target,
             _orbit.FieldOfViewDegrees,
-            Bounds.Size,
+            ActiveViewSize,
             screen,
             _settings.Settings.DrawElevation,
             out hit);
@@ -1347,9 +1413,9 @@ public sealed class CadDraft3DViewport : Panel
         if (!TrySelectionOrigin(out var origin) || _moveAxis == CadMoveAxis.None)
             return Vector3.Zero;
         var eye = _orbit.BuildEyePosition();
-        var vp = BuildViewProjection(eye, _orbit.Target, Bounds.Size);
-        if (ProjectOrNull(vp, Bounds.Size, origin) is not { } start
-            || ProjectOrNull(vp, Bounds.Size, origin + CadMoveGizmo.AxisVector(_moveAxis)) is not { } unit)
+        var vp = BuildViewProjection(eye, _orbit.Target, ActiveViewSize);
+        if (ProjectOrNull(vp, ActiveViewSize, origin) is not { } start
+            || ProjectOrNull(vp, ActiveViewSize, origin + CadMoveGizmo.AxisVector(_moveAxis)) is not { } unit)
             return Vector3.Zero;
         var axis = new Vector2((float)(unit.X - start.X), (float)(unit.Y - start.Y));
         var len = axis.Length();
@@ -1385,7 +1451,7 @@ public sealed class CadDraft3DViewport : Panel
         if (selected is null || !IsEntityVisible(selected))
             return false;
 
-        var size = Bounds.Size;
+        var size = ActiveViewSize;
         GripKind? best = null;
         var bestDist = PickPixels;
         foreach (var (kind, world) in EnumerateGrips(selected))
@@ -1534,7 +1600,7 @@ public sealed class CadDraft3DViewport : Panel
             _orbit.BuildEyePosition(),
             _orbit.Target,
             _orbit.FieldOfViewDegrees,
-            Bounds.Size,
+            ActiveViewSize,
             screen,
             vp,
             PickPixels,
@@ -1577,7 +1643,7 @@ public sealed class CadDraft3DViewport : Panel
 
     private float EstimatePixelsPerMeterAt(Vector3 world)
     {
-        var size = Bounds.Size;
+        var size = ActiveViewSize;
         if (size.Width < 1)
             return 40f;
         var eye = _orbit.BuildEyePosition();
@@ -1604,6 +1670,163 @@ public sealed class CadDraft3DViewport : Panel
     {
         _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
         RefreshView();
+    }
+
+    private int ActivePaneIndex => _layout == CadDraft3DLayout.Quad ? _activePane : 0;
+
+    private Size ActiveViewSize
+    {
+        get
+        {
+            if (_layout != CadDraft3DLayout.Quad)
+                return Bounds.Size;
+            var pane = CadDraft3DQuadLayout.Pane(Bounds.Width, Bounds.Height, _activePane);
+            return new Size(pane.Width, pane.Height);
+        }
+    }
+
+    private CadDraft3DPane[] VisiblePanes(Size size) =>
+        _layout == CadDraft3DLayout.Quad
+            ? CadDraft3DQuadLayout.Panes(size.Width, size.Height)
+            : [new CadDraft3DPane(0, 0, 0, size.Width, size.Height, CadStandardView.Iso, "Iso")];
+
+    private OrbitCameraRig OrbitForPane(int index) =>
+        _paneOrbits[_layout == CadDraft3DLayout.Quad ? index : 0];
+
+    private bool IsPointerBusy() =>
+        _orbiting || _panning || _marking || _moving || _activeGrip is not null;
+
+    private Point MapPointer(Point screen, bool activate)
+    {
+        if (_layout != CadDraft3DLayout.Quad)
+            return screen;
+
+        if (activate)
+        {
+            var hit = CadDraft3DQuadLayout.HitIndex(Bounds.Width, Bounds.Height, screen.X, screen.Y);
+            if (hit >= 0 && hit != _activePane)
+            {
+                _activePane = hit;
+                RefreshView();
+            }
+        }
+
+        var pane = CadDraft3DQuadLayout.Pane(Bounds.Width, Bounds.Height, _activePane);
+        return new Point(screen.X - pane.X, screen.Y - pane.Y);
+    }
+
+    private void EnterQuadLayout()
+    {
+        if (_layout != CadDraft3DLayout.Quad)
+        {
+            var source = _paneOrbits[0];
+            for (var i = 1; i < _paneOrbits.Length; i++)
+                CopyOrbit(source, _paneOrbits[i]);
+            ApplyStandardView(_paneOrbits[0], CadStandardView.Top);
+            ApplyStandardView(_paneOrbits[1], CadStandardView.Iso);
+            ApplyStandardView(_paneOrbits[2], CadStandardView.Front);
+            ApplyStandardView(_paneOrbits[3], CadStandardView.Right);
+            _activePane = 1;
+        }
+
+        _layout = CadDraft3DLayout.Quad;
+    }
+
+    private void LeaveQuadLayout()
+    {
+        if (_layout == CadDraft3DLayout.Quad)
+            CopyOrbit(_paneOrbits[_activePane], _paneOrbits[0]);
+        _activePane = 0;
+        _layout = CadDraft3DLayout.Single;
+    }
+
+    private static void CopyOrbit(OrbitCameraRig from, OrbitCameraRig to)
+    {
+        to.SnapTarget(from.Target);
+        to.Distance = from.Distance;
+        to.Yaw = from.Yaw;
+        to.Pitch = from.Pitch;
+        to.FieldOfViewDegrees = from.FieldOfViewDegrees;
+    }
+
+    private void ApplyStandardView(OrbitCameraRig orbit, CadStandardView view)
+    {
+        switch (view)
+        {
+            case CadStandardView.Top:
+                orbit.Yaw = 0f;
+                orbit.Pitch = 1.45f;
+                break;
+            case CadStandardView.Bottom:
+                orbit.Yaw = 0f;
+                orbit.Pitch = -1.45f;
+                break;
+            case CadStandardView.Front:
+                orbit.Yaw = 0f;
+                orbit.Pitch = 0f;
+                break;
+            case CadStandardView.Back:
+                orbit.Yaw = MathF.PI;
+                orbit.Pitch = 0f;
+                break;
+            case CadStandardView.Right:
+                orbit.Yaw = MathF.PI * 0.5f;
+                orbit.Pitch = 0f;
+                break;
+            case CadStandardView.Left:
+                orbit.Yaw = -MathF.PI * 0.5f;
+                orbit.Pitch = 0f;
+                break;
+            default:
+                orbit.Yaw = 0.85f;
+                orbit.Pitch = 0.48f;
+                break;
+        }
+    }
+
+    private CadDraft3DGlPane[] BuildGlPanes(Size size)
+    {
+        var panes = CadDraft3DQuadLayout.Panes(size.Width, size.Height);
+        var gl = new CadDraft3DGlPane[panes.Length];
+        for (var i = 0; i < panes.Length; i++)
+        {
+            var pane = panes[i];
+            var orbit = _paneOrbits[i];
+            var paneSize = new Size(pane.Width, pane.Height);
+            var eye = orbit.BuildEyePosition();
+            gl[i] = new CadDraft3DGlPane(
+                BuildViewProjection(eye, orbit.Target, paneSize, orbit),
+                (float)pane.X,
+                (float)pane.Y,
+                (float)pane.Width,
+                (float)pane.Height,
+                orbit.Distance);
+        }
+
+        return gl;
+    }
+
+    private void DrawPaneChrome(DrawingContext context, CadDraft3DPane pane)
+    {
+        var active = pane.Index == _activePane;
+        var pen = new Pen(
+            new SolidColorBrush(active ? Color.FromRgb(255, 200, 90) : Color.FromArgb(140, 80, 100, 120)),
+            active ? 1.6 : 1);
+        context.DrawRectangle(null, pen, new Rect(pane.X + 0.5, pane.Y + 0.5, pane.Width - 1, pane.Height - 1));
+        if (pane.Index == _activePane)
+            DrawPaneLabel(context, pane.Label, pane.X, pane.Y);
+    }
+
+    private void DrawPaneLabel(DrawingContext context, string label, double x = 8, double y = 6)
+    {
+        var formatted = new FormattedText(
+            label,
+            System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Segoe UI, Consolas, monospace"),
+            12,
+            HudBrush);
+        context.DrawText(formatted, new Point(x + 8, y + 6));
     }
 
     private static bool CadEntityTessellatorHasMesh(CadEntity entity) =>

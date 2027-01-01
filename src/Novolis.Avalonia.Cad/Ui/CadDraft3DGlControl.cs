@@ -37,6 +37,7 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
     private float _gridElev;
     private float _gridStep = 0.5f;
     private float _orbitDistance = 22f;
+    private CadDraft3DGlPane[]? _panes;
 
     public CadDraft3DGlControl()
     {
@@ -70,7 +71,8 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
         bool lightEdges,
         float gridElev,
         float gridStep,
-        float orbitDistance)
+        float orbitDistance,
+        CadDraft3DGlPane[]? panes = null)
     {
         _document = document;
         _visible = visible;
@@ -85,6 +87,7 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
         _gridElev = gridElev;
         _gridStep = gridStep;
         _orbitDistance = orbitDistance;
+        _panes = panes;
         RequestPresent();
     }
 
@@ -174,7 +177,8 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
                 rebuild,
                 _gridElev,
                 _gridStep,
-                _orbitDistance);
+                _orbitDistance,
+                ScalePanes(_panes, scale, w, h));
             RememberFrame(w, h);
         }
         catch (Exception ex)
@@ -183,6 +187,26 @@ internal sealed class CadDraft3DGlControl : OpenGlControlBase
             _glReady = false;
             Failed?.Invoke();
         }
+    }
+
+    private static CadDraft3DGlPane[]? ScalePanes(CadDraft3DGlPane[]? panes, double scale, int framebufferWidth, int framebufferHeight)
+    {
+        if (panes is null || panes.Length == 0)
+            return null;
+
+        var scaled = new CadDraft3DGlPane[panes.Length];
+        for (var i = 0; i < panes.Length; i++)
+        {
+            var pane = panes[i];
+            var x = (int)System.Math.Round(pane.X * scale);
+            var yTop = (int)System.Math.Round(pane.Y * scale);
+            var width = System.Math.Max(1, (int)System.Math.Round(pane.Width * scale));
+            var height = System.Math.Max(1, (int)System.Math.Round(pane.Height * scale));
+            var y = framebufferHeight - yTop - height;
+            scaled[i] = pane with { X = x, Y = y, Width = width, Height = height };
+        }
+
+        return scaled;
     }
 
     private void RememberFrame(int w, int h)

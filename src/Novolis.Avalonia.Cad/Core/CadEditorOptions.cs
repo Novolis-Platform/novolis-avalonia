@@ -36,6 +36,9 @@ public sealed class CadEditorOptions
     /// <summary>Draft 3D display: <c>wire</c>, <c>hidden</c>, <c>shaded</c>, or <c>shadededges</c>.</summary>
     public string DisplayMode { get; set; } = "shaded";
 
+    /// <summary>Draft 3D layout: <c>single</c> or <c>quad</c> (Top / Iso / Front / Right).</summary>
+    public string Draft3DLayout { get; set; } = "single";
+
     /// <summary>Hide geometry whose lowest point is at or above this world Y. Null shows the full model.</summary>
     public float? SliceTopY { get; set; }
 }

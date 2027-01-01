@@ -321,6 +321,7 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.SetCylinderNormal => CadObjectActions.SetCylinderNormal(_bus, _document, command),
             CadSessionActionIds.SetStandardView => SetStandardView(command),
             CadSessionActionIds.SetDisplayMode => SetDisplayMode(command),
+            CadSessionActionIds.SetDraft3DLayout => SetDraft3DLayout(command),
             CadSessionActionIds.Measure => CadExchangeActions.Measure(_document),
             CadSessionActionIds.ExportStl => CadExchangeActions.ExportStl(_document, command),
             CadSessionActionIds.ExportObj => CadExchangeActions.ExportObj(_document, command),
@@ -370,7 +371,7 @@ public sealed class CadSessionService : ICadSession
                   ?? (command.Properties is not null
                       && command.Properties.TryGetValue("workspace", out var w) ? w : null);
         if (string.IsNullOrWhiteSpace(raw))
-            return Fail(CadSessionActionIds.SetStudioWorkspace, "workspace required (draft2d|draft3d|model|stage|rendering|simulation|ship). walkabout enables Raylib walkabout rendering.", "badWorkspace");
+            return Fail(CadSessionActionIds.SetStudioWorkspace, "workspace required (draft2d|draft3d|model|stage|rendering|simulation). walkabout enables Raylib walkabout rendering.", "badWorkspace");
 
         var key = raw.Trim().ToLowerInvariant() switch
         {
@@ -381,7 +382,7 @@ public sealed class CadSessionService : ICadSession
             "stage" or "stage/render" => "stage",
             "rendering" or "render" => "rendering",
             "simulation" or "simulate" or "validate" => "simulation",
-            "ship" or "shipdesign" or "ship-designer" => "ship",
+            "ship" or "shipdesign" or "ship-designer" => "draft3d",
             _ => null,
         };
         if (key is null)
@@ -685,6 +686,17 @@ public sealed class CadSessionService : ICadSession
         _settings.Settings.DisplayMode = CadDraftDisplayModeParser.ToStorage(mode);
         Editor?.SetDisplayMode(mode);
         return Ok(CadSessionActionIds.SetDisplayMode, $"Display {CadDraftDisplayModeParser.ToStorage(mode)}.");
+    }
+
+    private CadCommandResultDto SetDraft3DLayout(CadCommandDto command)
+    {
+        var name = command.Kind ?? command.Mode ?? command.Prompt;
+        if (!CadDraft3DLayoutParser.TryParse(name, out var layout))
+            return Fail(CadSessionActionIds.SetDraft3DLayout, "Use single or quad.", "badArgs");
+        if (Editor is null)
+            return Fail(CadSessionActionIds.SetDraft3DLayout, "No Draft 3D viewport is attached.", "noEditor");
+        Editor.SetDraft3DLayout(layout);
+        return Ok(CadSessionActionIds.SetDraft3DLayout, $"Layout {CadDraft3DLayoutParser.ToStorage(layout)}.");
     }
 
     private CadCommandResultDto RenderStill(CadCommandDto command)
@@ -1222,7 +1234,7 @@ public sealed class CadSessionService : ICadSession
         A(CadSessionActionIds.AddMaterial, "Add material", true),
         A(CadSessionActionIds.AddLight, "Add light", true),
         A(CadSessionActionIds.AddCamera, "Add camera", true),
-        A(CadSessionActionIds.SetStudioWorkspace, "Set studio view (draft2d|draft3d|model|stage|rendering|simulation|ship) or walkabout rendering", true),
+        A(CadSessionActionIds.SetStudioWorkspace, "Set studio view (draft2d|draft3d|model|stage|rendering|simulation) or walkabout rendering", true),
         A(CadSessionActionIds.ExportScene, "Export .nov3djson", true),
         A(CadSessionActionIds.BridgeScene, "Bridge to Scene (in-memory)", true),
         A(CadSessionActionIds.SetMaterial, "Set material on selection", _document.SelectedId is not null, "Nothing selected"),
@@ -1291,6 +1303,7 @@ public sealed class CadSessionService : ICadSession
             _document.SelectedEntity?.Kind == "cylinder", "Select a cylinder"),
         A(CadSessionActionIds.SetStandardView, "Set standard view (iso|top|bottom|front|back|left|right)", true),
         A(CadSessionActionIds.SetDisplayMode, "Set Draft 3D display (wire|hidden|shaded|shadededges)", true),
+        A(CadSessionActionIds.SetDraft3DLayout, "Set Draft 3D layout (single|quad)", true),
         A(CadSessionActionIds.Measure, "Measure selection size or center distance",
             _document.SelectedId is not null || _document.SelectedIds.Count > 0 || _document.SelectedGroupIds.Count > 0, "Nothing selected"),
         A(CadSessionActionIds.ExportStl, "Export STL", true),

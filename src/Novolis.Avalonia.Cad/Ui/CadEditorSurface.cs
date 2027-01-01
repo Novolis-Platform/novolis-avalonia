@@ -183,6 +183,10 @@ public sealed class CadEditorSurface : Panel
         Draft3DViewport.SetDisplayMode(mode);
     }
 
+    public void SetDraft3DLayout(CadDraft3DLayout layout) => Draft3DViewport.SetDraft3DLayout(layout);
+
+    public void ToggleDraft3DLayout() => Draft3DViewport.ToggleDraft3DLayout();
+
     public void FrameSelection()
     {
         var ids = Session.FrameIds;

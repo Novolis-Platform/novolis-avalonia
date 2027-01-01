@@ -75,6 +75,7 @@ public sealed class AgentParityCatalogTests
         CadSessionActionIds.SetPose,
         CadSessionActionIds.SetStandardView,
         CadSessionActionIds.SetDisplayMode,
+        CadSessionActionIds.SetDraft3DLayout,
         CadSessionActionIds.Measure,
         CadSessionActionIds.ExportStl,
         CadSessionActionIds.ExportObj,
