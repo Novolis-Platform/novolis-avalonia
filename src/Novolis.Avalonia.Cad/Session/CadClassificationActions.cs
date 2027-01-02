@@ -28,7 +28,7 @@ internal static class CadClassificationActions
     public static CadCommandResultDto SoloLayer(CadDocumentSession document, CadCommandDto command)
     {
         var name = NameOf(command);
-        if (string.IsNullOrWhiteSpace(name) || string.Equals(name, "none", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(name))
         {
             document.SetSoloLayer(null);
             return Ok(CadSessionActionIds.SoloLayer, "Cleared layer solo.");
@@ -66,11 +66,31 @@ internal static class CadClassificationActions
     public static CadCommandResultDto SelectSpace(CadDocumentSession document, CadCommandDto command)
     {
         var name = NameOf(command);
-        var spaces = string.IsNullOrWhiteSpace(name)
-            ? []
-            : CadClassification.SpacesNamed(document.Document, name);
-        if (spaces.Count != 1)
+        if (string.IsNullOrWhiteSpace(name))
             return Fail(CadSessionActionIds.SelectSpace, "Pick one named space.", "badSpace");
+        var group = CadClassificationAxes.ManagerSpaces(document.Document)
+            .FirstOrDefault(node => string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (group is not null && CadClassificationAxes.HasDeckLayers(document.Document))
+        {
+            document.SelectEntities(group.EntityIds);
+            return Ok(CadSessionActionIds.SelectSpace, $"Selected space {group.Name}.");
+        }
+
+        var spaces = CadClassification.SpacesNamed(document.Document, name);
+        if (spaces.Count != 1)
+        {
+            var unique = CadDocumentHierarchy.Spaces(document.Document)
+                .FirstOrDefault(node => string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (unique?.EntityId is { } spaceId)
+            {
+                var space = document.Document.Entities.First(entity => entity.Id == spaceId);
+                document.SelectEntities(CadClassification.ContentsOfSpace(document.Document, space));
+                return Ok(CadSessionActionIds.SelectSpace, $"Selected space {unique.Name}.");
+            }
+
+            return Fail(CadSessionActionIds.SelectSpace, "Pick one named space.", "badSpace");
+        }
+
         var ids = CadClassification.ContentsOfSpace(document.Document, spaces[0]);
         document.SelectEntities(ids);
         return Ok(CadSessionActionIds.SelectSpace, $"Selected space {spaces[0].Name}.");
@@ -81,7 +101,10 @@ internal static class CadClassificationActions
         var tag = NameOf(command);
         if (string.IsNullOrWhiteSpace(tag))
             return Fail(CadSessionActionIds.SelectTag, "Pick a tag.", "badTag");
-        var ids = document.Document.Entities.Where(entity => CadClassification.HasTag(entity, tag)).Select(entity => entity.Id).ToArray();
+        var tagged = CadClassificationAxes.ManagerTags(document.Document)
+            .FirstOrDefault(node => string.Equals(node.Name, tag, StringComparison.OrdinalIgnoreCase));
+        var ids = tagged?.EntityIds.ToArray()
+            ?? document.Document.Entities.Where(entity => CadClassification.HasTag(entity, tag)).Select(entity => entity.Id).ToArray();
         document.SelectEntities(ids);
         return Ok(CadSessionActionIds.SelectTag, $"Selected {ids.Length} tagged {tag}.");
     }

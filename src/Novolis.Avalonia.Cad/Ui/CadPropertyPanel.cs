@@ -650,11 +650,7 @@ public sealed class CadPropertyPanel : UserControl
     private List<string> TagChoices()
     {
         var names = new List<string>();
-        names.AddRange(_document.Document.Entities
-            .SelectMany(entity => entity.Tags ?? [])
-            .Where(tag => !string.IsNullOrWhiteSpace(tag))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(tag => tag, StringComparer.OrdinalIgnoreCase));
+        names.AddRange(CadClassificationAxes.ManagerTags(_document.Document).Select(node => node.Name));
         return names;
     }
 

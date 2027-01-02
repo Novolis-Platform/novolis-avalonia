@@ -392,9 +392,9 @@ public sealed class CadSceneTree : UserControl
 
     private void BindAxes()
     {
-        BindAxis(_spaceFilter, "All spaces", CadDocumentHierarchy.Spaces(_session.Document).Select(node => node.Name));
+        BindAxis(_spaceFilter, "All spaces", CadClassificationAxes.ManagerSpaces(_session.Document).Select(node => node.Name));
         BindAxis(_layerFilter, "All layers", CadDocumentHierarchy.Layers(_session.Document).Select(node => node.Name));
-        BindAxis(_tagFilter, "All tags", CadDocumentHierarchy.Tags(_session.Document).Select(node => node.Name));
+        BindAxis(_tagFilter, "All tags", CadClassificationAxes.ManagerTags(_session.Document).Select(node => node.Name));
     }
 
     private static void BindAxis(AutoCompleteBox box, string allLabel, IEnumerable<string> names)

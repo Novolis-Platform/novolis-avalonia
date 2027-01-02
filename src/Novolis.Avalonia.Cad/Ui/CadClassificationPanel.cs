@@ -23,8 +23,8 @@ public sealed class CadClassificationPanel : UserControl
     private readonly Button _tagsTab = Tab("Tags", "cad.studio.classify.tags");
     private readonly ListBox _list = new()
     {
-        MinHeight = 48,
-        MaxHeight = 72,
+        MinHeight = 72,
+        MaxHeight = 96,
         FontSize = 11,
         Name = "cad.studio.classify.list",
     };
@@ -112,26 +112,23 @@ public sealed class CadClassificationPanel : UserControl
     {
         if (_axis == "spaces")
         {
-            return CadDocumentHierarchy.Spaces(_document.Document)
+            return CadClassificationAxes.ManagerSpaces(_document.Document)
                 .Select(node => node.Name)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
 
         if (_axis == "tags")
         {
-            return CadDocumentHierarchy.Tags(_document.Document)
+            return CadClassificationAxes.ManagerTags(_document.Document)
                 .Select(node => node.Name)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
 
-        return _document.Document.Layers
-            .Select(LayerLabel)
+        return CadDocumentHierarchy.Layers(_document.Document)
+            .Select(node => LayerLabel(_document.Document.Layers.First(layer =>
+                string.Equals(layer.Name, node.Name, StringComparison.OrdinalIgnoreCase))))
             .ToList();
     }
 
