@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Novolis.Avalonia.Cad.Core;
 using Novolis.Avalonia.Cad.Session;
 using Novolis.Avalonia.GraphicalProfile;
@@ -21,7 +22,7 @@ public sealed class CadSceneTree : UserControl
 {
     private readonly CadDocumentSession _session;
     private readonly CadSceneTreeSelection _queuedSelection;
-    private readonly TreeView _tree = new()
+    private readonly ObjectsTreeView _tree = new()
     {
         SelectionMode = SelectionMode.Multiple,
     };
@@ -468,7 +469,7 @@ public sealed class CadSceneTree : UserControl
         var displayName = DisplayName(node);
         var matchingChildren = MatchingChildren(node).Count;
         var count = node.EntityIds.Count;
-        var label = count > 1 && node.Kind is not "entity" and not "part"
+        var label = string.IsNullOrWhiteSpace(node.ObjectName) && count > 1 && node.Kind is not "entity" and not "part"
             ? $"{displayName}  ({count})"
             : displayName;
         var item = new TreeViewItem
@@ -1168,7 +1169,7 @@ public sealed class CadSceneTree : UserControl
 
     private void OnRowPointerPressed(TreeViewItem item, Guid id, PointerPressedEventArgs e)
     {
-        if (!e.GetCurrentPoint(item).Properties.IsLeftButtonPressed)
+        if (!e.GetCurrentPoint(item).Properties.IsLeftButtonPressed || !IsObjectLabelArea(item, e))
             return;
         _dragId = id;
         _press = e;
@@ -1307,6 +1308,32 @@ public sealed class CadSceneTree : UserControl
         }
 
         return null;
+    }
+
+    private static bool IsObjectLabelArea(TreeViewItem item, PointerEventArgs pointer)
+    {
+        var source = pointer.Source as Visual;
+        var origin = source?.GetSelfAndVisualAncestors().OfType<TreeViewItem>().FirstOrDefault();
+        if (origin != item || item.Header is not DockPanel row || row.Children[^1] is not TextBlock label)
+            return false;
+
+        var position = pointer.GetPosition(row);
+        return position.X >= label.Bounds.X && position.Y >= 0 && position.Y < row.Bounds.Height;
+    }
+
+    private sealed class ObjectsTreeView : TreeView
+    {
+        protected override Type StyleKeyOverride => typeof(TreeView);
+
+        public override bool UpdateSelectionFromEvent(Control container, RoutedEventArgs eventArgs)
+        {
+            // Let the chevron and visibility button handle input normally; only the label side selects.
+            if (eventArgs is PointerEventArgs pointer &&
+                container is TreeViewItem { Tag: CadHierarchyNode } item && !IsObjectLabelArea(item, pointer))
+                return false;
+
+            return base.UpdateSelectionFromEvent(container, eventArgs);
+        }
     }
 }
 
