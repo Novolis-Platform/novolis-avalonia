@@ -59,6 +59,8 @@ public sealed class CadSceneTree : UserControl
     private CadDocument? _structureDocument;
     private int _structureEntityCount;
     private string? _structureModified;
+    private string _structureRegistry = "";
+    private int _structureInstanceCount;
     private string _structureFilter = "";
     private string _structureSpace = "";
     private string _structureLayer = "";
@@ -91,6 +93,26 @@ public sealed class CadSceneTree : UserControl
     private Point _pressPoint;
     private TreeViewItem? _dropItem;
     private const int ChildPageSize = 64;
+
+    internal static bool DefaultExpanded(int depth, bool expandMatches, int matchingChildren) =>
+        depth == 0 || (expandMatches && matchingChildren is > 0 and <= ChildPageSize);
+
+    internal static int StructureFingerprint(CadDocument document)
+    {
+        var hash = new HashCode();
+        hash.Add(document.Entities.Count);
+        if (document.Properties is not null
+            && document.Properties.TryGetValue(CadSemanticRegistry.DocumentPropertyKey, out var registry))
+            hash.Add(registry.GetRawText());
+        foreach (var instance in document.Instances ?? [])
+        {
+            hash.Add(instance.Id);
+            hash.Add(instance.Name);
+            hash.Add(instance.DefinitionId);
+        }
+
+        return hash.ToHashCode();
+    }
 
     public CadSceneTree(CadDocumentSession session)
     {
@@ -322,10 +344,17 @@ public sealed class CadSceneTree : UserControl
         var layer = SelectedAxis(_layerFilter, "Layers") ?? "";
         var tag = SelectedAxis(_tagFilter, "Tags") ?? "";
         var document = _session.Document;
+        var registryText = document.Properties is not null
+            && document.Properties.TryGetValue(CadSemanticRegistry.DocumentPropertyKey, out var registry)
+            ? registry.GetRawText()
+            : "";
+        var instanceCount = document.Instances?.Count ?? 0;
         if (_structureKey is { } cached
             && ReferenceEquals(_structureDocument, document)
             && _structureEntityCount == document.Entities.Count
             && string.Equals(_structureModified, document.ModifiedAt, StringComparison.Ordinal)
+            && string.Equals(_structureRegistry, registryText, StringComparison.Ordinal)
+            && _structureInstanceCount == instanceCount
             && string.Equals(_structureFilter, filter, StringComparison.Ordinal)
             && string.Equals(_structureSpace, space, StringComparison.Ordinal)
             && string.Equals(_structureLayer, layer, StringComparison.Ordinal)
@@ -351,12 +380,22 @@ public sealed class CadSceneTree : UserControl
             hash.Add(entity.Order);
         }
 
+        hash.Add(registryText);
+        foreach (var instance in document.Instances ?? [])
+        {
+            hash.Add(instance.Id);
+            hash.Add(instance.Name);
+            hash.Add(instance.DefinitionId);
+        }
+
         foreach (var id in CadConsumedOperands.Collect(document).OrderBy(id => id))
             hash.Add(id);
         var key = hash.ToHashCode();
         _structureDocument = document;
         _structureEntityCount = document.Entities.Count;
         _structureModified = document.ModifiedAt;
+        _structureRegistry = registryText;
+        _structureInstanceCount = instanceCount;
         _structureFilter = filter;
         _structureSpace = space;
         _structureLayer = layer;
@@ -511,7 +550,7 @@ public sealed class CadSceneTree : UserControl
             Header = BuildHeader(node, label, entity),
             Tag = node,
             Name = entity is null ? null : $"cad.studio.tree.{entity.Id:N}",
-            IsExpanded = depth <= 1 || (_expandMatches && MatchingChildren(node).Count is > 0 and <= ChildPageSize),
+            IsExpanded = DefaultExpanded(depth, _expandMatches, MatchingChildren(node).Count),
         };
         _depth[item] = depth;
         item.ContextRequested += (_, _) => item.ContextMenu ??= BuildContextMenu(node);
