@@ -493,10 +493,10 @@ public sealed class CadDraft3DViewport : Panel
         min = default;
         max = default;
         var any = false;
-        foreach (var id in ids)
+        var members = ids.ToHashSet();
+        foreach (var entity in _session.Document.Entities)
         {
-            var entity = _session.Document.Entities.FirstOrDefault(item => item.Id == id);
-            if (entity is null || !TryFramePoints(entity, out var emin, out var emax))
+            if (!members.Contains(entity.Id) || !TryFramePoints(entity, out var emin, out var emax))
                 continue;
             if (!any)
             {
@@ -1351,7 +1351,7 @@ public sealed class CadDraft3DViewport : Panel
         var hits = new List<Guid>();
         foreach (var entity in _session.Document.Entities)
         {
-            if (!entity.Visible || !IsEntityVisible(entity))
+            if (!IsEntityVisible(entity))
                 continue;
             if (!CadQuery.TryBounds(_session.Document, entity, out var bounds))
                 continue;
@@ -1755,7 +1755,7 @@ public sealed class CadDraft3DViewport : Panel
     private CadComponentPick? HitComponent(Point screen, Matrix4x4 vp) =>
         _picker.HitComponent(
             _session.Document,
-            entity => entity.Visible && IsEntityVisible(entity),
+            IsEntityVisible,
             _orbit.BuildEyePosition(),
             _orbit.Target,
             _orbit.FieldOfViewDegrees,
@@ -1836,7 +1836,7 @@ public sealed class CadDraft3DViewport : Panel
     private CadEntity? HitTestScreen(Point screen, Matrix4x4 vp) =>
         _picker.Hit(
             _session.Document,
-            entity => entity.Visible && IsEntityVisible(entity),
+            IsEntityVisible,
             _orbit.BuildEyePosition(),
             _orbit.Target,
             _orbit.FieldOfViewDegrees,

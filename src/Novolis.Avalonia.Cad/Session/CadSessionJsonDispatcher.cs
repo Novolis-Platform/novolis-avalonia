@@ -29,6 +29,11 @@ public static class CadSessionJsonDispatcher
     public static CadCommandDto ParseCommand(JsonElement root) =>
         CadCommandDtoJsonReader.Parse(root);
 
+    internal static async Task<object> DispatchAsync(ICadSession session, string? method, JsonElement root) =>
+        method is CadSessionMethodNames.Command or "command"
+            ? await session.ExecuteAsync(ParseCommand(root)).ConfigureAwait(false)
+            : Dispatch(session, method, root);
+
     private static CadSubscribeResponseDto Subscribe(ICadSession session)
     {
         session.Subscribe();

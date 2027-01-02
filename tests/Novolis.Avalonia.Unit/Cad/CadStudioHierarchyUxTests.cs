@@ -127,30 +127,22 @@ public sealed class CadStudioHierarchyUxTests
     }
 
     [Test]
-    public async Task QueuedViewportSelection_UsesTheCurrentSessionSelection()
+    public async Task TreeSelection_UsesAllSelectedIdsAndDistinguishesGroupsWithTheSameLabel()
     {
-        Guid? sessionSelection = null;
-        Guid? treeSelection = null;
-        var clears = 0;
-        var selection = new CadSceneTreeSelection(
-            () => sessionSelection,
-            () => null,
-            id => treeSelection = id,
-            () =>
-            {
-                treeSelection = null;
-                clears++;
-            });
-        Action? queued = null;
-        void Post(Action callback) => queued = callback;
-
-        Post(selection.ApplyCurrent);
-        var child = Guid.NewGuid();
-        sessionSelection = child;
-        queued!.Invoke();
-
-        await Assert.That(treeSelection).IsEqualTo(child);
-        await Assert.That(clears).IsEqualTo(0);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var selected = new HashSet<Guid> { first, second };
+        var firstRow = new CadHierarchyNode { Id = "part1", Name = "Panel", Kind = "entity", EntityId = first };
+        var secondRow = new CadHierarchyNode { Id = "part2", Name = "Panel", Kind = "entity", EntityId = second };
+        var group = new CadHierarchyNode { Id = "group1", Name = "Panels", Kind = "group" };
+        var sameName = new CadHierarchyNode { Id = "group2", Name = "Panels", Kind = "group" };
+        await Assert.That(CadSceneTree.MatchesSelection(firstRow, null, selected.Contains)).IsTrue();
+        await Assert.That(CadSceneTree.MatchesSelection(secondRow, null, selected.Contains)).IsTrue();
+        selected.Remove(first);
+        await Assert.That(CadSceneTree.MatchesSelection(firstRow, null, selected.Contains)).IsFalse();
+        await Assert.That(CadSceneTree.MatchesSelection(group, "group1", selected.Contains)).IsTrue();
+        await Assert.That(CadSceneTree.MatchesSelection(sameName, "group1", selected.Contains)).IsFalse();
+        await Assert.That(CadSceneTree.MatchesSelection(secondRow, "group1", selected.Contains)).IsFalse();
     }
 
     private static (CadDocumentSession Doc, CadSessionService Cad) OpenSession(string root)

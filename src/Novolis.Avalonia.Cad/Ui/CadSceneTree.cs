@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -21,7 +22,6 @@ namespace Novolis.Avalonia.Cad.Ui;
 public sealed class CadSceneTree : UserControl
 {
     private readonly CadDocumentSession _session;
-    private readonly CadSceneTreeSelection _queuedSelection;
     private readonly ObjectsTreeView _tree = new()
     {
         SelectionMode = SelectionMode.Multiple,
@@ -49,7 +49,10 @@ public sealed class CadSceneTree : UserControl
     private CadWorkspace _workspace = CadWorkspace.Cad;
     private bool _suppress;
     private bool _refreshing;
-    private readonly CadSceneTreeModelCache _modelCache = new(CadDocumentHierarchy.Build);
+    private bool _selectionQueued;
+    private string? _selectedGroupNodeId;
+    private (CadDocument Document, HashSet<string> Rows, IReadOnlyList<Guid> Members)? _mixedTreeSelection;
+    private readonly CadSceneTreeModelCache _modelCache;
     private CadHierarchyNode? _model => _modelCache.Model;
     private IReadOnlyList<CadHierarchyNode> _spaces = [];
     private HashSet<Guid> _consumed = [];
@@ -57,6 +60,8 @@ public sealed class CadSceneTree : UserControl
     private readonly ObservableCollection<TreeViewItem> _roots = [];
     private readonly Dictionary<TreeViewItem, int> _shown = [];
     private readonly Dictionary<TreeViewItem, int> _depth = [];
+    private readonly List<Action> _refreshVisibilityRows = [];
+    private long _visibilityRevision;
     private readonly Dictionary<CadHierarchyNode, bool> _visibleCache = [];
     private readonly Dictionary<CadHierarchyNode, IReadOnlyList<CadHierarchyNode>> _matchingChildren = [];
     private ViewKey? _viewKey;
@@ -72,7 +77,8 @@ public sealed class CadSceneTree : UserControl
     private readonly Button _upBtn = Tool("Up", "cad.studio.sceneTree.up");
     private readonly Button _downBtn = Tool("Down", "cad.studio.sceneTree.down");
     private readonly Button _branchBtn = Tool("Branch", "cad.studio.sceneTree.branch");
-    private readonly Button _branchUp = Tool("↑", "cad.studio.sceneTree.branchUp");
+    private readonly Button _restoreVisibility = Tool("Restore visibility", "cad.studio.sceneTree.restoreVisibility");
+    private readonly Button _branchUp = Tool("All objects", "cad.studio.sceneTree.branchUp");
     private readonly TextBlock _branchPath = new()
     {
         FontSize = 11,
@@ -81,7 +87,7 @@ public sealed class CadSceneTree : UserControl
         Name = "cad.studio.sceneTree.branchPath",
     };
     private readonly DockPanel _branchBar = new() { IsVisible = false, Margin = new Thickness(2, 0, 2, 2) };
-    private Guid? _branchId;
+    private string? _branchId;
     private Guid? _dragId;
     private PointerPressedEventArgs? _press;
     private Point _pressPoint;
@@ -91,18 +97,13 @@ public sealed class CadSceneTree : UserControl
     internal static bool DefaultExpanded(int depth, bool expandMatches, int matchingChildren) =>
         depth == 0 || (expandMatches && matchingChildren is > 0 and <= ChildPageSize);
 
-    private sealed record ViewKey(string Search, string? Space, string? Layer, string? Tag, Guid? Branch,
+    private sealed record ViewKey(string Search, string? Space, string? Layer, string? Tag, string? Branch,
         CadWorkspace Workspace);
 
     public CadSceneTree(CadDocumentSession session)
     {
         _session = session;
-        _queuedSelection = new CadSceneTreeSelection(
-            () => _session.SelectedId
-                ?? (_session.SelectedGroupIds.Count > 0 ? _session.SelectedGroupIds[0] : null),
-            () => _session.SelectedGroupName,
-            RevealEntity,
-            () => _tree.SelectedItem = null);
+        _modelCache = new(session.BuildObjectsModel);
         _axes = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,*,*"),
@@ -130,7 +131,7 @@ public sealed class CadSceneTree : UserControl
         DockPanel.SetDock(_clearFilters, Dock.Right);
         filters.Children.Add(_clearFilters);
         filters.Children.Add(_axes);
-        var top = new StackPanel { Children = { _filter, _spaceHit, tools, _branchBar, filters } };
+        var top = new StackPanel { Children = { _filter, _spaceHit, tools, _branchBar, filters, _restoreVisibility } };
         var layout = new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,*"),
@@ -160,6 +161,9 @@ public sealed class CadSceneTree : UserControl
         ToolTip.SetTip(_upBtn, "Move the selection up among siblings");
         ToolTip.SetTip(_downBtn, "Move the selection down among siblings");
         ToolTip.SetTip(_branchBtn, "Show only this branch of the hierarchy");
+        ToolTip.SetTip(_restoreVisibility, "End viewport isolation without changing saved object visibility");
+        _restoreVisibility.IsVisible = false;
+        _restoreVisibility.HorizontalAlignment = HorizontalAlignment.Left;
         _clearFilters.Click += (_, _) => ClearAxisFilters();
         _groupBtn.Click += (_, _) => Run(CadSessionActionIds.Group);
         _ungroupBtn.Click += (_, _) => Run(CadSessionActionIds.Ungroup);
@@ -168,6 +172,7 @@ public sealed class CadSceneTree : UserControl
         _downBtn.Click += (_, _) => MoveSibling(before: false);
         _branchBtn.Click += (_, _) => ShowBranch();
         _branchUp.Click += (_, _) => LeaveBranch();
+        _restoreVisibility.Click += (_, _) => RestoreObjectVisibility();
         _filterDelay.Tick += (_, _) =>
         {
             _filterDelay.Stop();
@@ -216,14 +221,15 @@ public sealed class CadSceneTree : UserControl
 
     internal void RevealSelectionNow()
     {
+        var wasSuppressed = _suppress;
         _suppress = true;
         try
         {
-            _queuedSelection.ApplyCurrent();
+            SyncTreeSelection();
         }
         finally
         {
-            _suppress = false;
+            _suppress = wasSuppressed;
         }
     }
 
@@ -268,11 +274,13 @@ public sealed class CadSceneTree : UserControl
         }
 
         _refreshing = true;
+        var wasSuppressed = _suppress;
         _suppress = true;
         try
         {
             if (!ReferenceEquals(_tree.ItemsSource, _roots))
                 _tree.ItemsSource = _roots;
+            _restoreVisibility.IsVisible = _session.ObjectsIsolated;
             var document = _session.Document;
             if (_modelCache.Refresh(document))
                 _viewKey = null;
@@ -289,6 +297,12 @@ public sealed class CadSceneTree : UserControl
                 SelectedAxis(_layerFilter, "Layers"), SelectedAxis(_tagFilter, "Tags"), _branchId, _workspace);
             if (key == _viewKey)
             {
+                if (_visibilityRevision != _session.ObjectVisibilityRevision)
+                {
+                    _visibilityRevision = _session.ObjectVisibilityRevision;
+                    foreach (var update in _refreshVisibilityRows)
+                        update();
+                }
                 QueueSelect();
                 return;
             }
@@ -306,6 +320,8 @@ public sealed class CadSceneTree : UserControl
             _matchingChildren.Clear();
             _shown.Clear();
             _depth.Clear();
+            _refreshVisibilityRows.Clear();
+            _visibilityRevision = _session.ObjectVisibilityRevision;
             _roots.Clear();
             var view = BranchRoot(_modelCache.Model!);
             UpdateBranchBar(view);
@@ -322,11 +338,11 @@ public sealed class CadSceneTree : UserControl
             _roots.Clear();
             _roots.Add(new TreeViewItem { Header = ex.Message });
             _viewKey = null;
-            Dispatcher.UIThread.Post(() => _suppress = false, DispatcherPriority.Background);
         }
         finally
         {
             _refreshing = false;
+            _suppress = wasSuppressed;
         }
     }
 
@@ -339,19 +355,44 @@ public sealed class CadSceneTree : UserControl
 
     private void QueueSelect()
     {
+        if (_selectionQueued)
+            return;
+        _selectionQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
-            _suppress = true;
-            try
-            {
-                _queuedSelection.ApplyCurrent();
-            }
-            finally
-            {
-                Dispatcher.UIThread.Post(() => _suppress = false, DispatcherPriority.Background);
-            }
+            _selectionQueued = false;
+            RevealSelectionNow();
         }, DispatcherPriority.Loaded);
     }
+
+    private void SyncTreeSelection()
+    {
+        if (_tree.SelectedItems is not { } selected)
+            return;
+        if (_session.SelectedGroupName is null)
+            _selectedGroupNodeId = null;
+        if (_mixedTreeSelection is { } mixed && (!ReferenceEquals(mixed.Document, _session.Document)
+            || mixed.Members.Count != _session.SelectedIds.Count || !mixed.Members.All(_session.IsSelected)))
+            _mixedTreeSelection = null;
+        if (_mixedTreeSelection is null && _session.SelectedId is { } primary && !selected.OfType<TreeViewItem>().Any(item =>
+                item.Tag is CadHierarchyNode node && node.EntityId == primary))
+            RevealEntity(primary);
+
+        var wanted = _depth.Keys.Where(ShouldSelect).ToHashSet();
+        foreach (var item in selected.OfType<TreeViewItem>().ToArray())
+            if (!wanted.Remove(item))
+                selected.Remove(item);
+        foreach (var item in wanted)
+            selected.Add(item);
+    }
+
+    private bool ShouldSelect(TreeViewItem item) =>
+        item.Tag is CadHierarchyNode node && (_mixedTreeSelection is { } mixed
+            ? mixed.Rows.Contains(node.Id)
+            : MatchesSelection(node, _selectedGroupNodeId, _session.IsSelected));
+
+    internal static bool MatchesSelection(CadHierarchyNode node, string? group, Func<Guid, bool> isSelected) =>
+        group is not null ? group == node.Id : node.EntityId is { } id && isSelected(id);
 
     private void BindAxes()
     {
@@ -480,7 +521,15 @@ public sealed class CadSceneTree : UserControl
             IsExpanded = DefaultExpanded(depth, _expandMatches, matchingChildren),
         };
         _depth[item] = depth;
-        item.ContextRequested += (_, _) => item.ContextMenu ??= BuildContextMenu(node);
+        item.ContextRequested += (_, e) =>
+        {
+            if (e.Handled)
+                return;
+            item.ContextMenu ??= BuildContextMenu(item, node);
+            item.ContextMenu.Placement = e.TryGetPosition(null, out Point _) ? PlacementMode.Pointer : PlacementMode.Bottom;
+            item.ContextMenu.Open(item);
+            e.Handled = true;
+        };
         DragDrop.SetAllowDrop(item, true);
         if (entity is not null)
         {
@@ -616,9 +665,9 @@ public sealed class CadSceneTree : UserControl
 
     private Control BuildHeader(CadHierarchyNode node, string label, CadEntity? entity)
     {
-        var visible = NodeVisible(node);
-        var mixed = NodeMixed(node);
         var operand = entity is not null && _consumed.Contains(entity.Id);
+        var marker = new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(5),
+            BorderBrush = Profile.BorderBrush, BorderThickness = new Thickness(1) };
         var dot = new Button
         {
             Width = 14,
@@ -627,21 +676,8 @@ public sealed class CadSceneTree : UserControl
             Margin = new Thickness(0, 0, 6, 0),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            Content = new Border
-            {
-                Width = 9,
-                Height = 9,
-                CornerRadius = new CornerRadius(5),
-                Background = mixed
-                    ? Profile.WarningBrush
-                    : visible
-                        ? Profile.AccentBrush
-                        : Profile.MutedBrush,
-                BorderBrush = Profile.BorderBrush,
-                BorderThickness = new Thickness(1),
-            },
+            Content = marker,
         };
-        ToolTip.SetTip(dot, visible ? "Hide" : "Show");
         dot.Click += (_, e) =>
         {
             ToggleVisible(node);
@@ -653,8 +689,16 @@ public sealed class CadSceneTree : UserControl
             Text = label,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = Profile.TextBrush,
-            Opacity = !visible ? 0.45 : operand ? 0.62 : 1,
         };
+        void UpdateVisibility()
+        {
+            var visible = NodeVisible(node);
+            marker.Background = NodeMixed(node) ? Profile.WarningBrush : visible ? Profile.AccentBrush : Profile.MutedBrush;
+            text.Opacity = !visible ? 0.45 : operand ? 0.62 : 1;
+            ToolTip.SetTip(dot, visible ? "Hide in viewport" : "Show in viewport");
+        }
+        UpdateVisibility();
+        _refreshVisibilityRows.Add(UpdateVisibility);
         var row = new DockPanel();
         DockPanel.SetDock(dot, Dock.Left);
         row.Children.Add(dot);
@@ -766,25 +810,44 @@ public sealed class CadSceneTree : UserControl
         return text.Trim();
     }
 
-    private ContextMenu BuildContextMenu(CadHierarchyNode node)
+    private ContextMenu BuildContextMenu(TreeViewItem item, CadHierarchyNode node)
     {
         var menu = new ContextMenu();
-        menu.Items.Add(Menu("Isolate", () => RunOnNode(node, CadSessionActionIds.IsolateSubgraph)));
+        var isDocument = node.Kind == "document";
+        var hasObjects = !isDocument && (node.EntityIds.Count > 0 || node.EntityId is not null);
+        var solo = Menu("Hide all but this", () => SoloObjectBranch(node));
+        var restore = Menu("Restore visibility", RestoreObjectVisibility);
+        var hide = Menu(node.Children.Count > 0 ? "Hide branch" : "Hide", () => SetNodeVisibility(node, false));
+        var show = Menu(node.Children.Count > 0 ? "Show branch" : "Show", () => SetNodeVisibility(node, true));
+        menu.Items.Add(solo);
+        menu.Items.Add(restore);
+        menu.Items.Add(hide);
+        menu.Items.Add(show);
+        menu.Items.Add(new Separator());
+
+        var expand = Menu("Expand", () => item.IsExpanded = true);
+        var collapse = Menu("Collapse", () => item.IsExpanded = false);
+        menu.Items.Add(expand);
+        menu.Items.Add(collapse);
+        menu.Opened += (_, _) =>
+        {
+            solo.IsEnabled = hide.IsEnabled = show.IsEnabled = hasObjects && SessionService is not null;
+            restore.IsEnabled = _session.ObjectsIsolated && SessionService is not null;
+            expand.IsVisible = node.Children.Count > 0 && !item.IsExpanded;
+            collapse.IsVisible = node.Children.Count > 0 && item.IsExpanded;
+        };
+        if (isDocument)
+            return menu;
+
         menu.Items.Add(Menu("Frame", () =>
         {
             SelectNode(node, members: node.EntityId is not null);
             SessionService?.Execute(new CadCommandDto { ActionId = CadSessionActionIds.FrameSelection });
         }));
-        menu.Items.Add(Menu("Select children", () =>
-        {
-            SelectNode(node, members: false);
-            Run(CadSessionActionIds.SelectChildren);
-        }));
-        menu.Items.Add(Menu("Show this branch", () =>
-        {
-            SelectNode(node, members: false);
-            ShowBranch();
-        }));
+        if (node.Children.Count > 0)
+            menu.Items.Add(Menu("Select branch contents", () => SelectNode(node, members: true)));
+        menu.Items.Add(Menu("Focus branch in tree", () => ShowBranch(node)));
+        menu.Items.Add(new Separator());
         menu.Items.Add(Menu("Group", () =>
         {
             SelectNode(node, members: node.EntityId is null);
@@ -800,7 +863,7 @@ public sealed class CadSceneTree : UserControl
             SelectNode(node, members: false);
             Run(CadSessionActionIds.MoveOut);
         }));
-        menu.Items.Add(Menu(NodeVisible(node) ? "Hide" : "Show", () => ToggleVisible(node)));
+        menu.Items.Add(Menu("Edit in isolation", () => RunOnNode(node, CadSessionActionIds.IsolateSubgraph)));
         menu.Items.Add(Menu("Render selection", () =>
         {
             SelectNode(node, members: true);
@@ -836,15 +899,32 @@ public sealed class CadSceneTree : UserControl
     }
 
     private void ToggleVisible(CadHierarchyNode node)
+        => SetNodeVisibility(node, !NodeVisible(node));
+
+    private void SoloObjectBranch(CadHierarchyNode node) =>
+        SessionService?.Execute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.IsolateObjects,
+            MemberIds = NodeIds(node).ToArray(),
+        });
+
+    private void RestoreObjectVisibility() =>
+        SessionService?.Execute(new CadCommandDto
+        {
+            ActionId = CadSessionActionIds.EndIsolateObjects,
+            Mode = "keep-view",
+        });
+
+    private void SetNodeVisibility(CadHierarchyNode node, bool visible)
     {
         var ids = NodeIds(node);
         if (ids.Count == 0)
             return;
-        var hide = NodeVisible(node);
         SessionService?.Execute(new CadCommandDto
         {
-            ActionId = hide ? CadSessionActionIds.Hide : CadSessionActionIds.Show,
+            ActionId = visible ? CadSessionActionIds.Show : CadSessionActionIds.Hide,
             MemberIds = ids.ToArray(),
+            Mode = "viewport",
         });
     }
 
@@ -861,9 +941,10 @@ public sealed class CadSceneTree : UserControl
             var groupIds = NodeIds(node);
             if (groupIds.Count == 0)
                 return;
-            if (string.Equals(_session.SelectedGroupName, DisplayName(node), StringComparison.Ordinal)
-                && _session.SelectedGroupIds.Count == groupIds.Count)
+            if (_selectedGroupNodeId == node.Id && _session.SelectedGroupIds.Count == groupIds.Count
+                && groupIds.All(_session.IsSelected))
                 return;
+            _selectedGroupNodeId = node.Id;
             _session.SelectGroup(DisplayName(node), groupIds);
             EntitiesSelected?.Invoke([]);
             SessionService?.Execute(new CadCommandDto { ActionId = CadSessionActionIds.FrameSelection });
@@ -889,7 +970,7 @@ public sealed class CadSceneTree : UserControl
             return true;
         return ids.Any(id =>
         {
-            return !_byId.TryGetValue(id, out var entity) || entity.Visible;
+            return !_byId.TryGetValue(id, out var entity) || _session.IsObjectVisibleInView(entity);
         });
     }
 
@@ -904,7 +985,7 @@ public sealed class CadSceneTree : UserControl
         {
             if (!_byId.TryGetValue(id, out var entity))
                 continue;
-            if (entity.Visible)
+            if (_session.IsObjectVisibleInView(entity))
                 anyVisible = true;
             else
                 anyHidden = true;
@@ -915,14 +996,14 @@ public sealed class CadSceneTree : UserControl
         return false;
     }
 
-    private static List<Guid> NodeIds(CadHierarchyNode node) =>
+    private static IReadOnlyList<Guid> NodeIds(CadHierarchyNode node) =>
         node.EntityIds.Count > 0
-            ? [.. node.EntityIds]
+            ? node.EntityIds
             : node.EntityId is { } id ? [id] : [];
 
     private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_suppress)
+        if (_suppress || !ReferenceEquals(e.Source, _tree))
             return;
         if (_tree.SelectedItem is TreeViewItem { Tag: MoreMarker })
         {
@@ -937,16 +1018,28 @@ public sealed class CadSceneTree : UserControl
             .OfType<CadHierarchyNode>()
             .ToList() ?? [];
         if (nodes.Count == 0)
+        {
+            _mixedTreeSelection = null;
+            if (_session.SelectedId is not null || _session.SelectedGroupName is not null)
+            {
+                _session.SelectEntities([]);
+                EntitiesSelected?.Invoke([]);
+            }
             return;
+        }
         if (nodes.Count == 1)
         {
+            _mixedTreeSelection = null;
             SelectNode(nodes[0], members: false);
             return;
         }
 
-        var ids = nodes.SelectMany(ClickIds).Distinct().ToList();
+        var ids = nodes.SelectMany(node => node.EntityId is null ? NodeIds(node) : ClickIds(node)).Distinct().ToList();
         if (ids.Count == 0)
             return;
+        _mixedTreeSelection = nodes.Any(node => node.EntityId is null)
+            ? (_session.Document, nodes.Select(node => node.Id).ToHashSet(StringComparer.Ordinal), ids)
+            : null;
         _session.SelectEntities(ids);
         EntitiesSelected?.Invoke(ids);
     }
@@ -955,17 +1048,6 @@ public sealed class CadSceneTree : UserControl
     {
         if (_model is null)
             return;
-
-        if (_branchId is { } branchId)
-        {
-            var branch = FindNode(_model, branchId) ?? _model;
-            if (!ContainsEntity(branch, id))
-            {
-                _branchId = null;
-                Refresh();
-                return;
-            }
-        }
 
         var path = new List<CadHierarchyNode>();
         if (!FindPath(_model, id, path))
@@ -1004,14 +1086,8 @@ public sealed class CadSceneTree : UserControl
             current = next;
         }
 
-        current.IsSelected = true;
-        _tree.SelectedItem = current;
         current.BringIntoView();
-        Dispatcher.UIThread.Post(current.BringIntoView, DispatcherPriority.Loaded);
     }
-
-    private static bool ContainsEntity(CadHierarchyNode node, Guid id) =>
-        node.EntityId == id || node.EntityIds.Contains(id) || node.Children.Any(child => ContainsEntity(child, id));
 
     private static bool FindPath(CadHierarchyNode node, Guid id, List<CadHierarchyNode> path)
     {
@@ -1126,18 +1202,21 @@ public sealed class CadSceneTree : UserControl
 
     private void ShowBranch()
     {
-        if (_session.SelectedId is not { } id)
+        if (_tree.SelectedItem is TreeViewItem { Tag: CadHierarchyNode node })
+            ShowBranch(node);
+    }
+
+    private void ShowBranch(CadHierarchyNode node)
+    {
+        if (node.Kind == "document")
             return;
-        _branchId = id;
+        _branchId = node.Id;
         Refresh();
     }
 
     private void LeaveBranch()
     {
-        if (_branchId is not { } id)
-            return;
-        var entity = _session.Document.Entities.FirstOrDefault(candidate => candidate.Id == id);
-        _branchId = entity is null ? null : CadEntityOwnership.ParentOf(entity);
+        _branchId = null;
         Refresh();
     }
 
@@ -1145,7 +1224,7 @@ public sealed class CadSceneTree : UserControl
     {
         if (_branchId is not { } id)
             return model;
-        return FindNode(model, id) ?? model;
+        return FindBranch(model, id) ?? model;
     }
 
     private void UpdateBranchBar(CadHierarchyNode view)
@@ -1154,13 +1233,13 @@ public sealed class CadSceneTree : UserControl
         _branchPath.Text = _branchId is null ? "" : DisplayName(view);
     }
 
-    private static CadHierarchyNode? FindNode(CadHierarchyNode node, Guid id)
+    private static CadHierarchyNode? FindBranch(CadHierarchyNode node, string id)
     {
-        if (node.EntityId == id)
+        if (node.Id == id)
             return node;
         foreach (var child in node.Children)
         {
-            if (FindNode(child, id) is { } match)
+            if (FindBranch(child, id) is { } match)
                 return match;
         }
 
@@ -1329,25 +1408,12 @@ public sealed class CadSceneTree : UserControl
         {
             // Let the chevron and visibility button handle input normally; only the label side selects.
             if (eventArgs is PointerEventArgs pointer &&
-                container is TreeViewItem { Tag: CadHierarchyNode } item && !IsObjectLabelArea(item, pointer))
+                container is TreeViewItem { Tag: CadHierarchyNode } item &&
+                (!IsObjectLabelArea(item, pointer) || pointer.Properties.IsRightButtonPressed ||
+                 pointer is PointerReleasedEventArgs { InitialPressMouseButton: MouseButton.Right }))
                 return false;
 
             return base.UpdateSelectionFromEvent(container, eventArgs);
         }
-    }
-}
-
-internal sealed class CadSceneTreeSelection(
-    Func<Guid?> selectedId,
-    Func<string?> selectedGroupName,
-    Action<Guid> reveal,
-    Action clear)
-{
-    public void ApplyCurrent()
-    {
-        if (selectedId() is { } id)
-            reveal(id);
-        else if (selectedGroupName() is null)
-            clear();
     }
 }

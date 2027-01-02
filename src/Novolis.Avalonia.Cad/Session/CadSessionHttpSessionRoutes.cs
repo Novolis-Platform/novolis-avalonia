@@ -104,7 +104,7 @@ internal static class CadSessionHttpSessionRoutes
         CancellationToken cancellationToken)
     {
         using var doc = await CadSessionHttpResponseWriter.ReadJsonAsync(request, cancellationToken).ConfigureAwait(false);
-        var result = session.Execute(CadSessionJsonDispatcher.ParseCommand(doc.RootElement));
+        var result = await session.ExecuteAsync(CadSessionJsonDispatcher.ParseCommand(doc.RootElement)).ConfigureAwait(false);
         await CadSessionHttpResponseWriter.WriteJsonAsync(
                 response,
                 200,
@@ -121,7 +121,7 @@ internal static class CadSessionHttpSessionRoutes
     {
         using var doc = await CadSessionHttpResponseWriter.ReadJsonAsync(request, cancellationToken).ConfigureAwait(false);
         var method = doc.RootElement.TryGetProperty("method", out var m) ? m.GetString() : null;
-        var result = CadSessionJsonDispatcher.Dispatch(session, method, doc.RootElement);
+        var result = await CadSessionJsonDispatcher.DispatchAsync(session, method, doc.RootElement).ConfigureAwait(false);
         await CadSessionHttpResponseWriter.WriteJsonAsync(
                 response,
                 200,

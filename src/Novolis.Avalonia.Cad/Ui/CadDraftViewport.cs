@@ -78,9 +78,12 @@ public sealed class CadDraftViewport : Control
 
         _session.Changed += () =>
         {
-            _splineCache.Clear();
-            _brushCache.Clear();
-            _penCache.Clear();
+            if (!_session.LastChangeWasSelection)
+            {
+                _splineCache.Clear();
+                _brushCache.Clear();
+                _penCache.Clear();
+            }
             InvalidateVisual();
         };
         _tools.Changed += () => InvalidateVisual();
@@ -190,10 +193,10 @@ public sealed class CadDraftViewport : Control
         min = default;
         max = default;
         var any = false;
-        foreach (var id in ids)
+        var members = ids.ToHashSet();
+        foreach (var entity in _session.Document.Entities)
         {
-            var entity = _session.Document.Entities.FirstOrDefault(item => item.Id == id);
-            if (entity is null || !TryFramePoints(entity, out var emin, out var emax))
+            if (!members.Contains(entity.Id) || !TryFramePoints(entity, out var emin, out var emax))
                 continue;
             if (!any)
             {
@@ -217,7 +220,7 @@ public sealed class CadDraftViewport : Control
         var any = false;
         foreach (var entity in _session.Document.Entities)
         {
-            if (!entity.Visible || !IsEntityVisible(entity))
+            if (!IsEntityVisible(entity))
                 continue;
             if (_settings.Settings.IsolateLevel && !IsOnLevel(entity))
                 continue;
@@ -518,7 +521,7 @@ public sealed class CadDraftViewport : Control
         DrawGrid(context);
         foreach (var entity in _session.Document.Entities)
         {
-            if (!entity.Visible || !IsEntityVisible(entity))
+            if (!IsEntityVisible(entity))
                 continue;
             if (_settings.Settings.IsolateLevel && !IsOnLevel(entity))
                 continue;
@@ -1206,7 +1209,7 @@ public sealed class CadDraftViewport : Control
         var hits = new List<Guid>();
         foreach (var entity in _session.Document.Entities)
         {
-            if (!entity.Visible || !IsEntityVisible(entity))
+            if (!IsEntityVisible(entity))
                 continue;
             if (!CadQuery.TryBounds(_session.Document, entity, out var bounds))
                 continue;

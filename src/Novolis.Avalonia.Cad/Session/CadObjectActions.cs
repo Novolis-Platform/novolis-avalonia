@@ -37,6 +37,12 @@ internal static class CadObjectActions
         if (ids.Count == 0)
             return Fail(id, visible ? "Select an object to show." : "Select an object to hide.", "noSelection");
 
+        if (string.Equals(command.Mode, "viewport", StringComparison.OrdinalIgnoreCase))
+        {
+            document.SetObjectsVisibleInView(ids, visible);
+            return Ok(id, visible ? $"Shown {ids.Count} in the viewport." : $"Hidden {ids.Count} in the viewport.");
+        }
+
         bus.Execute(new MutateEntitiesCommand(ids, visible ? "Show" : "Hide", entity =>
         {
             var before = entity.Visible;

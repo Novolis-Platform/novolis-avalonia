@@ -25,7 +25,7 @@ internal static class CadSessionTcpJsonlRequestHandler
             if (IsSubscribe(method))
                 registerSubscriber(writer);
 
-            var result = CadSessionJsonDispatcher.Dispatch(session, method, root);
+            var result = await CadSessionJsonDispatcher.DispatchAsync(session, method, root).ConfigureAwait(false);
             var payload = JsonSerializer.Serialize(new { id, ok = true, result }, CadSessionJsonDispatcher.JsonOptions);
             await writer.WriteLineAsync(payload.AsMemory(), cancellationToken).ConfigureAwait(false);
         }

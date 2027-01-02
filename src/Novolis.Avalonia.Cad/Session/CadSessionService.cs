@@ -6,6 +6,7 @@ using Novolis.Avalonia.Cad.Services;
 using Novolis.Avalonia.Cad.Ui;
 using Novolis.Avalonia.Raylib;
 using Novolis.Cad.Drawing;
+using Novolis.Cad.Hierarchy;
 using Novolis.Cad.Primitives;
 using Novolis.Cad.Query;
 using Novolis.Modeling;
@@ -13,7 +14,7 @@ using Novolis.Modeling;
 namespace Novolis.Avalonia.Cad.Session;
 
 /// <summary>
-/// Single CAD executor shared by UI and HTTP/TCP. UI must call <see cref="Execute"/> for mutations.
+/// Single CAD executor shared by UI and HTTP/TCP. File opens and reloads can use <see cref="ExecuteAsync"/>.
 /// </summary>
 public sealed class CadSessionService : ICadSession
 {
@@ -172,6 +173,57 @@ public sealed class CadSessionService : ICadSession
         return InvokeOnUi(() => ExecuteCore(command));
     }
 
+    private long _fileLoadRequest;
+
+    public Task<CadCommandResultDto> ExecuteAsync(CadCommandDto command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return InvokeOnUiAsync(() => ExecuteAsyncCore(command));
+    }
+
+    private async Task<CadCommandResultDto> ExecuteAsyncCore(CadCommandDto command)
+    {
+        var id = command.ActionId?.Trim().ToLowerInvariant() ?? "";
+        if (id is not (CadSessionActionIds.Open or CadSessionActionIds.Reload) || _extra.ContainsKey(id))
+            return ExecuteCore(command);
+
+        var ticket = Interlocked.Increment(ref _fileLoadRequest);
+        var reload = id == CadSessionActionIds.Reload;
+        var path = reload ? _document.DocumentPath : command.Path;
+        if (string.IsNullOrWhiteSpace(path))
+            return PublishResult(Fail(id, "No CAD file path supplied.", "badPath"));
+        var original = _document.Document;
+        var revision = original.ModifiedAt;
+        var originalPath = _document.DocumentPath;
+        var wasDirty = _document.IsDirty;
+        try
+        {
+            var prepared = await Task.Run(() =>
+            {
+                var document = CadDocumentSession.ReadOpenDocument(path);
+                return (Document: document, Objects: CadDocumentHierarchy.Build(document),
+                    Hierarchy: CadHierarchyRegistry.FromDocument(document),
+                    EntityIds: reload ? document.Entities.Select(entity => entity.Id).ToHashSet() : null);
+            });
+            if (ticket != Interlocked.Read(ref _fileLoadRequest) || !ReferenceEquals(original, _document.Document)
+                || original.ModifiedAt != revision || originalPath != _document.DocumentPath || wasDirty != _document.IsDirty)
+                return Fail(id, "The active document changed while loading. The loaded file was not applied.", "superseded");
+
+            var keep = prepared.EntityIds is { } existing ? _document.SelectedIds.Where(existing.Contains).ToArray() : [];
+            _document.AttachOpenDocument(path, prepared.Document, prepared.Objects, prepared.Hierarchy, keep);
+            _bus.Clear();
+            if (!reload)
+                _settings.Save();
+            return PublishResult(Ok(id, $"{(reload ? "Reloaded" : "Opened")} {Path.GetFileName(path)}."));
+        }
+        catch (Exception ex)
+        {
+            if (ticket != Interlocked.Read(ref _fileLoadRequest))
+                return Fail(id, "A newer file load replaced this request.", "superseded");
+            return PublishResult(Fail(id, ex.Message, ex is FileNotFoundException or DirectoryNotFoundException ? "badPath" : "exception"));
+        }
+    }
+
     private CadCommandResultDto ExecuteCore(CadCommandDto command)
     {
         var id = command.ActionId?.Trim() ?? "";
@@ -185,6 +237,11 @@ public sealed class CadSessionService : ICadSession
             result = Fail(id, ex.Message, "exception");
         }
 
+        return PublishResult(result);
+    }
+
+    private CadCommandResultDto PublishResult(CadCommandResultDto result)
+    {
         _lastAction = new CadLastActionDto
         {
             ActionId = result.ActionId,
@@ -325,8 +382,8 @@ public sealed class CadSessionService : ICadSession
             CadSessionActionIds.Extend => CadModify2dActions.Extend(_bus, _document, command),
             CadSessionActionIds.IsolateSubgraph => IsolateSubgraph(command),
             CadSessionActionIds.IsolateSpace => IsolateSpace(command),
-            CadSessionActionIds.IsolateObjects => IsolateObjects(),
-            CadSessionActionIds.EndIsolateObjects => EndIsolateObjects(),
+            CadSessionActionIds.IsolateObjects => IsolateObjects(command),
+            CadSessionActionIds.EndIsolateObjects => EndIsolateObjects(command),
             CadSessionActionIds.IsolateAsFile => IsolateAsFile(command),
             CadSessionActionIds.InsertReference => InsertReference(command),
             CadSessionActionIds.OpenReference => OpenReference(),
@@ -562,21 +619,31 @@ public sealed class CadSessionService : ICadSession
         return Ok(CadSessionActionIds.IsolateSpace, WorkingSetMessage());
     }
 
-    private CadCommandResultDto IsolateObjects()
+    private CadCommandResultDto IsolateObjects(CadCommandDto command)
     {
+        if (command.MemberIds is { } members)
+        {
+            return _document.IsolateObjectMembers(members)
+                ? Ok(CadSessionActionIds.IsolateObjects, "Hid other objects in the viewport. Restore visibility to show them again.")
+                : Fail(CadSessionActionIds.IsolateObjects, "No objects in this branch can be shown.", "noSelection");
+        }
+
         _document.IsolateObjects();
         FitHandler?.Invoke();
         Editor?.Fit();
         return Ok(CadSessionActionIds.IsolateObjects, "Isolated the selected objects. End isolate to show the rest.");
     }
 
-    private CadCommandResultDto EndIsolateObjects()
+    private CadCommandResultDto EndIsolateObjects(CadCommandDto command)
     {
         if (!_document.ObjectsIsolated)
             return Fail(CadSessionActionIds.EndIsolateObjects, "No object isolation is active.", "noIsolation");
         _document.EndIsolateObjects();
-        FitHandler?.Invoke();
-        Editor?.Fit();
+        if (!string.Equals(command.Mode, "keep-view", StringComparison.OrdinalIgnoreCase))
+        {
+            FitHandler?.Invoke();
+            Editor?.Fit();
+        }
         return Ok(CadSessionActionIds.EndIsolateObjects, "Ended object isolation.");
     }
 

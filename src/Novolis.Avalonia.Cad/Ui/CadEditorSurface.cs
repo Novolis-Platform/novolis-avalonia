@@ -53,8 +53,6 @@ public sealed class CadEditorSurface : Panel
             if (!session.LastChangeWasSelection)
                 ModelRenderer.Evaluator?.Invalidate();
         };
-        session.Visibility.Changed += RefreshForVisibilityChange;
-
         Children.Add(DraftViewport);
         Children.Add(Draft3DViewport);
         Children.Add(ModelHost);
@@ -80,7 +78,6 @@ public sealed class CadEditorSurface : Panel
         };
         SceneTree.EntitiesSelected += ids =>
         {
-            PropertyPanel.Refresh();
             if (ids.Count == 0)
                 return;
             if (ids.Count == 1)
@@ -245,13 +242,6 @@ public sealed class CadEditorSurface : Panel
             if (workspace == CadWorkspace.Modeling)
                 Draft3DViewport.Refresh();
         }
-    }
-
-    private void RefreshForVisibilityChange()
-    {
-        SceneTree.Refresh();
-        DraftViewport.InvalidateVisual();
-        Draft3DViewport.RefreshAfterVisibilityChange();
     }
 
     Point? _modelPointer;

@@ -200,7 +200,7 @@ public sealed class CadModelRenderer
 
     private bool ShouldSkip(CadEntity entity)
     {
-        if (!entity.Visible || !IsEntityVisible(entity.Id))
+        if (!CadViewVisibility.IsShown(_session, entity))
             return true;
 
         var kind = entity.Kind.ToLowerInvariant();

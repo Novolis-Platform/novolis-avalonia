@@ -10,6 +10,8 @@ public interface ICadSession
 
     CadCommandResultDto Execute(CadCommandDto command);
 
+    Task<CadCommandResultDto> ExecuteAsync(CadCommandDto command) => Task.FromResult(Execute(command));
+
     void Subscribe();
 
     event Action<CadChangedEventDto>? Changed;

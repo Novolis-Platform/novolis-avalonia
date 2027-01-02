@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Novolis.Cad.Hierarchy;
 using Novolis.Cad.Primitives;
 using Novolis.Cad.Visibility;
@@ -8,6 +9,8 @@ public sealed class CadDocumentSession
 {
     private readonly CadEditorSettings _settings;
     private readonly CadHierarchyRegistry _plainHierarchy = new();
+    private readonly ConditionalWeakTable<CadDocument, Dictionary<Guid, bool>> _objectVisibility = new();
+    private bool _attachingDocument;
 
 
     public CadDocument Document { get; private set; } = new();
@@ -178,20 +181,53 @@ public sealed class CadDocumentSession
 
     public void OpenFromPath(string path)
     {
+        AttachOpenDocument(path, ReadOpenDocument(path));
+    }
+
+    internal static CadDocument ReadOpenDocument(string path)
+    {
+        var document = CadDocumentFile.Open(path);
+        if (CadDocumentResolve.HasInserts(document))
+            CadInsertDisplay.Expand(document, path);
+        CadVec.EnsureDefaultLayer(document);
+        return document;
+    }
+
+    private (CadDocument Document, CadHierarchyNode Model)? _preparedObjects;
+
+    internal CadHierarchyNode BuildObjectsModel(CadDocument document)
+    {
+        if (_preparedObjects is { } prepared && ReferenceEquals(prepared.Document, document))
+        {
+            _preparedObjects = null;
+            return prepared.Model;
+        }
+
+        return CadDocumentHierarchy.Build(document);
+    }
+
+    internal void AttachOpenDocument(string path, CadDocument document, CadHierarchyNode? objects = null,
+        CadHierarchyRegistry? hierarchy = null, IReadOnlyList<Guid>? selection = null)
+    {
         LeaveWorkingSet(saveIfDirty: true);
-        Document = CadDocumentFile.Open(path);
-        if (CadDocumentResolve.HasInserts(Document))
-            CadInsertDisplay.Expand(Document, path);
-        CadVec.EnsureDefaultLayer(Document);
-        BindDocumentHierarchy();
-        ApplyStackedPlanElevation();
-        ShowFullModel();
+        _preparedObjects = objects is null ? null : (document, objects);
+        Document = document;
         DocumentPath = path;
         _settings.Settings.LastDocumentPath = path;
         _settings.RememberRecentDocument(path);
-        SelectedId = null;
         ClearSelectionIds();
-        IsDirty = false;
+        foreach (var id in selection ?? [])
+            AddSelectionId(id);
+        _selectedId = SelectedIds.Count > 0 ? SelectedIds[0] : null;
+        _attachingDocument = true;
+        try
+        {
+            IsDirty = false;
+            ApplyStackedPlanElevation();
+            ShowFullModel();
+            BindDocumentHierarchy(hierarchy);
+        }
+        finally { _attachingDocument = false; }
         Notify();
     }
 
@@ -394,12 +430,37 @@ public sealed class CadDocumentSession
 
         var ids = CadWorkFrame.Expand(Document, seeds, related: true);
         Visibility.SetEntityRevealFilter(ids);
-        Notify();
+    }
+
+    /// <summary>Temporarily shows only the supplied Objects tree membership, without changing selection.</summary>
+    internal bool IsolateObjectMembers(IEnumerable<Guid> members)
+    {
+        var ids = members.ToHashSet();
+        ids.IntersectWith(Document.Entities.Select(entity => entity.Id));
+        if (ids.Count == 0)
+            return false;
+
+        Visibility.SetEntityRevealFilter(ids);
+        return true;
     }
 
     public void EndIsolateObjects()
     {
         Visibility.ClearEntityRevealFilter();
+    }
+
+    internal bool IsObjectVisibleInView(CadEntity entity) =>
+        _objectVisibility.TryGetValue(Document, out var overrides) && overrides.TryGetValue(entity.Id, out var visible)
+            ? visible : entity.Visible;
+
+    internal long ObjectVisibilityRevision { get; private set; }
+
+    internal void SetObjectsVisibleInView(IEnumerable<Guid> members, bool visible)
+    {
+        var overrides = _objectVisibility.GetOrCreateValue(Document);
+        foreach (var id in members)
+            overrides[id] = visible;
+        ObjectVisibilityRevision++;
         Notify();
     }
 
@@ -541,6 +602,8 @@ public sealed class CadDocumentSession
 
     public void Notify()
     {
+        if (_attachingDocument)
+            return;
         LastChangeWasSelection = false;
         Changed?.Invoke();
     }
@@ -628,13 +691,13 @@ public sealed class CadDocumentSession
         Visibility.BindHierarchy(_plainHierarchy, Document);
     }
 
-    private void BindDocumentHierarchy()
+    private void BindDocumentHierarchy(CadHierarchyRegistry? prepared = null)
     {
         while (Visibility.IsolationActive)
             Visibility.EndIsolation();
 
         Visibility.ClearAllOverrides(recordUndo: false);
-        var registry = CadHierarchyRegistry.FromDocument(Document);
+        var registry = prepared ?? CadHierarchyRegistry.FromDocument(Document);
         if (registry.Assemblies.Count == 0 && registry.Parts.Count == 0)
         {
             Hierarchy = null;
