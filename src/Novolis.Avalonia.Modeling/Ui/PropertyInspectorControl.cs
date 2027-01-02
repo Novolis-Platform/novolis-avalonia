@@ -304,6 +304,15 @@ public sealed class PropertyInspectorControl : UserControl
                     Params = { ["closed"] = v >= 0.5m ? "true" : "false" },
                 });
             }));
+            _body.Children.Add(NumericRow("Smooth", spline.Smooth ? 1 : 0, v =>
+            {
+                _session.Execute(new AgentCommand
+                {
+                    ActionId = SceneSessionActionIds.SetSpline,
+                    NodeId = spline.Id.ToString(),
+                    Params = { ["smooth"] = v >= 0.5m ? "true" : "false" },
+                });
+            }));
         }
 
         AddFollowFields(node);

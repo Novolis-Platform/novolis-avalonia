@@ -62,7 +62,7 @@ namespace Novolis.Avalonia.Modeling.Session;
 [AgentAction("addspline", Summary = "Add a follow spline", Params = "parentId?; name?")]
 [AgentAction("addemitter", Summary = "Place a particle emitter", Params = "lightKind|engine,glow; parentId?; intensity?; name?; x?; y?; z?")]
 [AgentAction("setemitter", Summary = "Edit emitter intensity or kind", Params = "nodeId; intensity?; lightKind?; name?")]
-[AgentAction("setspline", Summary = "Replace spline points or closed flag", Params = "nodeId?; points?; visible?=closed")]
+[AgentAction("setspline", Summary = "Edit spline points, closure, or smooth interpolation", Params = "nodeId?; points?; closed?; smooth?")]
 [AgentAction("setfollow", Summary = "Bind a node to a spline", Params = "nodeId?; targetId?=splineId; distance?=offset; visible?=align")]
 [AgentAction("exportvideo", Summary = "Export the timeline as MP4", Params = "path?; count?=fps")]
 public interface ISceneSession : IAgentHost;

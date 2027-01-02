@@ -47,16 +47,17 @@ public static class WireSceneLineBuilder
             if (!session.Document.IsEffectivelyVisible(spline))
                 continue;
             var world = SplineWorld(session.Document, spline);
-            var points = SceneSpline.WorldPoints(spline, world);
+            var points = SceneSpline.DisplayPoints(spline, world);
             if (points.Count < 2)
                 continue;
             var selected = session.Document.SelectionId == spline.Id;
             byte r = selected ? (byte)255 : (byte)80;
             byte g = selected ? (byte)210 : (byte)190;
             byte b = selected ? (byte)70 : (byte)255;
-            var last = spline.Closed ? points.Count : points.Count - 1;
-            for (var i = 0; i < last; i++)
-                Add(dst, points[i], points[(i + 1) % points.Count], r, g, b);
+            for (var i = 0; i < points.Count - 1; i++)
+                Add(dst, points[i], points[i + 1], r, g, b);
+            if (spline.Closed && Vector3.DistanceSquared(points[^1], points[0]) > 1e-10f)
+                Add(dst, points[^1], points[0], r, g, b);
         }
     }
 

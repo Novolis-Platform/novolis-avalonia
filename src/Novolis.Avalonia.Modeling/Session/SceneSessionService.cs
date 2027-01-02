@@ -1348,6 +1348,8 @@ public sealed class SceneSessionService : ISceneSession
 
         if (command.TryGetBool("visible", out var closed) || command.TryGetBool("closed", out closed))
             spline.Closed = closed;
+        if (command.TryGetBool("smooth", out var smooth))
+            spline.Smooth = smooth;
         _evaluator.InvalidateAll();
         RaiseChanged("setspline");
         return Ok(SceneSessionActionIds.SetSpline, "Spline updated.", spline.Id.ToString());
