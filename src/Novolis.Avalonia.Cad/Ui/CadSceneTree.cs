@@ -48,24 +48,17 @@ public sealed class CadSceneTree : UserControl
     private CadWorkspace _workspace = CadWorkspace.Cad;
     private bool _suppress;
     private bool _refreshing;
-    private CadHierarchyNode? _model;
+    private readonly CadSceneTreeModelCache _modelCache = new(CadDocumentHierarchy.Build);
+    private CadHierarchyNode? _model => _modelCache.Model;
+    private IReadOnlyList<CadHierarchyNode> _spaces = [];
     private HashSet<Guid> _consumed = [];
     private Dictionary<Guid, CadEntity> _byId = [];
     private readonly ObservableCollection<TreeViewItem> _roots = [];
     private readonly Dictionary<TreeViewItem, int> _shown = [];
     private readonly Dictionary<TreeViewItem, int> _depth = [];
     private readonly Dictionary<CadHierarchyNode, bool> _visibleCache = [];
-    private int? _structureKey;
-    private CadDocument? _structureDocument;
-    private int _structureEntityCount;
-    private string? _structureModified;
-    private string _structureRegistry = "";
-    private int _structureInstanceCount;
-    private string _structureFilter = "";
-    private string _structureSpace = "";
-    private string _structureLayer = "";
-    private string _structureTag = "";
-    private CadWorkspace _structureWorkspace;
+    private readonly Dictionary<CadHierarchyNode, IReadOnlyList<CadHierarchyNode>> _matchingChildren = [];
+    private ViewKey? _viewKey;
     private string _activeFilter = "";
     private HashSet<Guid>? _allowed;
     private bool _expandMatches;
@@ -97,22 +90,8 @@ public sealed class CadSceneTree : UserControl
     internal static bool DefaultExpanded(int depth, bool expandMatches, int matchingChildren) =>
         depth == 0 || (expandMatches && matchingChildren is > 0 and <= ChildPageSize);
 
-    internal static int StructureFingerprint(CadDocument document)
-    {
-        var hash = new HashCode();
-        hash.Add(document.Entities.Count);
-        if (document.Properties is not null
-            && document.Properties.TryGetValue(CadSemanticRegistry.DocumentPropertyKey, out var registry))
-            hash.Add(registry.GetRawText());
-        foreach (var instance in document.Instances ?? [])
-        {
-            hash.Add(instance.Id);
-            hash.Add(instance.Name);
-            hash.Add(instance.DefinitionId);
-        }
-
-        return hash.ToHashCode();
-    }
+    private sealed record ViewKey(string Search, string? Space, string? Layer, string? Tag, Guid? Branch,
+        CadWorkspace Workspace);
 
     public CadSceneTree(CadDocumentSession session)
     {
@@ -293,115 +272,61 @@ public sealed class CadSceneTree : UserControl
         {
             if (!ReferenceEquals(_tree.ItemsSource, _roots))
                 _tree.ItemsSource = _roots;
-            var key = StructureKey();
-            if (key == _structureKey && _roots.Count > 0)
+            var document = _session.Document;
+            if (_modelCache.Refresh(document))
+                _viewKey = null;
+            var resetViewData = _viewKey is null;
+            if (resetViewData)
+            {
+                _spaces = CadDocumentHierarchy.Spaces(document);
+                BindAxes();
+                IndexEntities();
+                _consumed = CadConsumedOperands.Collect(document);
+            }
+
+            var key = new ViewKey(_filter.Text?.Trim() ?? "", SelectedAxis(_spaceFilter, "Spaces"),
+                SelectedAxis(_layerFilter, "Layers"), SelectedAxis(_tagFilter, "Tags"), _branchId, _workspace);
+            if (key == _viewKey)
             {
                 QueueSelect();
                 return;
             }
 
-            BindAxes();
-            IndexEntities();
-            _consumed = CadConsumedOperands.Collect(_session.Document);
-            ApplyClassificationFilter();
-            var typed = _filter.Text?.Trim() ?? "";
-            UpdateSpaceHit(typed);
-            _activeFilter = _spaceHit.IsVisible ? "" : typed;
-            _allowed = FilteredIds();
-            _model = CadDocumentHierarchy.Build(_session.Document);
+            if (_viewKey is not { } previous || (key.Space, key.Layer, key.Tag) != (previous.Space, previous.Layer, previous.Tag))
+            {
+                ApplyClassificationFilter();
+                _allowed = FilteredIds();
+            }
+
+            UpdateSpaceHit(key.Search);
+            _activeFilter = _spaceHit.IsVisible ? "" : key.Search;
             _expandMatches = _activeFilter.Length > 0 || _allowed is not null;
             _visibleCache.Clear();
+            _matchingChildren.Clear();
             _shown.Clear();
             _depth.Clear();
             _roots.Clear();
-            var view = BranchRoot(_model);
+            var view = BranchRoot(_modelCache.Model!);
             UpdateBranchBar(view);
             if (ToItem(view, depth: 0) is { } root)
             {
                 root.IsExpanded = true;
                 _roots.Add(root);
             }
-            _structureKey = key;
+            _viewKey = key;
             QueueSelect();
         }
         catch (Exception ex)
         {
             _roots.Clear();
             _roots.Add(new TreeViewItem { Header = ex.Message });
-            _structureKey = null;
+            _viewKey = null;
             Dispatcher.UIThread.Post(() => _suppress = false, DispatcherPriority.Background);
         }
         finally
         {
             _refreshing = false;
         }
-    }
-
-    private int StructureKey()
-    {
-        var filter = _filter.Text?.Trim() ?? "";
-        var space = SelectedAxis(_spaceFilter, "Spaces") ?? "";
-        var layer = SelectedAxis(_layerFilter, "Layers") ?? "";
-        var tag = SelectedAxis(_tagFilter, "Tags") ?? "";
-        var document = _session.Document;
-        var registryText = document.Properties is not null
-            && document.Properties.TryGetValue(CadSemanticRegistry.DocumentPropertyKey, out var registry)
-            ? registry.GetRawText()
-            : "";
-        var instanceCount = document.Instances?.Count ?? 0;
-        if (_structureKey is { } cached
-            && ReferenceEquals(_structureDocument, document)
-            && _structureEntityCount == document.Entities.Count
-            && string.Equals(_structureModified, document.ModifiedAt, StringComparison.Ordinal)
-            && string.Equals(_structureRegistry, registryText, StringComparison.Ordinal)
-            && _structureInstanceCount == instanceCount
-            && string.Equals(_structureFilter, filter, StringComparison.Ordinal)
-            && string.Equals(_structureSpace, space, StringComparison.Ordinal)
-            && string.Equals(_structureLayer, layer, StringComparison.Ordinal)
-            && string.Equals(_structureTag, tag, StringComparison.Ordinal)
-            && _structureWorkspace == _workspace)
-            return cached;
-
-        var hash = new HashCode();
-        hash.Add(filter);
-        hash.Add(space);
-        hash.Add(layer);
-        hash.Add(tag);
-        hash.Add(_workspace);
-        hash.Add(_branchId);
-        hash.Add(document.Entities.Count);
-        foreach (var entity in document.Entities)
-        {
-            hash.Add(entity.Id);
-            hash.Add(entity.Name);
-            hash.Add(entity.Kind);
-            hash.Add(entity.Visible);
-            hash.Add(CadEntityOwnership.ParentOf(entity));
-            hash.Add(entity.Order);
-        }
-
-        hash.Add(registryText);
-        foreach (var instance in document.Instances ?? [])
-        {
-            hash.Add(instance.Id);
-            hash.Add(instance.Name);
-            hash.Add(instance.DefinitionId);
-        }
-
-        foreach (var id in CadConsumedOperands.Collect(document).OrderBy(id => id))
-            hash.Add(id);
-        var key = hash.ToHashCode();
-        _structureDocument = document;
-        _structureEntityCount = document.Entities.Count;
-        _structureModified = document.ModifiedAt;
-        _structureRegistry = registryText;
-        _structureInstanceCount = instanceCount;
-        _structureFilter = filter;
-        _structureSpace = space;
-        _structureLayer = layer;
-        _structureTag = tag;
-        _structureWorkspace = _workspace;
-        return key;
     }
 
     private void IndexEntities()
@@ -541,16 +466,17 @@ public sealed class CadSceneTree : UserControl
 
         var entity = EntityOf(node);
         var displayName = DisplayName(node);
+        var matchingChildren = MatchingChildren(node).Count;
         var count = node.EntityIds.Count;
         var label = count > 1 && node.Kind is not "entity" and not "part"
             ? $"{displayName}  ({count})"
-            : EntityLabel(node, entity);
+            : displayName;
         var item = new TreeViewItem
         {
             Header = BuildHeader(node, label, entity),
             Tag = node,
             Name = entity is null ? null : $"cad.studio.tree.{entity.Id:N}",
-            IsExpanded = DefaultExpanded(depth, _expandMatches, MatchingChildren(node).Count),
+            IsExpanded = DefaultExpanded(depth, _expandMatches, matchingChildren),
         };
         _depth[item] = depth;
         item.ContextRequested += (_, _) => item.ContextMenu ??= BuildContextMenu(node);
@@ -561,7 +487,7 @@ public sealed class CadSceneTree : UserControl
             item.PointerMoved += async (_, e) => await OnRowPointerMoved(item, entity.Id, e);
         }
 
-        if (MatchingChildren(node).Count > 0)
+        if (matchingChildren > 0)
         {
             item.Items.Add(Placeholder());
             item.Expanded += OnItemExpanded;
@@ -613,11 +539,19 @@ public sealed class CadSceneTree : UserControl
         LoadPage(parent, marker.Node, marker.Start, _depth.GetValueOrDefault(parent));
     }
 
-    private List<CadHierarchyNode> MatchingChildren(CadHierarchyNode node) =>
-        node.Children.Where(NodeOrDescendantVisible).ToList();
+    private IReadOnlyList<CadHierarchyNode> MatchingChildren(CadHierarchyNode node)
+    {
+        if (!_expandMatches)
+            return node.Children;
+        if (!_matchingChildren.TryGetValue(node, out var matches))
+            _matchingChildren[node] = matches = node.Children.Where(NodeOrDescendantVisible).ToList();
+        return matches;
+    }
 
     private bool NodeOrDescendantVisible(CadHierarchyNode node)
     {
+        if (!_expandMatches)
+            return true;
         if (_visibleCache.TryGetValue(node, out var cached))
             return cached;
 
@@ -646,6 +580,7 @@ public sealed class CadSceneTree : UserControl
             || node.Name.Contains(_activeFilter, StringComparison.OrdinalIgnoreCase)
             || displayName.Contains(_activeFilter, StringComparison.OrdinalIgnoreCase)
             || node.Id.Contains(_activeFilter, StringComparison.OrdinalIgnoreCase)
+            || (entity?.PartName?.Contains(_activeFilter, StringComparison.OrdinalIgnoreCase) ?? false)
             || (entity is not null && entity.Kind.Contains(_activeFilter, StringComparison.OrdinalIgnoreCase));
         var matchesAxis = _allowed is null
             || node.EntityIds.Any(_allowed.Contains)
@@ -732,21 +667,10 @@ public sealed class CadSceneTree : UserControl
     private CadEntity? EntityOf(CadHierarchyNode node) =>
         node.EntityId is { } id && _byId.TryGetValue(id, out var entity) ? entity : null;
 
-    private string EntityLabel(CadHierarchyNode node, CadEntity? entity)
-    {
-        if (entity is null || node.Kind is not "entity" and not "part")
-            return DisplayName(node);
-        var consumed = _consumed.Contains(entity.Id);
-        var name = DisplayName(node);
-        return consumed
-            ? $"{name}  ·  {entity.Kind}  ·  operand"
-            : $"{name}  ·  {entity.Kind}";
-    }
-
     private void UpdateSpaceHit(string filter)
     {
         var axis = SelectedAxis(_spaceFilter, "Spaces");
-        var matches = CadDocumentHierarchy.Spaces(_session.Document)
+        var matches = _spaces
             .Where(node =>
                 axis is not null
                     ? string.Equals(node.Name, axis, StringComparison.OrdinalIgnoreCase)
@@ -1037,7 +961,6 @@ public sealed class CadSceneTree : UserControl
             if (!ContainsEntity(branch, id))
             {
                 _branchId = null;
-                _structureKey = null;
                 Refresh();
                 return;
             }
@@ -1126,7 +1049,8 @@ public sealed class CadSceneTree : UserControl
     }
 
     private static string DisplayName(CadHierarchyNode node) =>
-        node.Kind is "document" or "assembly" or "part" or "group"
+        !string.IsNullOrWhiteSpace(node.ObjectName) ? node.ObjectName
+        : node.Kind is "document" or "assembly" or "part" or "group"
             ? node.Name
             : Readable(node.Name);
 
@@ -1204,7 +1128,6 @@ public sealed class CadSceneTree : UserControl
         if (_session.SelectedId is not { } id)
             return;
         _branchId = id;
-        _structureKey = null;
         Refresh();
     }
 
@@ -1214,7 +1137,6 @@ public sealed class CadSceneTree : UserControl
             return;
         var entity = _session.Document.Entities.FirstOrDefault(candidate => candidate.Id == id);
         _branchId = entity is null ? null : CadEntityOwnership.ParentOf(entity);
-        _structureKey = null;
         Refresh();
     }
 

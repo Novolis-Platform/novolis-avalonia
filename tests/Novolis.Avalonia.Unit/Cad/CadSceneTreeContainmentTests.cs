@@ -16,11 +16,18 @@ public sealed class CadSceneTreeContainmentTests
     }
 
     [Test]
-    public async Task StructureFingerprint_ChangesWhenRegistryOrInstancesChange()
+    public async Task ModelCache_ReusesUnchangedHierarchyAndInvalidatesOnRegistryOrInstanceEdits()
     {
         var document = new CadDocument { Name = "Calypso" };
         document.Entities.Add(new CadEntity { Id = Guid.NewGuid(), Kind = "box", Name = "liner" });
-        var before = CadSceneTree.StructureFingerprint(document);
+        var builds = 0;
+        var cache = new CadSceneTreeModelCache(doc =>
+        {
+            builds++;
+            return CadDocumentHierarchy.Build(doc);
+        });
+        await Assert.That(cache.Refresh(document)).IsTrue();
+        await Assert.That(cache.Refresh(document)).IsFalse();
 
         document.Properties = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase)
         {
@@ -41,8 +48,8 @@ public sealed class CadSceneTreeContainmentTests
                 },
                 CadJson.Options),
         };
-        var afterRegistry = CadSceneTree.StructureFingerprint(document);
-        await Assert.That(afterRegistry).IsNotEqualTo(before);
+        await Assert.That(cache.Refresh(document)).IsTrue();
+        await Assert.That(cache.Refresh(document)).IsFalse();
 
         document.Instances =
         [
@@ -53,7 +60,21 @@ public sealed class CadSceneTreeContainmentTests
                 [0, 0, 0],
                 new Dictionary<Guid, Guid>()),
         ];
-        var afterInstance = CadSceneTree.StructureFingerprint(document);
-        await Assert.That(afterInstance).IsNotEqualTo(afterRegistry);
+        await Assert.That(cache.Refresh(document)).IsTrue();
+        document.Instances[0] = document.Instances[0] with { Name = "C40-c1-t0" };
+        await Assert.That(cache.Refresh(document)).IsTrue();
+        await Assert.That(cache.Refresh(document)).IsFalse();
+        await Assert.That(builds).IsEqualTo(4);
+    }
+
+    [Test]
+    public async Task ModelCache_RefreshesOnDocumentRevisionAndReload()
+    {
+        var document = new CadDocument { Name = "Calypso" };
+        var cache = new CadSceneTreeModelCache(CadDocumentHierarchy.Build);
+        await Assert.That(cache.Refresh(document)).IsTrue();
+        document.ModifiedAt = "2027-01-02T18:00:00Z";
+        await Assert.That(cache.Refresh(document)).IsTrue();
+        await Assert.That(cache.Refresh(new CadDocument { Name = document.Name, ModifiedAt = document.ModifiedAt })).IsTrue();
     }
 }

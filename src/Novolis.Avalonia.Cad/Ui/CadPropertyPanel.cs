@@ -140,6 +140,8 @@ public sealed class CadPropertyPanel : UserControl
         _title.IsVisible = true;
         _title.Text = entity.Name ?? entity.Kind;
         _body.Children.Add(Hint(entity.Kind + WorkspaceHint(entity, cat)));
+        if (!string.IsNullOrWhiteSpace(entity.PartName))
+            _body.Children.Add(Hint($"Part name: {entity.PartName}"));
         AddComponentEditors();
         AddNameEditor(selected);
         AddSizeEditors(entity);
