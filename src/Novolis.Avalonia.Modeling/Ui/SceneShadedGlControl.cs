@@ -117,7 +117,7 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _captureTcs = tcs;
         RequestPresent();
-        _ = Task.Delay(2500).ContinueWith(
+        _ = Task.Delay(30000).ContinueWith(
             _ =>
             {
                 if (ReferenceEquals(_captureTcs, tcs))
@@ -198,7 +198,8 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
 
         var frameToken = ++_frameToken;
         _camera.SyncActiveCamera();
-        if (!_dirty && !_camera.CameraInteracting && _capturePath is null && _rgbaTcs is null)
+        if (!_dirty && !_camera.CameraInteracting && _capturePath is null && _rgbaTcs is null
+            && !(_gpu?.MeshUploadPending ?? false))
             return;
 
         _dirty = false;
@@ -250,10 +251,10 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
             Debug.WriteLine($"SceneShadedGlControl render failed: {ex}");
         }
 
-        if (_capturePath is not null && frameToken < _captureToken)
+        if (_capturePath is not null && (frameToken < _captureToken || (_gpu?.MeshUploadPending ?? false)))
             RequestNextFrameRendering();
 
-        if (_capturePath is not null && frameToken >= _captureToken)
+        if (_capturePath is not null && frameToken >= _captureToken && !(_gpu?.MeshUploadPending ?? false))
         {
             var path = _capturePath;
             _capturePath = null;
