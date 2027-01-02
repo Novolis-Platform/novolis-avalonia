@@ -71,6 +71,12 @@ public sealed class SceneEditorSurface : UserControl
         _session.SaveRenderPngRequested += path =>
             Dispatcher.UIThread.Post(() =>
             {
+                if (SaveRenderPngOverride is { } save)
+                {
+                    _ = save(path);
+                    return;
+                }
+
                 if (!string.IsNullOrWhiteSpace(path))
                     _ = SceneRenderActions.SaveRenderPngAsync(this, _session);
                 else
@@ -102,6 +108,8 @@ public sealed class SceneEditorSurface : UserControl
     public SceneSessionService Session => _session;
     public ObjectManagerControl ObjectManager { get; }
     public SceneViewportControl Viewport { get; }
+    /// <summary>Optional product-specific full-render path for agent PNG export requests.</summary>
+    public Func<string?, Task<bool>>? SaveRenderPngOverride { get; set; }
     public PropertyInspectorControl Properties { get; }
     public SceneEditModeBar EditModeBar { get; }
     public SceneDisplayModeBar DisplayModeBar { get; }
