@@ -14,6 +14,7 @@ public sealed class SceneRenderSettings
     private bool _wireOverlay;
     private bool _twoSided = true;
     private bool _showEditorGizmos = true;
+    private string? _skybox;
 
     public Vector3 AmbientColor
     {
@@ -88,6 +89,19 @@ public sealed class SceneRenderSettings
         set { _showEditorGizmos = value; Raise(); }
     }
 
+    /// <summary>Stage skybox: <c>space</c>, <c>studio</c>, or an equirectangular image path.</summary>
+    public string? Skybox
+    {
+        get => _skybox;
+        set
+        {
+            if (string.Equals(_skybox, value, StringComparison.Ordinal))
+                return;
+            _skybox = value;
+            Raise();
+        }
+    }
+
     public event Action? Changed;
 
     public void ResetDefaults()
@@ -101,6 +115,7 @@ public sealed class SceneRenderSettings
         _wireOverlay = false;
         _twoSided = true;
         _showEditorGizmos = true;
+        _skybox = null;
         Raise();
     }
 

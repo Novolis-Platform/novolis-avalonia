@@ -6,6 +6,8 @@ namespace Novolis.Avalonia.Modeling.Ui;
 
 internal interface ISceneShadedGlGpu : IDisposable
 {
+    bool MeshUploadPending { get; }
+
     void Render(
         SceneSessionService session,
         SceneViewportCamera camera,

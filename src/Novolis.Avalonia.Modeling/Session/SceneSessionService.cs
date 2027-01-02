@@ -31,6 +31,8 @@ public sealed class SceneSessionService : ISceneSession
     public SceneDocument Document => _document;
     public SceneEvaluator Evaluator => _evaluator;
     public string? DocumentPath => _path;
+
+    public void RememberPath(string? path) => _path = path;
     public float CurrentTime { get; private set; }
 
     /// <summary>Maps the current evaluated document to a path-trace authoring scene.</summary>
@@ -205,6 +207,18 @@ public sealed class SceneSessionService : ISceneSession
         _path = path;
         CurrentTime = 0;
         _evaluator.Bind(_document);
+        RaiseChanged("replace");
+    }
+
+    /// <summary>Installs a document whose evaluator was already warmed off the UI thread.</summary>
+    public void ReplacePrepared(SceneDocument document, string? path, SceneEvaluator prepared)
+    {
+        _document = document ?? throw new ArgumentNullException(nameof(document));
+        ArgumentNullException.ThrowIfNull(prepared);
+        _document.InvalidateLookups();
+        _path = path;
+        CurrentTime = 0;
+        _evaluator.Adopt(prepared);
         RaiseChanged("replace");
     }
 

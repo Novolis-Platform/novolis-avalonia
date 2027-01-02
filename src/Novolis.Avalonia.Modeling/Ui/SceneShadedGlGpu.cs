@@ -95,10 +95,47 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         void main() { FragColor = vec4(vColor, 1.0); }
         """;
 
+    private const string SkyVs = """
+        #version 330 core
+        out vec2 vNdc;
+        void main() {
+            vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+            vNdc = p;
+            gl_Position = vec4(p, 0.999, 1.0);
+        }
+        """;
+
+    private const string SkyFs = """
+        #version 330 core
+        in vec2 vNdc;
+        uniform sampler2D uSky;
+        uniform vec3 uForward;
+        uniform vec3 uRight;
+        uniform vec3 uUp;
+        uniform float uTanX;
+        uniform float uTanY;
+        out vec4 FragColor;
+        void main() {
+            vec3 ray = normalize(uForward + uRight * vNdc.x * uTanX + uUp * vNdc.y * uTanY);
+            float u = atan(ray.z, ray.x) / 6.2831853 + 0.5;
+            float v = asin(clamp(ray.y, -1.0, 1.0)) / 3.14159265 + 0.5;
+            FragColor = vec4(texture(uSky, vec2(u, v)).rgb, 1.0);
+        }
+        """;
+
     private readonly GlCommands _gl;
     private readonly uint _meshProgram;
     private readonly uint _wireProgram;
     private readonly uint _gizmoProgram;
+    private readonly uint _skyProgram;
+    private readonly uint _skyVao;
+    private uint _skyTexture;
+    private string? _skyKey;
+    private readonly int _uSkyForward;
+    private readonly int _uSkyRight;
+    private readonly int _uSkyUp;
+    private readonly int _uSkyTanX;
+    private readonly int _uSkyTanY;
     private readonly uint _wireVao;
     private readonly uint _wireVbo;
     private readonly uint _gizmoVao;
@@ -125,6 +162,11 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     private int _wireMeshGeneration = -1;
     private int _wireWorldGeneration = -1;
     private int _batchMeshGeneration = -1;
+    private IReadOnlyList<EvaluatedMesh>? _uploadMeshes;
+    private int _uploadIndex;
+    private int _uploadTriangle;
+    private List<float>? _uploadFloats;
+    public bool MeshUploadPending { get; private set; }
     private uint _msaaFbo;
     private uint _msaaColor;
     private uint _msaaDepth;
@@ -141,6 +183,13 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _meshProgram = _gl.CompileProgram(MeshVs, MeshFs);
         _wireProgram = _gl.CompileProgram(WireVs, WireFs);
         _gizmoProgram = _gl.CompileProgram(WireVs, GizmoFs);
+        _skyProgram = _gl.CompileProgram(SkyVs, SkyFs);
+        _uSkyForward = _gl.GetUniformLocation(_skyProgram, "uForward");
+        _uSkyRight = _gl.GetUniformLocation(_skyProgram, "uRight");
+        _uSkyUp = _gl.GetUniformLocation(_skyProgram, "uUp");
+        _uSkyTanX = _gl.GetUniformLocation(_skyProgram, "uTanX");
+        _uSkyTanY = _gl.GetUniformLocation(_skyProgram, "uTanY");
+        _skyVao = _gl.GenVertexArray();
         _uMvpMesh = _gl.GetUniformLocation(_meshProgram, "uMvp");
         _uModelMesh = _gl.GetUniformLocation(_meshProgram, "uModel");
         _uAmbient = _gl.GetUniformLocation(_meshProgram, "uAmbient");
@@ -196,12 +245,16 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         camera.SyncActiveCamera();
         var eye = camera.Orbit.BuildEyePosition();
         var mvp = camera.BuildViewProjection(w / (float)h);
+        DrawSkybox(settings, camera, eye, w, h);
 
         if (rebuildMesh || _batchMeshGeneration != session.Evaluator.MeshGeneration)
         {
-            RebuildMeshes(session, settings.BaseColor);
+            BeginMeshUpload(session);
             _batchMeshGeneration = session.Evaluator.MeshGeneration;
         }
+
+        if (MeshUploadPending)
+            UploadMeshSlice(session, settings.BaseColor, budget: 80_000);
 
         DrawBatches(session, settings, mvp, eye, glass: false);
         DrawBatches(session, settings, mvp, eye, glass: true);
@@ -253,6 +306,10 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _gl.DeleteProgram(_meshProgram);
         _gl.DeleteProgram(_wireProgram);
         _gl.DeleteProgram(_gizmoProgram);
+        _gl.DeleteProgram(_skyProgram);
+        _gl.DeleteVertexArray(_skyVao);
+        if (_skyTexture != 0)
+            _gl.DeleteTexture(_skyTexture);
         ReleaseCaptureTargets();
     }
 
@@ -266,6 +323,9 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     {
         EnsureCaptureTargets(w, h);
         Render(session, camera, settings, (int)_msaaFbo, w, h, rebuildMesh);
+        while (MeshUploadPending)
+            UploadMeshSlice(session, settings.BaseColor, 250_000);
+        Render(session, camera, settings, (int)_msaaFbo, w, h, rebuildMesh: false);
         _gl.BlitFramebuffer((int)_msaaFbo, (int)_resolveFbo, w, h);
         _gl.BindFramebuffer((int)_resolveFbo);
         var rgba = new byte[w * h * 4];
@@ -461,41 +521,74 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         }
     }
 
-    private void RebuildMeshes(SceneSessionService session, Vector3 baseColor)
+    private void BeginMeshUpload(SceneSessionService session)
     {
         ClearBatches();
-        foreach (var mesh in session.Evaluator.Cache.EvaluatedMeshes)
+        _uploadMeshes = session.Evaluator.Cache.EvaluatedMeshes;
+        _uploadIndex = 0;
+        _uploadTriangle = 0;
+        _uploadFloats = null;
+        MeshUploadPending = _uploadMeshes.Count > 0;
+    }
+
+    private void UploadMeshSlice(SceneSessionService session, Vector3 baseColor, int budget)
+    {
+        if (_uploadMeshes is null)
         {
-            var color = ResolveColor(session, mesh.SourceId, baseColor);
-            var floats = new List<float>(mesh.Indices.Length * 10);
-            var verts = mesh.Vertices;
-            var idx = mesh.Indices;
-            for (var t = 0; t + 2 < idx.Length; t += 3)
-            {
-                var i0 = idx[t];
-                var i1 = idx[t + 1];
-                var i2 = idx[t + 2];
-                if ((uint)i0 >= (uint)verts.Length || (uint)i1 >= (uint)verts.Length || (uint)i2 >= (uint)verts.Length)
-                    continue;
+            MeshUploadPending = false;
+            return;
+        }
 
-                var a = verts[i0];
-                var b = verts[i1];
-                var c = verts[i2];
-                var n = Vector3.Cross(b - a, c - a);
-                if (n.LengthSquared() > 1e-12f)
-                    n = Vector3.Normalize(n);
-                else
-                    n = Vector3.UnitY;
+        var uploaded = 0;
+        while (_uploadIndex < _uploadMeshes.Count && uploaded < budget)
+        {
+            var mesh = _uploadMeshes[_uploadIndex];
+            uploaded += UploadMesh(session, mesh, baseColor, budget - uploaded);
+            if (_uploadTriangle == 0)
+                _uploadIndex++;
+        }
 
-                PushVert(floats, a, n, color);
-                PushVert(floats, b, n, color);
-                PushVert(floats, c, n, color);
-            }
+        MeshUploadPending = _uploadIndex < _uploadMeshes.Count;
+    }
 
-            var count = floats.Count / 10;
-            if (count < 3)
+    private int UploadMesh(SceneSessionService session, EvaluatedMesh mesh, Vector3 baseColor, int budget)
+    {
+        var color = ResolveColor(session, mesh.SourceId, baseColor);
+        var verts = mesh.Vertices;
+        var idx = mesh.Indices;
+        _uploadFloats ??= new List<float>(System.Math.Min(idx.Length * 10, budget * 10));
+        var start = _uploadTriangle;
+        var end = System.Math.Min(idx.Length - (idx.Length % 3), start + budget * 3);
+        for (var t = start; t + 2 < end; t += 3)
+        {
+            var i0 = idx[t];
+            var i1 = idx[t + 1];
+            var i2 = idx[t + 2];
+            if ((uint)i0 >= (uint)verts.Length || (uint)i1 >= (uint)verts.Length || (uint)i2 >= (uint)verts.Length)
                 continue;
 
+            var a = verts[i0];
+            var b = verts[i1];
+            var c = verts[i2];
+            var n = Vector3.Cross(b - a, c - a);
+            if (n.LengthSquared() > 1e-12f)
+                n = Vector3.Normalize(n);
+            else
+                n = Vector3.UnitY;
+
+            PushVert(_uploadFloats, a, n, color);
+            PushVert(_uploadFloats, b, n, color);
+            PushVert(_uploadFloats, c, n, color);
+        }
+
+        _uploadTriangle = end;
+        var finished = _uploadTriangle >= idx.Length - (idx.Length % 3);
+        if (!finished)
+            return end - start;
+
+        var count = _uploadFloats.Count / 10;
+        if (count >= 3)
+        {
             var vao = _gl.GenVertexArray();
             var vbo = _gl.GenBuffer();
             _gl.BindVertexArray(vao);
@@ -504,11 +597,14 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
             _gl.VertexAttribFloat(0, 3, meshStride, 0);
             _gl.VertexAttribFloat(1, 3, meshStride, 3 * sizeof(float));
             _gl.VertexAttribFloat(2, 4, meshStride, 6 * sizeof(float));
-            Upload(vbo, CollectionsMarshal.AsSpan(floats));
+            Upload(vbo, CollectionsMarshal.AsSpan(_uploadFloats));
             _batches.Add(new MeshBatch(mesh.SourceId, vao, vbo, count, color.W < 0.999f));
+            _gl.BindVertexArray(0);
         }
 
-        _gl.BindVertexArray(0);
+        _uploadFloats = null;
+        _uploadTriangle = 0;
+        return System.Math.Max(1, end - start);
     }
 
     private void ClearBatches()
@@ -599,6 +695,107 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     {
         _gl.BindArrayBuffer(vbo);
         _gl.BufferFloats(floats);
+    }
+
+    private void DrawSkybox(SceneRenderSettings settings, SceneViewportCamera camera, Vector3 eye, int w, int h)
+    {
+        if (string.IsNullOrWhiteSpace(settings.Skybox) || StageSkybox.IsStudio(settings.Skybox))
+            return;
+        if (!EnsureSkyTexture(settings.Skybox))
+            return;
+
+        var target = camera.Orbit.Target;
+        var forward = Vector3.Normalize(target - eye);
+        var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
+        if (right.LengthSquared() < 1e-8f)
+            right = Vector3.UnitX;
+        var up = Vector3.Normalize(Vector3.Cross(right, forward));
+        var tanY = MathF.Tan(camera.Orbit.FieldOfViewDegrees * (MathF.PI / 180f) * 0.5f);
+        var tanX = tanY * (w / (float)System.Math.Max(1, h));
+
+        _gl.DisableDepth();
+        _gl.UseProgram(_skyProgram);
+        _gl.ActiveTexture0();
+        _gl.BindTexture2D(_skyTexture);
+        _gl.Uniform3(_uSkyForward, forward.X, forward.Y, forward.Z);
+        _gl.Uniform3(_uSkyRight, right.X, right.Y, right.Z);
+        _gl.Uniform3(_uSkyUp, up.X, up.Y, up.Z);
+        _gl.Uniform1(_uSkyTanX, tanX);
+        _gl.Uniform1(_uSkyTanY, tanY);
+        _gl.BindVertexArray(_skyVao);
+        _gl.DrawTriangles(3);
+        _gl.EnableDepthLequal();
+    }
+
+    private bool EnsureSkyTexture(string? skybox)
+    {
+        var key = skybox?.Trim() ?? "";
+        if (_skyTexture != 0 && string.Equals(_skyKey, key, StringComparison.Ordinal))
+            return true;
+
+        byte[] rgba;
+        int width;
+        int height;
+        if (StageSkybox.IsSpace(key))
+        {
+            width = 2048;
+            height = 1024;
+            rgba = StageSkybox.CreateSpace(width, height);
+        }
+        else if (StageSkybox.IsFile(key) && TryLoadSkyFile(key, out width, out height, out rgba))
+        {
+        }
+        else
+        {
+            return false;
+        }
+
+        if (_skyTexture == 0)
+            _skyTexture = _gl.GenTexture();
+        _gl.BindTexture2D(_skyTexture);
+        _gl.TexImageRgba(width, height, rgba, wrapRepeatS: true);
+        _skyKey = key;
+        return true;
+    }
+
+    private static bool TryLoadSkyFile(string path, out int width, out int height, out byte[] rgba)
+    {
+        width = 0;
+        height = 0;
+        rgba = [];
+        try
+        {
+            using var bitmap = new global::Avalonia.Media.Imaging.Bitmap(path);
+            width = bitmap.PixelSize.Width;
+            height = bitmap.PixelSize.Height;
+            if (width <= 0 || height <= 0)
+                return false;
+            var bgra = new byte[checked(width * height * 4)];
+            var handle = GCHandle.Alloc(bgra, GCHandleType.Pinned);
+            try
+            {
+                bitmap.CopyPixels(new global::Avalonia.PixelRect(bitmap.PixelSize), handle.AddrOfPinnedObject(), bgra.Length, width * 4);
+            }
+            finally
+            {
+                handle.Free();
+            }
+
+            rgba = new byte[bgra.Length];
+            for (var i = 0; i < bgra.Length; i += 4)
+            {
+                rgba[i] = bgra[i + 2];
+                rgba[i + 1] = bgra[i + 1];
+                rgba[i + 2] = bgra[i];
+                rgba[i + 3] = bgra[i + 3];
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 }
 

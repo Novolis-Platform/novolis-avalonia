@@ -232,10 +232,14 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
                 }
 
                 _gpu.Render(_session, _camera, _settings, framebuffer, w, h, rebuildMesh: false);
+                if (_gpu.MeshUploadPending)
+                    RequestNextFrameRendering();
             }
             else
             {
                 _gpu.Render(_session, _camera, _settings, framebuffer, w, h, rebuild);
+                if (_gpu.MeshUploadPending)
+                    RequestNextFrameRendering();
                 if (_rgbaTcs is not null)
                     RememberFrame(w, h);
             }
