@@ -521,6 +521,40 @@ public sealed class PropertyInspectorControl : UserControl
             });
         };
         _body.Children.Add(railCombo);
+        if (node is CameraNode camera)
+        {
+            _body.Children.Add(Label("Look at"));
+            var lookNames = new List<string> { "(none)" };
+            var lookTargets = _session.Document.Nodes
+                .Where(candidate => candidate.Id != camera.Id && candidate is not CameraNode and not SplineNode)
+                .ToList();
+            lookNames.AddRange(lookTargets.Select(candidate => candidate.Name));
+            var lookSelected = camera.FollowLookAtId is { } lookId
+                ? lookTargets.FirstOrDefault(candidate => candidate.Id == lookId)?.Name ?? "(none)"
+                : "(none)";
+            var lookCombo = new ComboBox
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                ItemsSource = lookNames,
+                SelectedItem = lookSelected,
+            };
+            lookCombo.SelectionChanged += (_, _) =>
+            {
+                if (lookCombo.SelectedItem is not string name)
+                    return;
+                var look = name == "(none)" ? null : lookTargets.FirstOrDefault(candidate => candidate.Name == name);
+                _session.Execute(new AgentCommand
+                {
+                    ActionId = SceneSessionActionIds.SetFollow,
+                    NodeId = camera.Id.ToString(),
+                    TargetId = camera.FollowSplineId?.ToString(),
+                    Distance = camera.FollowOffset,
+                    Params = { ["lookAt"] = look?.Id.ToString() ?? "none" },
+                });
+            };
+            _body.Children.Add(lookCombo);
+        }
+
         _body.Children.Add(NumericRow("Offset", (decimal)node.FollowOffset, v =>
         {
             _session.Execute(new AgentCommand

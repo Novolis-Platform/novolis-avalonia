@@ -647,6 +647,8 @@ public sealed class SceneSessionService : ISceneSession
     {
         if (!_document.IsStage)
             return false;
+        if (node is EmitterNode)
+            return false;
         var model = _document.FindModelForNode(node.Id);
         return model is not null && node.Id != model.GroupId;
     }
@@ -654,6 +656,8 @@ public sealed class SceneSessionService : ISceneSession
     private SceneNode ResolveStagePlacement(SceneNode node)
     {
         if (!_document.IsStage)
+            return node;
+        if (node is EmitterNode)
             return node;
         var model = _document.FindModel(node.Id) ?? _document.FindModelForNode(node.Id);
         return model is not null && _document.Find(model.GroupId) is { } group ? group : node;
@@ -1368,6 +1372,7 @@ public sealed class SceneSessionService : ISceneSession
         if (command.TryGetBool("visible", out var align) || command.TryGetBool("align", out align))
             node.FollowAlign = align;
         ApplyFollowRail(node, command);
+        ApplyFollowLookAt(node, command);
         _evaluator.InvalidateAll();
         RaiseChanged("setfollow");
         return Ok(SceneSessionActionIds.SetFollow, "Follow updated.", node.Id.ToString());
@@ -1386,6 +1391,23 @@ public sealed class SceneSessionService : ISceneSession
 
         if (ParseGuid(raw) is { } railId && _document.Find(railId) is SplineNode)
             node.FollowRailSplineId = railId;
+    }
+
+    private void ApplyFollowLookAt(SceneNode node, AgentCommand command)
+    {
+        if (node is not CameraNode camera)
+            return;
+        var raw = command.Get("lookAt");
+        if (string.IsNullOrWhiteSpace(raw))
+            return;
+        if (raw.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            camera.FollowLookAtId = null;
+            return;
+        }
+
+        if (ParseGuid(raw) is { } lookAtId && _document.Find(lookAtId) is not null)
+            camera.FollowLookAtId = lookAtId;
     }
 
     private AgentCommandResult DoExportVideo(AgentCommand command)
