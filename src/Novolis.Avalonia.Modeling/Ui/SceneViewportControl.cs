@@ -166,10 +166,13 @@ public sealed class SceneViewportControl : Panel
         return Task.FromResult(SceneViewportExporter.TryExportControlPng(this, path));
     }
 
-    public Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync()
+    public Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync() =>
+        CaptureRgbaAsync(0, 0);
+
+    public Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync(int width, int height)
     {
         if (_shadedPreview && _shaded is not null)
-            return _shaded.CaptureRgbaAsync();
+            return _shaded.CaptureRgbaAsync(width, height);
         return Task.FromResult<(byte[] Rgba, int Width, int Height)?>(null);
     }
 

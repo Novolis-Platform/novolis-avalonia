@@ -34,6 +34,8 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
     private byte[]? _lastRgba;
     private int _lastFrameWidth;
     private int _lastFrameHeight;
+    private int _captureWidth;
+    private int _captureHeight;
     private readonly object _captureGate = new();
     private Point? _last;
     private bool _orbiting;
@@ -130,13 +132,18 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         return await tcs.Task.ConfigureAwait(false);
     }
 
-    public async Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync()
+    public Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync() =>
+        CaptureRgbaAsync(0, 0);
+
+    public async Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync(int width, int height)
     {
         _rgbaTcs?.TrySetResult(null);
+        _captureWidth = width;
+        _captureHeight = height;
         var tcs = new TaskCompletionSource<(byte[] Rgba, int Width, int Height)?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _rgbaTcs = tcs;
         RequestPresent();
-        _ = Task.Delay(2500).ContinueWith(
+        _ = Task.Delay(width >= 2 && height >= 2 ? 8000 : 2500).ContinueWith(
             _ =>
             {
                 if (ReferenceEquals(_rgbaTcs, tcs))
@@ -214,9 +221,24 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         }
         try
         {
-            _gpu.Render(_session, _camera, _settings, framebuffer, w, h, rebuild);
-            if (_rgbaTcs is not null)
-                RememberFrame(w, h);
+            if (_rgbaTcs is not null && _captureWidth >= 2 && _captureHeight >= 2)
+            {
+                var captured = _gpu.CaptureRgba(_session, _camera, _settings, _captureWidth, _captureHeight, rebuild);
+                lock (_captureGate)
+                {
+                    _lastRgba = captured;
+                    _lastFrameWidth = _captureWidth;
+                    _lastFrameHeight = _captureHeight;
+                }
+
+                _gpu.Render(_session, _camera, _settings, framebuffer, w, h, rebuildMesh: false);
+            }
+            else
+            {
+                _gpu.Render(_session, _camera, _settings, framebuffer, w, h, rebuild);
+                if (_rgbaTcs is not null)
+                    RememberFrame(w, h);
+            }
         }
         catch (Exception ex)
         {

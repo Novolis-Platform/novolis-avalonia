@@ -125,6 +125,14 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     private int _wireMeshGeneration = -1;
     private int _wireWorldGeneration = -1;
     private int _batchMeshGeneration = -1;
+    private uint _msaaFbo;
+    private uint _msaaColor;
+    private uint _msaaDepth;
+    private uint _resolveFbo;
+    private uint _resolveColor;
+    private uint _resolveDepth;
+    private int _captureWidth;
+    private int _captureHeight;
     private bool _disposed;
 
     public SceneShadedGlGpu(GlInterface glInterface)
@@ -245,6 +253,106 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _gl.DeleteProgram(_meshProgram);
         _gl.DeleteProgram(_wireProgram);
         _gl.DeleteProgram(_gizmoProgram);
+        ReleaseCaptureTargets();
+    }
+
+    public byte[] CaptureRgba(
+        SceneSessionService session,
+        SceneViewportCamera camera,
+        SceneRenderSettings settings,
+        int w,
+        int h,
+        bool rebuildMesh)
+    {
+        EnsureCaptureTargets(w, h);
+        Render(session, camera, settings, (int)_msaaFbo, w, h, rebuildMesh);
+        _gl.BlitFramebuffer((int)_msaaFbo, (int)_resolveFbo, w, h);
+        _gl.BindFramebuffer((int)_resolveFbo);
+        var rgba = new byte[w * h * 4];
+        _gl.ReadRgba(rgba, w, h);
+        var flipped = new byte[rgba.Length];
+        var stride = w * 4;
+        for (var y = 0; y < h; y++)
+            Buffer.BlockCopy(rgba, y * stride, flipped, (h - 1 - y) * stride, stride);
+        return flipped;
+    }
+
+    void EnsureCaptureTargets(int width, int height)
+    {
+        if (_msaaFbo != 0 && _captureWidth == width && _captureHeight == height)
+            return;
+        ReleaseCaptureTargets();
+        _captureWidth = width;
+        _captureHeight = height;
+
+        _msaaColor = _gl.GenRenderbuffer();
+        _msaaDepth = _gl.GenRenderbuffer();
+        _gl.BindRenderbuffer(_msaaColor);
+        _gl.RenderbufferStorageMultisampleColor(4, width, height);
+        _gl.BindRenderbuffer(_msaaDepth);
+        _gl.RenderbufferStorageMultisampleDepth(4, width, height);
+        _msaaFbo = _gl.GenFramebuffer();
+        _gl.BindFramebuffer((int)_msaaFbo);
+        _gl.FramebufferColorRenderbuffer(_msaaColor);
+        _gl.FramebufferDepthRenderbuffer(_msaaDepth);
+        if (!_gl.FramebufferComplete())
+            throw new InvalidOperationException($"Shaded capture MSAA target incomplete at {width}x{height}.");
+
+        _resolveColor = _gl.GenRenderbuffer();
+        _resolveDepth = _gl.GenRenderbuffer();
+        _gl.BindRenderbuffer(_resolveColor);
+        _gl.RenderbufferStorageColor(width, height);
+        _gl.BindRenderbuffer(_resolveDepth);
+        _gl.RenderbufferStorageDepth(width, height);
+        _resolveFbo = _gl.GenFramebuffer();
+        _gl.BindFramebuffer((int)_resolveFbo);
+        _gl.FramebufferColorRenderbuffer(_resolveColor);
+        _gl.FramebufferDepthRenderbuffer(_resolveDepth);
+        if (!_gl.FramebufferComplete())
+            throw new InvalidOperationException($"Shaded capture resolve target incomplete at {width}x{height}.");
+        _gl.BindFramebuffer(0);
+    }
+
+    void ReleaseCaptureTargets()
+    {
+        if (_msaaFbo != 0)
+        {
+            _gl.DeleteFramebuffer(_msaaFbo);
+            _msaaFbo = 0;
+        }
+
+        if (_resolveFbo != 0)
+        {
+            _gl.DeleteFramebuffer(_resolveFbo);
+            _resolveFbo = 0;
+        }
+
+        if (_msaaColor != 0)
+        {
+            _gl.DeleteRenderbuffer(_msaaColor);
+            _msaaColor = 0;
+        }
+
+        if (_msaaDepth != 0)
+        {
+            _gl.DeleteRenderbuffer(_msaaDepth);
+            _msaaDepth = 0;
+        }
+
+        if (_resolveColor != 0)
+        {
+            _gl.DeleteRenderbuffer(_resolveColor);
+            _resolveColor = 0;
+        }
+
+        if (_resolveDepth != 0)
+        {
+            _gl.DeleteRenderbuffer(_resolveDepth);
+            _resolveDepth = 0;
+        }
+
+        _captureWidth = 0;
+        _captureHeight = 0;
     }
 
     private void UploadLights(SceneSessionService session, float lightScale)

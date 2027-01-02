@@ -14,5 +14,12 @@ internal interface ISceneShadedGlGpu : IDisposable
         int w,
         int h,
         bool rebuildMesh);
+    byte[] CaptureRgba(
+        SceneSessionService session,
+        SceneViewportCamera camera,
+        SceneRenderSettings settings,
+        int w,
+        int h,
+        bool rebuildMesh);
     void ReadRgba(Span<byte> rgba, int w, int h);
 }
