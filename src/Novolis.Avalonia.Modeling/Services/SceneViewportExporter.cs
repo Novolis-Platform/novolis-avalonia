@@ -85,10 +85,15 @@ public static class SceneViewportExporter
         ArgumentNullException.ThrowIfNull(viewport);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        if (await viewport.CapturePngAsync(path).ConfigureAwait(true))
+        if (await viewport.CapturePngAsync(path).ConfigureAwait(false))
+            return true;
+        if (File.Exists(path) && new FileInfo(path).Length > 32)
             return true;
 
-        // Fallback: Avalonia compose (may be blank for GL until a frame has been presented).
+        // CPU/compose fallback only. GL viewports already wrote the framebuffer or failed.
+        if (viewport.ShadedPreview || viewport.Backend == SceneViewportBackendKind.OpenGl)
+            return false;
+
         for (var i = 0; i < 8; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();

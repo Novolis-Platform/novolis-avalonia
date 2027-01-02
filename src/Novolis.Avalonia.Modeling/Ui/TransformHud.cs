@@ -53,6 +53,8 @@ public sealed class TransformHud : UserControl
 
     private void SyncFromSelection()
     {
+        if (_session.IsTimeTick)
+            return;
         _suppress = true;
         if (_session.Document.SelectionId is { } id && _session.Document.Find(id) is { } node)
         {

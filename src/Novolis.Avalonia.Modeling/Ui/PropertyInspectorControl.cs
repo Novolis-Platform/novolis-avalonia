@@ -89,6 +89,8 @@ public sealed class PropertyInspectorControl : UserControl
 
     public void Refresh()
     {
+        if (_session.IsTimeTick)
+            return;
         _suppress = true;
         _body.Children.Clear();
         if (_session.Document.SelectionId is not { } id || _session.Document.Find(id) is not { } node)

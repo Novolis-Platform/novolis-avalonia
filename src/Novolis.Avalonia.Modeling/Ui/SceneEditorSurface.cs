@@ -39,19 +39,10 @@ public sealed class SceneEditorSurface : UserControl
 
         _session.DocumentChanged += () =>
         {
-            if (string.Equals(_session.LastChangeReason, "settime", StringComparison.Ordinal))
-            {
-                StatusBar.Refresh(_session);
-                Viewport.RequestPresent();
-                return;
-            }
-
-            ObjectManager.Refresh();
-            Properties.Refresh();
-            MeshAttributes.Refresh();
-            ModifierStack.Refresh();
-            StatusBar.Refresh(_session);
-            Viewport.RequestPresent();
+            if (Dispatcher.UIThread.CheckAccess())
+                RefreshFromDocument();
+            else
+                Dispatcher.UIThread.Post(RefreshFromDocument);
         };
 
         Viewport.Camera.Changed += () => Viewport.RequestPresent();
@@ -131,6 +122,23 @@ public sealed class SceneEditorSurface : UserControl
     {
         Chrome = new SceneChromeShell(this, dumpsDirectoryTooltip, hostTools, compactFile, staging);
         return Chrome;
+    }
+
+    private void RefreshFromDocument()
+    {
+        if (_session.IsTimeTick)
+        {
+            StatusBar.Refresh(_session);
+            Viewport.RequestPresent();
+            return;
+        }
+
+        ObjectManager.Refresh();
+        Properties.Refresh();
+        MeshAttributes.Refresh();
+        ModifierStack.Refresh();
+        StatusBar.Refresh(_session);
+        Viewport.RequestPresent();
     }
 
     public void Fit() => Viewport.Fit();

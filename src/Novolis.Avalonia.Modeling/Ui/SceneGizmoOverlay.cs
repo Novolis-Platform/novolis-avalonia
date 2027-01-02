@@ -20,7 +20,11 @@ internal sealed class SceneGizmoOverlay : Control
         IsHitTestVisible = false;
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
-        _session.DocumentChanged += InvalidateVisual;
+        _session.DocumentChanged += () =>
+        {
+            if (!_session.IsTimeTick)
+                InvalidateVisual();
+        };
         _camera.Changed += InvalidateVisual;
         SizeChanged += (_, _) => InvalidateVisual();
     }

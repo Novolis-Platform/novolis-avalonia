@@ -89,17 +89,30 @@ public sealed class SceneViewportCamera
             return;
         }
 
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
+        var bounds = MeshBounds.Empty;
         foreach (var mesh in meshes)
         {
-            foreach (var v in mesh.Vertices)
-            {
-                var w = Vector3.Transform(v, mesh.World);
-                min = Vector3.Min(min, w);
-                max = Vector3.Max(max, w);
-            }
+            var local = mesh.Bounds.IsEmpty && mesh.Vertices.Length > 0
+                ? MeshBounds.FromVertices(mesh.Vertices)
+                : mesh.Bounds;
+            if (local.IsEmpty)
+                continue;
+            bounds = MeshBounds.Union(bounds, local.Transform(mesh.World));
         }
+
+        if (bounds.IsEmpty)
+        {
+            _orbit.SnapTarget(new Vector3(0f, 1f, 0f));
+            _orbit.Distance = 12f;
+            _orbit.Yaw = 0.6f;
+            _orbit.Pitch = 0.4f;
+            MarkInteracting();
+            Changed?.Invoke();
+            return;
+        }
+
+        var min = bounds.Min;
+        var max = bounds.Max;
 
         var center = (min + max) * 0.5f;
         var radius = Vector3.Distance(min, max) * 0.5f;
@@ -166,7 +179,6 @@ public sealed class SceneViewportCamera
         if (fovDeg is > 1f and < 170f)
             _orbit.FieldOfViewDegrees = fovDeg.Value;
 
-        MarkInteracting();
         Changed?.Invoke();
     }
 

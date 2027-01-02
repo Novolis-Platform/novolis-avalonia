@@ -44,6 +44,8 @@ public sealed class MeshAttributePanel : UserControl
 
     public void Refresh()
     {
+        if (_session.IsTimeTick)
+            return;
         _body.Children.Clear();
         var edit = _session.Document.Edit;
         var display = _shadedPreview ? "Shaded" : edit.DisplayMode.ToString();

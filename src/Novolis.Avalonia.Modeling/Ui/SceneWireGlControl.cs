@@ -48,6 +48,11 @@ public sealed class SceneWireGlControl : OpenGlControlBase
             RequestPresent();
         };
         _camera.Changed += RequestPresent;
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && IsVisible)
+                RequestPresent();
+        };
     }
 
     public SceneViewportCamera Camera => _camera;
@@ -56,6 +61,8 @@ public sealed class SceneWireGlControl : OpenGlControlBase
 
     public void RequestPresent()
     {
+        if (!IsVisible)
+            return;
         _dirty = true;
         if (_glReady)
             RequestNextFrameRendering();
@@ -124,6 +131,9 @@ public sealed class SceneWireGlControl : OpenGlControlBase
             return;
         }
 
+        if (!IsVisible)
+            return;
+
         if (!_dirty && !_camera.CameraInteracting && _capturePath is null)
             return;
 
@@ -148,7 +158,8 @@ public sealed class SceneWireGlControl : OpenGlControlBase
             _gpu.Render(_session, _camera, framebuffer, w, h, rebuild);
             _glError = null;
             _dirty = _camera.CameraInteracting;
-            RememberFrame(w, h);
+            if (_capturePath is not null)
+                RememberFrame(w, h);
 
             if (_capturePath is { } path)
             {

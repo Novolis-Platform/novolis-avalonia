@@ -131,6 +131,9 @@ public sealed class ObjectManagerControl : UserControl
             return;
         }
 
+        if (_session.IsTimeTick)
+            return;
+
         _suppress = true;
         try
         {
@@ -250,6 +253,13 @@ public sealed class ObjectManagerControl : UserControl
             return true;
         if (_expanded.Contains(node.Id))
             return true;
+        if (_staging)
+        {
+            if (IsStageInternal(node) || _session.Document.FindModel(node.Id) is not null)
+                return false;
+            return depth == 0 && childCount > 0;
+        }
+
         return depth <= 1 && childCount > 0;
     }
 

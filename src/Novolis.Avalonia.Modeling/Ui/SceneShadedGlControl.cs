@@ -18,6 +18,7 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
     private readonly SceneSessionService _session;
     private readonly SceneViewportCamera _camera;
     private readonly SceneRenderSettings _settings;
+    private readonly ViewportFrameMeter? _meter;
     private readonly Stopwatch _sw = new();
     private ISceneShadedGlGpu? _gpu;
     private string? _glError;
@@ -26,6 +27,8 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
     private bool _meshDirty = true;
     private int _lastMeshGeneration = -1;
     private string? _capturePath;
+    private int _frameToken;
+    private int _captureToken;
     private TaskCompletionSource<bool>? _captureTcs;
     private TaskCompletionSource<(byte[] Rgba, int Width, int Height)?>? _rgbaTcs;
     private byte[]? _lastRgba;
@@ -37,13 +40,17 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
     private bool _panning;
     private Size _lastBounds;
 
-    public SceneShadedGlControl(SceneSessionService session, SceneViewportCamera? camera = null)
+    public SceneShadedGlControl(
+        SceneSessionService session,
+        SceneViewportCamera? camera = null,
+        ViewportFrameMeter? meter = null)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _camera = camera ?? new SceneViewportCamera(session) { FollowDocumentCamera = false };
         _camera.Orbit.MaxDistance = 400f;
         _camera.Orbit.MinPitch = -MathF.PI * 0.49f;
         _settings = session.RenderSettings;
+        _meter = meter;
         Focusable = true;
         ClipToBounds = true;
 
@@ -56,6 +63,11 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         };
         _settings.Changed += RequestPresent;
         _camera.Changed += RequestPresent;
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && IsVisible)
+                RequestPresent();
+        };
 
         PointerPressed += OnPressed;
         PointerMoved += OnMoved;
@@ -87,27 +99,52 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
 
     public void RequestPresent()
     {
+        if (!IsVisible)
+            return;
         _dirty = true;
         if (_glReady)
             RequestNextFrameRendering();
     }
 
-    public Task<bool> CapturePngAsync(string path)
+    public async Task<bool> CapturePngAsync(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         _captureTcs?.TrySetResult(false);
+        _captureToken = _frameToken + 1;
         _capturePath = path;
-        _captureTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _captureTcs = tcs;
         RequestPresent();
-        return _captureTcs.Task;
+        _ = Task.Delay(2500).ContinueWith(
+            _ =>
+            {
+                if (ReferenceEquals(_captureTcs, tcs))
+                {
+                    _capturePath = null;
+                    _captureTcs = null;
+                }
+
+                tcs.TrySetResult(false);
+            },
+            TaskScheduler.Default);
+        return await tcs.Task.ConfigureAwait(false);
     }
 
-    public Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync()
+    public async Task<(byte[] Rgba, int Width, int Height)?> CaptureRgbaAsync()
     {
         _rgbaTcs?.TrySetResult(null);
-        _rgbaTcs = new TaskCompletionSource<(byte[] Rgba, int Width, int Height)?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<(byte[] Rgba, int Width, int Height)?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _rgbaTcs = tcs;
         RequestPresent();
-        return _rgbaTcs.Task;
+        _ = Task.Delay(2500).ContinueWith(
+            _ =>
+            {
+                if (ReferenceEquals(_rgbaTcs, tcs))
+                    _rgbaTcs = null;
+                tcs.TrySetResult(null);
+            },
+            TaskScheduler.Default);
+        return await tcs.Task.ConfigureAwait(false);
     }
 
     protected override void OnOpenGlInit(GlInterface gl)
@@ -149,6 +186,11 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         if (_gpu is null)
             return;
 
+        if (!IsVisible)
+            return;
+
+        var frameToken = ++_frameToken;
+        _camera.SyncActiveCamera();
         if (!_dirty && !_camera.CameraInteracting && _capturePath is null && _rgbaTcs is null)
             return;
 
@@ -173,7 +215,8 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         try
         {
             _gpu.Render(_session, _camera, _settings, framebuffer, w, h, rebuild);
-            RememberFrame(w, h);
+            if (_rgbaTcs is not null)
+                RememberFrame(w, h);
         }
         catch (Exception ex)
         {
@@ -181,9 +224,10 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
             Debug.WriteLine($"SceneShadedGlControl render failed: {ex}");
         }
 
-        _sw.Stop();
+        if (_capturePath is not null && frameToken < _captureToken)
+            RequestNextFrameRendering();
 
-        if (_capturePath is not null)
+        if (_capturePath is not null && frameToken >= _captureToken)
         {
             var path = _capturePath;
             _capturePath = null;
@@ -199,8 +243,11 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
                 Debug.WriteLine($"Shaded PNG capture failed: {ex}");
             }
 
-            Dispatcher.UIThread.Post(() => tcs?.TrySetResult(ok));
+            tcs?.TrySetResult(ok);
         }
+
+        _sw.Stop();
+        _meter?.Record(_sw.Elapsed.TotalMilliseconds, _camera.CameraInteracting);
 
         if (_rgbaTcs is not null)
         {
@@ -210,7 +257,7 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
             lock (_captureGate)
                 rgba = _lastRgba;
             var captured = rgba is null ? null : ((byte[] Rgba, int Width, int Height)?)(rgba, _lastFrameWidth, _lastFrameHeight);
-            Dispatcher.UIThread.Post(() => rgbaTcs.TrySetResult(captured));
+            rgbaTcs.TrySetResult(captured);
         }
     }
 

@@ -13,22 +13,9 @@ public static class SceneGizmo
         if (session.Document.SelectionId is not { } sid)
             return false;
 
-        var sum = Vector3.Zero;
-        var count = 0;
-        foreach (var mesh in session.Evaluator.Cache.EvaluatedMeshes)
+        if (TrySelectionBounds(session, sid, out var bounds))
         {
-            if (mesh.Vertices.Length == 0 || !IsUnder(session.Document, mesh.SourceId, sid))
-                continue;
-            foreach (var v in mesh.Vertices)
-            {
-                sum += Vector3.Transform(v, mesh.World);
-                count++;
-            }
-        }
-
-        if (count > 0)
-        {
-            origin = sum / count;
+            origin = bounds.Center;
             return true;
         }
 
@@ -60,25 +47,9 @@ public static class SceneGizmo
         if (session.Document.SelectionId is not { } sid)
             return length;
 
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
-        var any = false;
-        foreach (var mesh in session.Evaluator.Cache.EvaluatedMeshes)
+        if (TrySelectionBounds(session, sid, out var bounds))
         {
-            if (mesh.Vertices.Length == 0 || !IsUnder(session.Document, mesh.SourceId, sid))
-                continue;
-            foreach (var v in mesh.Vertices)
-            {
-                var p = Vector3.Transform(v, mesh.World);
-                min = Vector3.Min(min, p);
-                max = Vector3.Max(max, p);
-                any = true;
-            }
-        }
-
-        if (any)
-        {
-            var diagonal = Vector3.Distance(min, max);
+            var diagonal = bounds.Size.Length();
             length = MathF.Max(length, diagonal * 0.45f);
         }
 
@@ -180,6 +151,24 @@ public static class SceneGizmo
         var scale = camera.Orbit.Distance * 0.0025f;
         var fallback = axis == SceneGizmoAxis.Y ? -(toY - fromY) : toX - fromX;
         return dir * (fallback * scale);
+    }
+
+    private static bool TrySelectionBounds(SceneSessionService session, Guid selectionId, out MeshBounds bounds)
+    {
+        bounds = MeshBounds.Empty;
+        foreach (var mesh in session.Evaluator.Cache.EvaluatedMeshes)
+        {
+            if (!IsUnder(session.Document, mesh.SourceId, selectionId))
+                continue;
+            var local = mesh.Bounds.IsEmpty && mesh.Vertices.Length > 0
+                ? MeshBounds.FromVertices(mesh.Vertices)
+                : mesh.Bounds;
+            if (local.IsEmpty)
+                continue;
+            bounds = MeshBounds.Union(bounds, local.Transform(mesh.World));
+        }
+
+        return !bounds.IsEmpty;
     }
 
     private static bool IsUnder(SceneDocument document, Guid nodeId, Guid ancestorId)

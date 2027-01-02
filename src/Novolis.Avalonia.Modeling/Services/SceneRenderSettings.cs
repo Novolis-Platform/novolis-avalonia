@@ -13,17 +13,31 @@ public sealed class SceneRenderSettings
     private float _lightScale = 1f;
     private bool _wireOverlay;
     private bool _twoSided = true;
+    private bool _showEditorGizmos = true;
 
     public Vector3 AmbientColor
     {
         get => _ambientColor;
-        set { _ambientColor = value; Raise(); }
+        set
+        {
+            if (_ambientColor == value)
+                return;
+            _ambientColor = value;
+            Raise();
+        }
     }
 
     public float AmbientStrength
     {
         get => _ambientStrength;
-        set { _ambientStrength = System.Math.Clamp(value, 0f, 4f); Raise(); }
+        set
+        {
+            var next = System.Math.Clamp(value, 0f, 4f);
+            if (System.Math.Abs(_ambientStrength - next) < 0.0001f)
+                return;
+            _ambientStrength = next;
+            Raise();
+        }
     }
 
     public float Exposure
@@ -35,7 +49,13 @@ public sealed class SceneRenderSettings
     public Vector3 ClearColor
     {
         get => _clearColor;
-        set { _clearColor = value; Raise(); }
+        set
+        {
+            if (_clearColor == value)
+                return;
+            _clearColor = value;
+            Raise();
+        }
     }
 
     public Vector3 BaseColor
@@ -62,6 +82,12 @@ public sealed class SceneRenderSettings
         set { _twoSided = value; Raise(); }
     }
 
+    public bool ShowEditorGizmos
+    {
+        get => _showEditorGizmos;
+        set { _showEditorGizmos = value; Raise(); }
+    }
+
     public event Action? Changed;
 
     public void ResetDefaults()
@@ -74,6 +100,7 @@ public sealed class SceneRenderSettings
         _lightScale = 1f;
         _wireOverlay = false;
         _twoSided = true;
+        _showEditorGizmos = true;
         Raise();
     }
 

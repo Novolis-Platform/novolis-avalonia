@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Novolis.Avalonia.Modeling.Session;
 using Novolis.Avalonia.Modeling.Ui;
 using Novolis.Math.Geometry;
@@ -66,7 +67,7 @@ public sealed class SceneArtifactDumper
             {
                 var path = SceneViewportExporter.AllocatePath(DumpsDirectory, "viewport");
                 var ok = await SceneViewportExporter.ExportViewportPngAsync(viewport, path, cancellationToken)
-                    .ConfigureAwait(true);
+                    .ConfigureAwait(false);
                 result.ViewportPngPath = ok ? path : null;
                 if (!ok)
                     result.Notes = Append(result.Notes, "viewport png failed");
@@ -80,7 +81,8 @@ public sealed class SceneArtifactDumper
             else
             {
                 var path = SceneViewportExporter.AllocatePath(DumpsDirectory, "window");
-                var ok = SceneViewportExporter.TryExportControlPng(window, path);
+                var ok = await Dispatcher.UIThread.InvokeAsync(() =>
+                    SceneViewportExporter.TryExportControlPng(window, path));
                 result.WindowPngPath = ok ? path : null;
                 if (!ok)
                     result.Notes = Append(result.Notes, "window png failed");

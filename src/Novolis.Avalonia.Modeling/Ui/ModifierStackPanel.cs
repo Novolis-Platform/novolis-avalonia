@@ -37,6 +37,8 @@ public sealed class ModifierStackPanel : UserControl
 
     public void Refresh()
     {
+        if (_session.IsTimeTick)
+            return;
         _body.Children.Clear();
         var id = _session.Document.SelectionId;
         if (id is null)

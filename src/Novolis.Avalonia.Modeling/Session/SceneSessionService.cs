@@ -64,16 +64,34 @@ public sealed class SceneSessionService : ISceneSession
 
     public AgentHello Hello() => Definition.BuildHello(AppId);
 
-    public AgentSnapshot Snapshot() => new()
+    public AgentSnapshot Snapshot() => Snapshot(includeDocument: true);
+
+    public AgentSnapshot Snapshot(bool includeDocument) => new()
     {
         DocumentName = _document.Name,
         NodeCount = _document.Nodes.Count,
         SelectionId = _document.SelectionId?.ToString(),
         ActiveCameraId = _document.ActiveCameraId?.ToString(),
         LastAction = _lastAction,
-        Document = _document,
+        Document = includeDocument ? _document : null,
         Actions = Actions().Actions,
+        StateRevision = Revision,
     };
+
+    public bool IsTimeTick =>
+        string.Equals(LastChangeReason, "settime", StringComparison.Ordinal)
+        || string.Equals(LastChangeReason, "setactivecamera", StringComparison.Ordinal);
+
+    public void NotifyChanged(string reason) => RaiseChanged(reason);
+
+    public void RequestLookThrough() => LookThroughRequested?.Invoke();
+
+    public void CommitTime(float time)
+    {
+        CurrentTime = time;
+        InvalidateAfterTime();
+        RaiseChanged("settime");
+    }
 
     public AgentActionsResponse Actions() => Definition.BuildActions(a =>
     {
@@ -183,6 +201,7 @@ public sealed class SceneSessionService : ISceneSession
     public void ReplaceDocument(SceneDocument document, string? path = null)
     {
         _document = document ?? throw new ArgumentNullException(nameof(document));
+        _document.InvalidateLookups();
         _path = path;
         CurrentTime = 0;
         _evaluator.Bind(_document);
@@ -1780,6 +1799,8 @@ public sealed class SceneSessionService : ISceneSession
         {
             Revision++;
             LastChangeReason = reason;
+            if (!IsTimeTick)
+                _document.InvalidateLookups();
             DocumentChanged?.Invoke();
             if (_subscribed)
             {

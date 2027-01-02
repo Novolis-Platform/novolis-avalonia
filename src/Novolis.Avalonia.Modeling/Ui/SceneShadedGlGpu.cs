@@ -222,7 +222,8 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
             }
         }
 
-        DrawGizmo(session, camera, mvp);
+        if (settings.ShowEditorGizmos)
+            DrawGizmo(session, camera, mvp);
     }
 
     public void ReadRgba(Span<byte> rgba, int w, int h)

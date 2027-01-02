@@ -66,7 +66,7 @@ public sealed class SceneViewportControl : Panel
                 _gl = new SceneWireGlControl(session, _camera, FrameMeter) { IsHitTestVisible = false };
                 Children.Add(_gl);
                 // Create the shaded presenter with the viewport so Stage does not attach a late OpenGL control.
-                _shaded = new SceneShadedGlControl(session, _camera) { IsHitTestVisible = false, IsVisible = false };
+                _shaded = new SceneShadedGlControl(session, _camera, FrameMeter) { IsHitTestVisible = false, IsVisible = false };
                 Children.Add(_shaded);
                 break;
         }
@@ -78,7 +78,8 @@ public sealed class SceneViewportControl : Panel
         };
         _session.DocumentChanged += () =>
         {
-            RefreshGizmoOrigin();
+            if (!_session.IsTimeTick)
+                RefreshGizmoOrigin();
             RequestPresent();
         };
         PointerPressed += OnPressed;
