@@ -25,6 +25,8 @@ public sealed class LookToolStrip : StackPanel
         Children.Add(Chrome.Btn("Directional", () => AddLight(session, LightKind.Infinite)));
         Children.Add(Chrome.Btn("Area", () => AddLight(session, LightKind.Area)));
         Children.Add(Chrome.Btn("Path", () => session.Execute(new AgentCommand { ActionId = SceneSessionActionIds.AddSpline, Name = "Path" })));
+        Children.Add(Chrome.Btn("Engine", () => AddEmitter(session, "engine")));
+        Children.Add(Chrome.Btn("Glow", () => AddEmitter(session, "glow")));
     }
 
     private static void AddLight(SceneSessionService session, LightKind kind) =>
@@ -32,5 +34,12 @@ public sealed class LookToolStrip : StackPanel
         {
             ActionId = SceneSessionActionIds.AddLight,
             LightKind = kind.ToString().ToLowerInvariant(),
+        });
+
+    private static void AddEmitter(SceneSessionService session, string kind) =>
+        session.Execute(new AgentCommand
+        {
+            ActionId = SceneSessionActionIds.AddEmitter,
+            LightKind = kind,
         });
 }

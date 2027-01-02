@@ -145,6 +145,15 @@ public sealed class PropertyInspectorControl : UserControl
                 _body.Children.Add(IntensitySlider(light));
         }
 
+        if (node is EmitterNode emitter)
+        {
+            _body.Children.Add(Label($"Emitter: {emitter.EmitterKind}"));
+            _body.Children.Add(Label($"Intensity: {emitter.Intensity:0.##}"));
+            _body.Children.Add(Label($"Enabled: {emitter.Enabled}"));
+            if (!readOnlyPart)
+                _body.Children.Add(EmitterIntensitySlider(emitter));
+        }
+
         if (node is CameraNode cam)
         {
             _body.Children.Add(Label($"FOV: {cam.FovDeg:0.#}°"));
@@ -522,6 +531,38 @@ public sealed class PropertyInspectorControl : UserControl
                 Distance = (float)v,
             });
         }));
+    }
+
+    private Control EmitterIntensitySlider(EmitterNode emitter)
+    {
+        var slider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 4,
+            Value = emitter.Intensity,
+            Width = 180,
+        };
+        slider.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != RangeBase.ValueProperty)
+                return;
+            _session.Execute(new AgentCommand
+            {
+                ActionId = SceneSessionActionIds.SetEmitter,
+                NodeId = emitter.Id.ToString(),
+                Intensity = (float)slider.Value,
+            });
+        };
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = "Burn", VerticalAlignment = VerticalAlignment.Center, Width = 70 },
+                slider,
+            },
+        };
     }
 
     private Control IntensitySlider(LightNode light)

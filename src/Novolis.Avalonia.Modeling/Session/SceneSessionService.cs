@@ -167,6 +167,8 @@ public sealed class SceneSessionService : ISceneSession
                 SceneSessionActionIds.AddEffector => DoAddEffector(command),
                 SceneSessionActionIds.SetEffector => DoSetEffector(command),
                 SceneSessionActionIds.AddSpline => DoAddSpline(command),
+                SceneSessionActionIds.AddEmitter => DoAddEmitter(command),
+                SceneSessionActionIds.SetEmitter => DoSetEmitter(command),
                 SceneSessionActionIds.SetSpline => DoSetSpline(command),
                 SceneSessionActionIds.SetFollow => DoSetFollow(command),
                 SceneSessionActionIds.ExportVideo => DoExportVideo(command),
@@ -1283,6 +1285,51 @@ public sealed class SceneSessionService : ISceneSession
         RaiseChanged("addspline");
         return Ok(SceneSessionActionIds.AddSpline, "Added spline.", spline.Id.ToString());
     }
+
+    private AgentCommandResult DoAddEmitter(AgentCommand command)
+    {
+        var kind = ParseEmitterKind(command.LightKind);
+        var parent = ResolveParent(command.ParentId);
+        var emitter = new EmitterNode
+        {
+            Name = string.IsNullOrWhiteSpace(command.Name)
+                ? kind == EmitterKind.Glow ? "Glow" : "Engine Burn"
+                : command.Name!,
+            ParentId = parent,
+            EmitterKind = kind,
+            Intensity = command.Intensity ?? 1f,
+            Seed = HashCode.Combine(command.Name, command.X, command.Z),
+            Transform = new SceneTransform
+            {
+                Position = [command.X ?? 0f, command.Y ?? 0f, command.Z ?? 0f],
+            },
+        };
+        _document.Nodes.Add(emitter);
+        _document.SelectionId = emitter.Id;
+        _evaluator.NotifyNodeChanged(emitter);
+        RaiseChanged("addemitter");
+        return Ok(SceneSessionActionIds.AddEmitter, $"Added {emitter.Name}.", emitter.Id.ToString());
+    }
+
+    private AgentCommandResult DoSetEmitter(AgentCommand command)
+    {
+        if (!TryGetSelectedOrNode(command.NodeId, out var node, remapPlacement: false) || node is not EmitterNode emitter)
+            return Fail(SceneSessionActionIds.SetEmitter, "Select an emitter.", "badNode");
+        if (!string.IsNullOrWhiteSpace(command.LightKind))
+            emitter.EmitterKind = ParseEmitterKind(command.LightKind);
+        if (command.Intensity is { } intensity)
+            emitter.Intensity = intensity;
+        if (!string.IsNullOrWhiteSpace(command.Name))
+            emitter.Name = command.Name!;
+        _evaluator.NotifyNodeChanged(emitter);
+        RaiseChanged("setemitter");
+        return Ok(SceneSessionActionIds.SetEmitter, "Emitter updated.", emitter.Id.ToString());
+    }
+
+    private static EmitterKind ParseEmitterKind(string? kind) =>
+        string.Equals(kind, "glow", StringComparison.OrdinalIgnoreCase)
+            ? EmitterKind.Glow
+            : EmitterKind.EngineBurn;
 
     private AgentCommandResult DoSetSpline(AgentCommand command)
     {

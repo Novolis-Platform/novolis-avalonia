@@ -60,6 +60,8 @@ namespace Novolis.Avalonia.Modeling.Session;
 [AgentAction("addeffector", Summary = "Add a Plain/Random/Step effector to a cloner", Params = "effectorKind|plain,random,step; parentId?; name?")]
 [AgentAction("seteffector", Summary = "Edit effector strength and transform deltas", Params = "nodeId?; effectorKind?; strength?; x?; y?; z?; rx?; ry?; rz?; count?=seed")]
 [AgentAction("addspline", Summary = "Add a follow spline", Params = "parentId?; name?")]
+[AgentAction("addemitter", Summary = "Place a particle emitter", Params = "lightKind|engine,glow; parentId?; intensity?; name?; x?; y?; z?")]
+[AgentAction("setemitter", Summary = "Edit emitter intensity or kind", Params = "nodeId; intensity?; lightKind?; name?")]
 [AgentAction("setspline", Summary = "Replace spline points or closed flag", Params = "nodeId?; points?; visible?=closed")]
 [AgentAction("setfollow", Summary = "Bind a node to a spline", Params = "nodeId?; targetId?=splineId; distance?=offset; visible?=align")]
 [AgentAction("exportvideo", Summary = "Export the timeline as MP4", Params = "path?; count?=fps")]

@@ -55,6 +55,8 @@ public static class SceneSessionActionIds
     public const string AddEffector = "addeffector";
     public const string SetEffector = "seteffector";
     public const string AddSpline = "addspline";
+    public const string AddEmitter = "addemitter";
+    public const string SetEmitter = "setemitter";
     public const string SetSpline = "setspline";
     public const string SetFollow = "setfollow";
     public const string ExportVideo = "exportvideo";

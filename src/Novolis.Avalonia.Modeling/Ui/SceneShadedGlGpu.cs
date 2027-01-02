@@ -123,12 +123,45 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         }
         """;
 
+    private const string ParticleVs = """
+        #version 330 core
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec4 aColor;
+        layout(location = 2) in vec2 aUv;
+        uniform mat4 uMvp;
+        out vec4 vColor;
+        out vec2 vUv;
+        void main() {
+            vColor = aColor;
+            vUv = aUv;
+            gl_Position = uMvp * vec4(aPos, 1.0);
+        }
+        """;
+
+    private const string ParticleFs = """
+        #version 330 core
+        in vec4 vColor;
+        in vec2 vUv;
+        out vec4 FragColor;
+        void main() {
+            float r = length(vUv);
+            float glow = smoothstep(1.0, 0.12, r);
+            FragColor = vec4(vColor.rgb, vColor.a * glow);
+        }
+        """;
+
     private readonly GlCommands _gl;
     private readonly uint _meshProgram;
     private readonly uint _wireProgram;
     private readonly uint _gizmoProgram;
     private readonly uint _skyProgram;
     private readonly uint _skyVao;
+    private readonly uint _particleProgram;
+    private readonly uint _particleVao;
+    private readonly uint _particleVbo;
+    private readonly int _uMvpParticle;
+    private readonly List<float> _particleFloats = new(4096);
+    private readonly List<SceneParticle> _particles = [];
     private uint _skyTexture;
     private string? _skyKey;
     private readonly int _uSkyForward;
@@ -190,6 +223,16 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _uSkyTanX = _gl.GetUniformLocation(_skyProgram, "uTanX");
         _uSkyTanY = _gl.GetUniformLocation(_skyProgram, "uTanY");
         _skyVao = _gl.GenVertexArray();
+        _particleProgram = _gl.CompileProgram(ParticleVs, ParticleFs);
+        _uMvpParticle = _gl.GetUniformLocation(_particleProgram, "uMvp");
+        _particleVao = _gl.GenVertexArray();
+        _particleVbo = _gl.GenBuffer();
+        _gl.BindVertexArray(_particleVao);
+        _gl.BindArrayBuffer(_particleVbo);
+        const uint particleStride = 9 * sizeof(float);
+        _gl.VertexAttribFloat(0, 3, particleStride, 0);
+        _gl.VertexAttribFloat(1, 4, particleStride, 3 * sizeof(float));
+        _gl.VertexAttribFloat(2, 2, particleStride, 7 * sizeof(float));
         _uMvpMesh = _gl.GetUniformLocation(_meshProgram, "uMvp");
         _uModelMesh = _gl.GetUniformLocation(_meshProgram, "uModel");
         _uAmbient = _gl.GetUniformLocation(_meshProgram, "uAmbient");
@@ -258,6 +301,7 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
 
         DrawBatches(session, settings, mvp, eye, glass: false);
         DrawBatches(session, settings, mvp, eye, glass: true);
+        DrawParticles(session, camera, mvp, eye);
 
         if (settings.WireOverlay)
         {
@@ -308,6 +352,9 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
         _gl.DeleteProgram(_gizmoProgram);
         _gl.DeleteProgram(_skyProgram);
         _gl.DeleteVertexArray(_skyVao);
+        _gl.DeleteProgram(_particleProgram);
+        _gl.DeleteBuffer(_particleVbo);
+        _gl.DeleteVertexArray(_particleVao);
         if (_skyTexture != 0)
             _gl.DeleteTexture(_skyTexture);
         ReleaseCaptureTargets();
@@ -695,6 +742,59 @@ sealed class SceneShadedGlGpu : ISceneShadedGlGpu
     {
         _gl.BindArrayBuffer(vbo);
         _gl.BufferFloats(floats);
+    }
+
+    private void DrawParticles(SceneSessionService session, SceneViewportCamera camera, Matrix4x4 mvp, Vector3 eye)
+    {
+        SceneParticleField.Evaluate(session.Document, session.Evaluator.Worlds, session.CurrentTime, _particles);
+        if (_particles.Count == 0)
+            return;
+
+        var target = camera.Orbit.Target;
+        var forward = Vector3.Normalize(target - eye);
+        var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
+        if (right.LengthSquared() < 1e-8f)
+            right = Vector3.UnitX;
+        var up = Vector3.Normalize(Vector3.Cross(right, forward));
+
+        _particleFloats.Clear();
+        foreach (var particle in _particles)
+        {
+            var rx = right * particle.Size;
+            var uy = up * particle.Size;
+            var c = particle.Color;
+            var a = particle.Alpha;
+            AddParticleVertex(particle.Position - rx - uy, c, a, -1f, -1f);
+            AddParticleVertex(particle.Position + rx - uy, c, a, 1f, -1f);
+            AddParticleVertex(particle.Position + rx + uy, c, a, 1f, 1f);
+            AddParticleVertex(particle.Position - rx - uy, c, a, -1f, -1f);
+            AddParticleVertex(particle.Position + rx + uy, c, a, 1f, 1f);
+            AddParticleVertex(particle.Position - rx + uy, c, a, -1f, 1f);
+        }
+
+        _gl.EnableBlendAdditive();
+        _gl.SetDepthMask(false);
+        _gl.UseProgram(_particleProgram);
+        _gl.UniformMatrix4(_uMvpParticle, mvp);
+        _gl.BindVertexArray(_particleVao);
+        Upload(_particleVbo, CollectionsMarshal.AsSpan(_particleFloats));
+        _gl.DrawTriangles(_particleFloats.Count / 9);
+        _gl.SetDepthMask(true);
+        _gl.DisableBlend();
+        _gl.BindVertexArray(0);
+    }
+
+    private void AddParticleVertex(Vector3 position, Vector3 color, float alpha, float u, float v)
+    {
+        _particleFloats.Add(position.X);
+        _particleFloats.Add(position.Y);
+        _particleFloats.Add(position.Z);
+        _particleFloats.Add(color.X);
+        _particleFloats.Add(color.Y);
+        _particleFloats.Add(color.Z);
+        _particleFloats.Add(alpha);
+        _particleFloats.Add(u);
+        _particleFloats.Add(v);
     }
 
     private void DrawSkybox(SceneRenderSettings settings, SceneViewportCamera camera, Vector3 eye, int w, int h)
