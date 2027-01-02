@@ -189,12 +189,11 @@ public sealed class SceneChromeShell : UserControl
         }
     }
 
-    private static StackPanel BuildRow(params Control[] children)
+    private static WrapPanel BuildRow(params Control[] children)
     {
-        var row = new StackPanel
+        var row = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 0,
             Margin = new Thickness(2, 0, 2, 0),
         };
         foreach (var child in children)

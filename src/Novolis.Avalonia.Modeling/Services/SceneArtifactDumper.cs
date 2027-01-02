@@ -82,7 +82,7 @@ public sealed class SceneArtifactDumper
             {
                 var path = SceneViewportExporter.AllocatePath(DumpsDirectory, "window");
                 var ok = await Dispatcher.UIThread.InvokeAsync(() =>
-                    SceneViewportExporter.TryExportControlPng(window, path));
+                    SceneViewportExporter.ExportWindowPngAsync(window, viewport, path, cancellationToken));
                 result.WindowPngPath = ok ? path : null;
                 if (!ok)
                     result.Notes = Append(result.Notes, "window png failed");

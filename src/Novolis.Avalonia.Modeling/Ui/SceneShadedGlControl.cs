@@ -143,7 +143,7 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         var tcs = new TaskCompletionSource<(byte[] Rgba, int Width, int Height)?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _rgbaTcs = tcs;
         RequestPresent();
-        _ = Task.Delay(width >= 2 && height >= 2 ? 8000 : 2500).ContinueWith(
+        _ = Task.Delay(30000).ContinueWith(
             _ =>
             {
                 if (ReferenceEquals(_rgbaTcs, tcs))
@@ -241,7 +241,7 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
                 _gpu.Render(_session, _camera, _settings, framebuffer, w, h, rebuild);
                 if (_gpu.MeshUploadPending)
                     RequestNextFrameRendering();
-                if (_rgbaTcs is not null)
+                if (_rgbaTcs is not null && !_gpu.MeshUploadPending)
                     RememberFrame(w, h);
             }
         }
@@ -276,7 +276,10 @@ public sealed class SceneShadedGlControl : OpenGlControlBase
         _sw.Stop();
         _meter?.Record(_sw.Elapsed.TotalMilliseconds, _camera.CameraInteracting);
 
-        if (_rgbaTcs is not null)
+        if (_rgbaTcs is not null && (_gpu?.MeshUploadPending ?? false))
+            RequestNextFrameRendering();
+
+        if (_rgbaTcs is not null && !(_gpu?.MeshUploadPending ?? false))
         {
             var rgbaTcs = _rgbaTcs;
             _rgbaTcs = null;
