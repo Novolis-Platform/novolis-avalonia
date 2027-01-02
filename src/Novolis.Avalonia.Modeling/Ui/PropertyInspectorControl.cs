@@ -487,6 +487,31 @@ public sealed class PropertyInspectorControl : UserControl
             });
         };
         _body.Children.Add(combo);
+        _body.Children.Add(Label("Rail spline"));
+        var railSelected = node.FollowRailSplineId is { } railId
+            ? splines.FirstOrDefault(spline => spline.Id == railId)?.Name ?? "(none)"
+            : "(none)";
+        var railCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = names,
+            SelectedItem = railSelected,
+        };
+        railCombo.SelectionChanged += (_, _) =>
+        {
+            if (railCombo.SelectedItem is not string name)
+                return;
+            var rail = name == "(none)" ? null : splines.FirstOrDefault(candidate => candidate.Name == name);
+            _session.Execute(new AgentCommand
+            {
+                ActionId = SceneSessionActionIds.SetFollow,
+                NodeId = node.Id.ToString(),
+                TargetId = node.FollowSplineId?.ToString(),
+                Distance = node.FollowOffset,
+                Params = { ["rail"] = rail?.Id.ToString() ?? "none" },
+            });
+        };
+        _body.Children.Add(railCombo);
         _body.Children.Add(NumericRow("Offset", (decimal)node.FollowOffset, v =>
         {
             _session.Execute(new AgentCommand

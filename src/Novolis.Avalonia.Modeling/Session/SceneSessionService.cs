@@ -1320,9 +1320,25 @@ public sealed class SceneSessionService : ISceneSession
             node.FollowOffset = System.Math.Clamp(offset, 0f, 1f);
         if (command.TryGetBool("visible", out var align) || command.TryGetBool("align", out align))
             node.FollowAlign = align;
+        ApplyFollowRail(node, command);
         _evaluator.InvalidateAll();
         RaiseChanged("setfollow");
         return Ok(SceneSessionActionIds.SetFollow, "Follow updated.", node.Id.ToString());
+    }
+
+    private void ApplyFollowRail(SceneNode node, AgentCommand command)
+    {
+        var raw = command.Get("rail") ?? command.SourceId;
+        if (string.IsNullOrWhiteSpace(raw))
+            return;
+        if (raw.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            node.FollowRailSplineId = null;
+            return;
+        }
+
+        if (ParseGuid(raw) is { } railId && _document.Find(railId) is SplineNode)
+            node.FollowRailSplineId = railId;
     }
 
     private AgentCommandResult DoExportVideo(AgentCommand command)
