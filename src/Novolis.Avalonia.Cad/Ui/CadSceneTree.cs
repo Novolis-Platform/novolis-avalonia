@@ -20,6 +20,7 @@ namespace Novolis.Avalonia.Cad.Ui;
 public sealed class CadSceneTree : UserControl
 {
     private readonly CadDocumentSession _session;
+    private readonly CadSceneTreeSelection _queuedSelection;
     private readonly TreeView _tree = new()
     {
         SelectionMode = SelectionMode.Multiple,
@@ -94,6 +95,12 @@ public sealed class CadSceneTree : UserControl
     public CadSceneTree(CadDocumentSession session)
     {
         _session = session;
+        _queuedSelection = new CadSceneTreeSelection(
+            () => _session.SelectedId
+                ?? (_session.SelectedGroupIds.Count > 0 ? _session.SelectedGroupIds[0] : null),
+            () => _session.SelectedGroupName,
+            RevealEntity,
+            () => _tree.SelectedItem = null);
         _axes = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,*,*"),
@@ -207,15 +214,10 @@ public sealed class CadSceneTree : UserControl
 
     internal void RevealSelectionNow()
     {
-        var sid = _session.SelectedId
-            ?? (_session.SelectedGroupIds.Count > 0 ? _session.SelectedGroupIds[0] : null);
         _suppress = true;
         try
         {
-            if (sid is { } id)
-                RevealEntity(id);
-            else if (_session.SelectedGroupName is null)
-                _tree.SelectedItem = null;
+            _queuedSelection.ApplyCurrent();
         }
         finally
         {
@@ -372,17 +374,12 @@ public sealed class CadSceneTree : UserControl
 
     private void QueueSelect()
     {
-        var sid = _session.SelectedId
-            ?? (_session.SelectedGroupIds.Count > 0 ? _session.SelectedGroupIds[0] : null);
         Dispatcher.UIThread.Post(() =>
         {
             _suppress = true;
             try
             {
-                if (sid is { } id)
-                    RevealEntity(id);
-                else if (_session.SelectedGroupName is null)
-                    _tree.SelectedItem = null;
+                _queuedSelection.ApplyCurrent();
             }
             finally
             {
@@ -1349,5 +1346,20 @@ public sealed class CadSceneTree : UserControl
         }
 
         return null;
+    }
+}
+
+internal sealed class CadSceneTreeSelection(
+    Func<Guid?> selectedId,
+    Func<string?> selectedGroupName,
+    Action<Guid> reveal,
+    Action clear)
+{
+    public void ApplyCurrent()
+    {
+        if (selectedId() is { } id)
+            reveal(id);
+        else if (selectedGroupName() is null)
+            clear();
     }
 }

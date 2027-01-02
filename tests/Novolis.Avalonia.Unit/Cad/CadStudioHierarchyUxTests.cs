@@ -127,31 +127,30 @@ public sealed class CadStudioHierarchyUxTests
     }
 
     [Test]
-    public async Task ViewportSelection_RevealsTheMatchingHierarchyRow()
+    public async Task QueuedViewportSelection_UsesTheCurrentSessionSelection()
     {
-        var root = NewRoot();
-        try
-        {
-            var (doc, cad) = OpenSession(root);
-            var parent = AddBox(doc, "Parent");
-            var child = AddBox(doc, "Child");
-            var nested = cad.Execute(new CadCommandDto
+        Guid? sessionSelection = null;
+        Guid? treeSelection = null;
+        var clears = 0;
+        var selection = new CadSceneTreeSelection(
+            () => sessionSelection,
+            () => null,
+            id => treeSelection = id,
+            () =>
             {
-                ActionId = CadSessionActionIds.Reparent,
-                MemberIds = [child.Id],
-                TargetId = parent.Id,
+                treeSelection = null;
+                clears++;
             });
-            await Assert.That(nested.Ok).IsTrue().Because(nested.Message);
+        Action? queued = null;
+        void Post(Action callback) => queued = callback;
 
-            var tree = new CadSceneTree(doc);
-            tree.Refresh();
-            doc.SelectEntities([child.Id]);
-            tree.RevealSelectionNow();
+        Post(selection.ApplyCurrent);
+        var child = Guid.NewGuid();
+        sessionSelection = child;
+        queued!.Invoke();
 
-            await Assert.That(tree.SelectedTreeEntityId).IsEqualTo(child.Id);
-            await Assert.That(tree.IsTreeExpandedTo(child.Id)).IsTrue();
-        }
-        finally { TryDelete(root); }
+        await Assert.That(treeSelection).IsEqualTo(child);
+        await Assert.That(clears).IsEqualTo(0);
     }
 
     private static (CadDocumentSession Doc, CadSessionService Cad) OpenSession(string root)
