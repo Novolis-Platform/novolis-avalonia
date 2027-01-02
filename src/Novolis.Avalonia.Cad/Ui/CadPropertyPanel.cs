@@ -232,37 +232,61 @@ public sealed class CadPropertyPanel : UserControl
 
     private void AddClassificationEditors(IReadOnlyList<CadEntity> selected)
     {
+        var parentName = Shared(selected, ParentNameOf);
+        _body.Children.Add(Label("Parent"));
+        _body.Children.Add(Hint(parentName ?? "Mixed"));
+
         var layerName = Shared(selected, LayerNameOf);
         var layer = AxisPicker(LayerChoices(), layerName ?? (selected.Count == 1 ? "None" : ""), layerName is null ? "Mixed" : "Type a layer");
         layer.SelectionChanged += (_, _) => ApplyAxisPick(layer, CadSessionActionIds.SetLayer);
         layer.LostFocus += (_, _) => ApplyAxisPick(layer, CadSessionActionIds.SetLayer);
-        var spaceName = Shared(selected, SpaceNameOf);
-        var space = AxisPicker(SpaceChoices(), spaceName ?? (selected.Count == 1 ? "None" : ""), spaceName is null ? "Mixed" : "Type a space");
+        _body.Children.Add(Label("Layer"));
+        _body.Children.Add(layer);
+
+        var spaceNames = Shared(selected, SpaceNamesOf);
+        _body.Children.Add(Label("Spaces"));
+        _body.Children.Add(Hint(spaceNames ?? "Mixed"));
+        var space = AxisPicker(SpaceChoices(), selected.Count == 1 ? SpaceNameOf(selected[0]) : "", "Assign a space");
         space.SelectionChanged += (_, _) => ApplyAxisPick(space, CadSessionActionIds.SetSpace);
         space.LostFocus += (_, _) => ApplyAxisPick(space, CadSessionActionIds.SetSpace);
-        _body.Children.Add(PairRow(("Layer", layer), ("Space", space)));
+        _body.Children.Add(space);
+        var refresh = new Button
+        {
+            Content = "Refresh membership",
+            FontSize = 11,
+            Padding = new Thickness(6, 2),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Name = "cad.studio.properties.refreshMembership",
+        };
+        refresh.Click += (_, _) => Execute(CadSessionActionIds.RefreshMembership);
+        _body.Children.Add(refresh);
 
-        var tags = Shared(selected, entity => entity.Tags is { Count: > 0 } ? string.Join(", ", entity.Tags) : "");
-        var tagBox = AxisPicker(TagChoices(), tags ?? "", tags is null ? "Mixed tags" : "Type or pick a tag");
+        _body.Children.Add(Label("Tags"));
+        _body.Children.Add(TagChips(selected));
+        var tags = Shared(selected, entity => entity.Tags is { Count: > 0 } ? string.Join(", ", CadClassificationAxes.TagsOf(entity)) : "");
+        var tagBox = AxisPicker(TagChoices(), "", tags is null ? "Mixed tags" : "Add a tag");
         tagBox.LostFocus += (_, _) =>
         {
             if (_editing || _binding)
                 return;
-            Execute(CadSessionActionIds.SetTags, prompt: tagBox.Text ?? "");
+            AddTag(selected, tagBox.Text);
         };
-
-        if (_workspace == CadWorkspace.Modeling)
+        tagBox.SelectionChanged += (_, _) =>
         {
-            _body.Children.Add(new TextBlock { Text = "Tags", FontSize = 11, Opacity = 0.7 });
-            _body.Children.Add(tagBox);
-        }
-        else
+            if (_editing || _binding)
+                return;
+            AddTag(selected, tagBox.SelectedItem as string ?? tagBox.Text);
+        };
+        _body.Children.Add(tagBox);
+
+        if (_workspace != CadWorkspace.Modeling)
         {
             var level = Shared(selected, entity => entity.Level.ToString(CultureInfo.InvariantCulture));
             var levelBox = Field(level ?? "");
             levelBox.PlaceholderText = level is null ? "Mixed" : "Level";
             BindApply(levelBox, text => Execute(CadSessionActionIds.SetLevel, kind: text));
-            _body.Children.Add(PairRow(("Tags", tagBox), ("Level", levelBox)));
+            _body.Children.Add(Label("Level"));
+            _body.Children.Add(levelBox);
         }
 
         var visible = selected.All(entity => entity.Visible);
@@ -664,7 +688,9 @@ public sealed class CadPropertyPanel : UserControl
     private List<string> SpaceChoices()
     {
         var names = new List<string> { "None" };
-        names.AddRange(CadDocumentHierarchy.Spaces(_document.Document).Select(node => node.Name));
+        names.AddRange(CadClassificationAxes.ManagerSpaces(_document.Document)
+            .Select(node => node.Name)
+            .Where(name => !string.Equals(name, CadClassificationAxes.HullSpaceName, StringComparison.OrdinalIgnoreCase)));
         return names;
     }
 
@@ -675,11 +701,83 @@ public sealed class CadPropertyPanel : UserControl
         return _document.Document.Layers.FirstOrDefault(layer => layer.Id == id)?.Name ?? "None";
     }
 
-    private string SpaceNameOf(CadEntity entity)
+    private string SpaceNameOf(CadEntity entity) => SpaceNamesOf(entity);
+
+    private string SpaceNamesOf(CadEntity entity)
     {
-        if (entity.SpaceIds is not { Count: > 0 })
-            return "None";
-        return _document.Document.Entities.FirstOrDefault(candidate => candidate.Id == entity.SpaceIds[0])?.Name ?? "None";
+        var names = CadClassificationAxes.SpaceNamesOf(_document.Document, entity);
+        return names.Count == 0 ? "None" : string.Join(", ", names);
+    }
+
+    private string ParentNameOf(CadEntity entity)
+    {
+        if (CadDocumentHierarchy.TryReadRegistry(_document.Document, out var registry))
+        {
+            var part = registry.Parts.FirstOrDefault(candidate => candidate.EntityId == entity.Id);
+            if (part is not null)
+            {
+                var assembly = registry.Assemblies.FirstOrDefault(candidate =>
+                    string.Equals(candidate.Id, part.AssemblyId, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrWhiteSpace(assembly?.DisplayName))
+                    return assembly.DisplayName;
+            }
+        }
+
+        if (CadEntityOwnership.ParentOf(entity) is { } parentId)
+            return _document.Document.Entities.FirstOrDefault(candidate => candidate.Id == parentId)?.Name ?? parentId.ToString("N");
+        return "None";
+    }
+
+    private Control TagChips(IReadOnlyList<CadEntity> selected)
+    {
+        var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+        var tags = selected
+            .SelectMany(CadClassificationAxes.TagsOf)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(tag => CadClassificationAxes.TagFamily(tag), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(tag => tag, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (tags.Length == 0)
+        {
+            wrap.Children.Add(Hint("None"));
+            return wrap;
+        }
+
+        foreach (var tag in tags)
+        {
+            var chip = new Button
+            {
+                Content = tag,
+                FontSize = 11,
+                Padding = new Thickness(6, 1),
+                Margin = new Thickness(0, 0, 4, 4),
+                Name = "cad.studio.properties.tag." + tag,
+            };
+            chip.Click += (_, _) => RemoveTag(selected, tag);
+            wrap.Children.Add(chip);
+        }
+
+        return wrap;
+    }
+
+    private void AddTag(IReadOnlyList<CadEntity> selected, string? tag)
+    {
+        var name = tag?.Trim();
+        if (string.IsNullOrWhiteSpace(name) || string.Equals(name, "Mixed tags", StringComparison.OrdinalIgnoreCase))
+            return;
+        var existing = selected.SelectMany(entity => entity.Tags ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (!existing.Contains(name, StringComparer.OrdinalIgnoreCase))
+            existing.Add(name);
+        Execute(CadSessionActionIds.SetTags, prompt: string.Join(", ", existing));
+    }
+
+    private void RemoveTag(IReadOnlyList<CadEntity> selected, string tag)
+    {
+        var remaining = selected
+            .SelectMany(entity => entity.Tags ?? [])
+            .Where(existing => !string.Equals(existing, tag, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        Execute(CadSessionActionIds.SetTags, prompt: string.Join(", ", remaining));
     }
 
     private static string? Shared(IReadOnlyList<CadEntity> entities, Func<CadEntity, string> read)

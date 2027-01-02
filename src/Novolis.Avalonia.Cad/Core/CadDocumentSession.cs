@@ -236,13 +236,18 @@ public sealed class CadDocumentSession
         if (string.IsNullOrWhiteSpace(name))
             throw new InvalidOperationException("Select a space or a member of a named space first.");
 
-        var spaces = CadClassification.SpacesNamed(Document, name);
-        if (spaces.Count == 0)
-            throw new InvalidOperationException($"No space named '{name}'.");
-        if (spaces.Count > 1)
-            throw new InvalidOperationException($"Space name '{name}' is ambiguous.");
+        var space = CadClassificationAxes.FindManagedSpace(Document, name);
+        if (space is null)
+        {
+            var spaces = CadClassification.SpacesNamed(Document, name);
+            if (spaces.Count == 0)
+                throw new InvalidOperationException($"No space named '{name}'.");
+            if (spaces.Count > 1)
+                throw new InvalidOperationException($"Space name '{name}' is ambiguous.");
+            space = spaces[0];
+        }
 
-        var ids = CadClassification.ContentsOfSpace(Document, spaces[0]);
+        var ids = CadClassification.ContentsOfSpace(Document, space);
         EnterWorkingSet(ids, local, name, related: false);
         BoundIsolatedSpaceOverhead();
         Notify();

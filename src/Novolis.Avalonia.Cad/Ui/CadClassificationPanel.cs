@@ -11,8 +11,7 @@ using Novolis.Cad.Primitives;
 namespace Novolis.Avalonia.Cad.Ui;
 
 /// <summary>
-/// Cinema 4D-style Layer Manager for layers, spaces, and tags:
-/// list, view, solo, lock, select, and assign the current selection.
+/// Layer, space, and tag managers. Each axis has its own list, counts, and actions.
 /// </summary>
 public sealed class CadClassificationPanel : UserControl
 {
@@ -23,8 +22,8 @@ public sealed class CadClassificationPanel : UserControl
     private readonly Button _tagsTab = Tab("Tags", "cad.studio.classify.tags");
     private readonly ListBox _list = new()
     {
-        MinHeight = 72,
-        MaxHeight = 96,
+        MinHeight = 88,
+        MaxHeight = 120,
         FontSize = 11,
         Name = "cad.studio.classify.list",
     };
@@ -32,6 +31,9 @@ public sealed class CadClassificationPanel : UserControl
     private readonly Button _soloBtn = Action("Solo", "cad.studio.classify.solo");
     private readonly Button _lockBtn = Action("Lock", "cad.studio.classify.lock");
     private readonly Button _selectBtn = Action("Select", "cad.studio.classify.select");
+    private readonly Button _isolateBtn = Action("Isolate", "cad.studio.classify.isolate");
+    private readonly Button _volumeBtn = Action("Volume", "cad.studio.classify.volume");
+    private readonly Button _refreshBtn = Action("Refresh", "cad.studio.classify.refresh");
     private readonly Button _assignBtn = Action("Assign", "cad.studio.classify.assign");
     private readonly Button _addBtn = Action("New", "cad.studio.classify.add");
     private string _axis = "layers";
@@ -51,7 +53,7 @@ public sealed class CadClassificationPanel : UserControl
         {
             Orientation = Orientation.Horizontal,
             Margin = new Thickness(4, 2, 4, 4),
-            Children = { _viewBtn, _soloBtn, _lockBtn, _selectBtn, _assignBtn, _addBtn },
+            Children = { _viewBtn, _soloBtn, _lockBtn, _selectBtn, _isolateBtn, _volumeBtn, _refreshBtn, _assignBtn, _addBtn },
         };
         var layout = new DockPanel();
         DockPanel.SetDock(tabs, Dock.Top);
@@ -61,6 +63,8 @@ public sealed class CadClassificationPanel : UserControl
         layout.Children.Add(_list);
         Content = layout;
         Name = "cad.studio.classify";
+        ClipToBounds = true;
+        MinHeight = 140;
         GraphicalProfileBinding.Bind(this, BackgroundProperty, Profile.SurfaceResourceKey);
         _layersTab.Click += (_, _) => SetAxis("layers");
         _spacesTab.Click += (_, _) => SetAxis("spaces");
@@ -69,6 +73,9 @@ public sealed class CadClassificationPanel : UserControl
         _soloBtn.Click += (_, _) => ToggleSolo();
         _lockBtn.Click += (_, _) => ToggleLock();
         _selectBtn.Click += (_, _) => SelectCurrent();
+        _isolateBtn.Click += (_, _) => IsolateCurrent();
+        _volumeBtn.Click += (_, _) => ShowVolume();
+        _refreshBtn.Click += (_, _) => RefreshMembership();
         _assignBtn.Click += (_, _) => AssignCurrent();
         _addBtn.Click += (_, _) => AddLayer();
         _list.SelectionChanged += (_, _) => SyncButtons();
@@ -90,10 +97,16 @@ public sealed class CadClassificationPanel : UserControl
         _refreshing = true;
         try
         {
-            var selected = _list.SelectedItem as string;
+            var selected = SelectedName();
             _list.ItemsSource = ItemsForAxis();
-            if (selected is not null && _list.ItemsSource is IEnumerable<string> items && items.Contains(selected))
-                _list.SelectedItem = selected;
+            if (selected is not null && _list.ItemsSource is IEnumerable<string> items)
+            {
+                var match = items.FirstOrDefault(item =>
+                    string.Equals(NameFromLabel(item), selected, StringComparison.OrdinalIgnoreCase));
+                if (match is not null)
+                    _list.SelectedItem = match;
+            }
+
             SyncButtons();
         }
         finally
@@ -113,77 +126,111 @@ public sealed class CadClassificationPanel : UserControl
         if (_axis == "spaces")
         {
             return CadClassificationAxes.ManagerSpaces(_document.Document)
-                .Select(node => node.Name)
-                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Where(node => !string.IsNullOrWhiteSpace(node.Name))
+                .Select(node => $"{node.Name}  ({node.EntityIds.Count})")
                 .ToList();
         }
 
         if (_axis == "tags")
         {
             return CadClassificationAxes.ManagerTags(_document.Document)
-                .Select(node => node.Name)
-                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Where(node => !string.IsNullOrWhiteSpace(node.Name))
+                .Select(node =>
+                {
+                    var family = CadClassificationAxes.TagFamily(node.Name);
+                    var label = string.Equals(family, node.Name, StringComparison.OrdinalIgnoreCase)
+                        ? node.Name
+                        : family + " / " + node.Name;
+                    return $"{label}  ({node.EntityIds.Count})";
+                })
+                .OrderBy(label => label, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
 
         return CadDocumentHierarchy.Layers(_document.Document)
-            .Select(node => LayerLabel(_document.Document.Layers.First(layer =>
-                string.Equals(layer.Name, node.Name, StringComparison.OrdinalIgnoreCase))))
+            .Select(node =>
+            {
+                var layer = _document.Document.Layers.First(candidate =>
+                    string.Equals(candidate.Name, node.Name, StringComparison.OrdinalIgnoreCase));
+                return $"{LayerFlags(layer)}  {layer.Name}  ({node.EntityIds.Count})";
+            })
             .ToList();
     }
 
-    private string LayerLabel(CadLayer layer)
+    private string LayerFlags(CadLayer layer)
     {
         var view = layer.Visible ? "V" : "·";
         var solo = _document.SoloLayerId == layer.Id ? "S" : "·";
         var locked = layer.Locked ? "L" : "·";
-        return $"{view}{solo}{locked}  {layer.Name}";
+        return $"{view}{solo}{locked}";
     }
 
     private string? SelectedName()
     {
         if (_list.SelectedItem is not string label)
             return null;
-        if (_axis != "layers")
-            return label;
-        var split = label.IndexOf("  ", StringComparison.Ordinal);
-        return split >= 0 ? label[(split + 2)..] : label;
+        return NameFromLabel(label);
+    }
+
+    private string? NameFromLabel(string label)
+    {
+        var text = label;
+        var count = text.LastIndexOf("  (", StringComparison.Ordinal);
+        if (count >= 0)
+            text = text[..count];
+        if (_axis == "layers")
+        {
+            var split = text.IndexOf("  ", StringComparison.Ordinal);
+            return split >= 0 ? text[(split + 2)..] : text;
+        }
+
+        if (_axis == "tags")
+        {
+            var slash = text.LastIndexOf(" / ", StringComparison.Ordinal);
+            return slash >= 0 ? text[(slash + 3)..] : text;
+        }
+
+        return text;
     }
 
     private void SyncButtons()
     {
         var layers = _axis == "layers";
+        var spaces = _axis == "spaces";
         _viewBtn.IsVisible = layers;
         _soloBtn.IsVisible = layers;
         _lockBtn.IsVisible = layers;
         _addBtn.IsVisible = layers;
+        _isolateBtn.IsVisible = spaces;
+        _volumeBtn.IsVisible = spaces;
+        _refreshBtn.IsVisible = spaces;
         var has = SelectedName() is not null;
         _viewBtn.IsEnabled = has;
         _soloBtn.IsEnabled = has;
         _lockBtn.IsEnabled = has;
         _selectBtn.IsEnabled = has;
+        _isolateBtn.IsEnabled = has && !string.Equals(SelectedName(), CadClassificationAxes.HullSpaceName, StringComparison.OrdinalIgnoreCase);
+        _volumeBtn.IsEnabled = has && !string.Equals(SelectedName(), CadClassificationAxes.HullSpaceName, StringComparison.OrdinalIgnoreCase);
+        _refreshBtn.IsEnabled = true;
         _assignBtn.IsEnabled = has && (_document.SelectedId is not null || _document.SelectedIds.Count > 0);
     }
 
     private void ToggleView()
     {
-        if (SelectedName() is not { } name)
-            return;
-        Execute(CadSessionActionIds.SetLayerVisible, name);
+        if (SelectedName() is { } name)
+            Execute(CadSessionActionIds.SetLayerVisible, name);
     }
 
     private void ToggleSolo()
     {
-        if (SelectedName() is not { } name)
-            return;
-        Execute(CadSessionActionIds.SoloLayer, name);
+        if (SelectedName() is { } name)
+            Execute(CadSessionActionIds.SoloLayer, name);
     }
 
     private void ToggleLock()
     {
-        if (SelectedName() is not { } name)
-            return;
-        Execute(CadSessionActionIds.SetLayerLocked, name);
+        if (SelectedName() is { } name)
+            Execute(CadSessionActionIds.SetLayerLocked, name);
     }
 
     private void SelectCurrent()
@@ -198,6 +245,24 @@ public sealed class CadClassificationPanel : UserControl
         };
         Execute(action, name);
     }
+
+    private void IsolateCurrent()
+    {
+        if (SelectedName() is { } name)
+            Execute(CadSessionActionIds.IsolateSpace, name);
+    }
+
+    private void ShowVolume()
+    {
+        if (SelectedName() is not { } name)
+            return;
+        if (CadClassificationAxes.FindManagedSpace(_document.Document, name) is not { } space)
+            return;
+        _document.SelectEntities([space.Id]);
+        Refresh();
+    }
+
+    private void RefreshMembership() => Execute(CadSessionActionIds.RefreshMembership, "");
 
     private void AssignCurrent()
     {

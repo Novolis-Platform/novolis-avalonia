@@ -115,6 +115,7 @@ public static class CadSessionActionIds
     public const string SetLayer = "setlayer";
     public const string SetTags = "settags";
     public const string SetSpace = "setspace";
+    public const string RefreshMembership = "refreshmembership";
     public const string SetLevel = "setlevel";
     public const string SetPose = "setpose";
     public const string SetCylinderNormal = "setcylindernormal";

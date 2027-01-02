@@ -70,10 +70,16 @@ internal static class CadClassificationActions
             return Fail(CadSessionActionIds.SelectSpace, "Pick one named space.", "badSpace");
         var group = CadClassificationAxes.ManagerSpaces(document.Document)
             .FirstOrDefault(node => string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase));
-        if (group is not null && CadClassificationAxes.HasDeckLayers(document.Document))
+        if (group is not null)
         {
             document.SelectEntities(group.EntityIds);
             return Ok(CadSessionActionIds.SelectSpace, $"Selected space {group.Name}.");
+        }
+
+        if (CadClassificationAxes.FindManagedSpace(document.Document, name) is { } managed)
+        {
+            document.SelectEntities(CadClassification.ContentsOfSpace(document.Document, managed));
+            return Ok(CadSessionActionIds.SelectSpace, $"Selected space {name}.");
         }
 
         var spaces = CadClassification.SpacesNamed(document.Document, name);
@@ -94,6 +100,13 @@ internal static class CadClassificationActions
         var ids = CadClassification.ContentsOfSpace(document.Document, spaces[0]);
         document.SelectEntities(ids);
         return Ok(CadSessionActionIds.SelectSpace, $"Selected space {spaces[0].Name}.");
+    }
+
+    public static CadCommandResultDto RefreshMembership(CadDocumentSession document)
+    {
+        CadClassification.RefreshMembership(document.Document);
+        document.MarkDirty();
+        return Ok(CadSessionActionIds.RefreshMembership, "Refreshed space membership from volumes.");
     }
 
     public static CadCommandResultDto SelectTag(CadDocumentSession document, CadCommandDto command)

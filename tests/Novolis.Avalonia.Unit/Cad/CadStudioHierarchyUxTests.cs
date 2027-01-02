@@ -99,6 +99,34 @@ public sealed class CadStudioHierarchyUxTests
     }
 
     [Test]
+    public async Task RefreshMembership_RewritesCachedSpaceIds()
+    {
+        var root = NewRoot();
+        try
+        {
+            var (doc, cad) = OpenSession(root);
+            var space = new CadEntity
+            {
+                Kind = "space",
+                Name = "BRIDGE",
+                Points = [CadVec.Xyz(0, 0, 0), CadVec.Xyz(4, 0, 0), CadVec.Xyz(4, 0, 4), CadVec.Xyz(0, 0, 4)],
+                Height = 3,
+            };
+            var chair = AddBox(doc, "Chair");
+            chair.Center = [1f, 0.5f, 1f];
+            chair.HalfExtents = [0.3f, 0.4f, 0.3f];
+            doc.Document.Entities.Add(space);
+            chair.SpaceIds = null;
+
+            var result = cad.Execute(new CadCommandDto { ActionId = CadSessionActionIds.RefreshMembership });
+            await Assert.That(result.Ok).IsTrue().Because(result.Message);
+            await Assert.That(chair.SpaceIds).IsNotNull();
+            await Assert.That(chair.SpaceIds!).Contains(space.Id);
+        }
+        finally { TryDelete(root); }
+    }
+
+    [Test]
     public async Task ViewportSelection_RevealsTheMatchingHierarchyRow()
     {
         var root = NewRoot();

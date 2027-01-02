@@ -26,7 +26,7 @@ public sealed class CadSceneTree : UserControl
     };
     private readonly TextBox _filter = new()
     {
-        PlaceholderText = "Find objects or spaces",
+        PlaceholderText = "Find objects",
         FontSize = 11,
         MinHeight = 22,
         Margin = new Thickness(2, 2, 2, 2),
@@ -41,9 +41,9 @@ public sealed class CadSceneTree : UserControl
         Margin = new Thickness(2, 0, 2, 2),
         Name = "cad.studio.sceneTree.isolateSpace",
     };
-    private readonly AutoCompleteBox _spaceFilter = AxisBox("All spaces", "Type a space");
-    private readonly AutoCompleteBox _layerFilter = AxisBox("All layers", "Type a layer");
-    private readonly AutoCompleteBox _tagFilter = AxisBox("All tags", "Type a tag");
+    private readonly AutoCompleteBox _spaceFilter = AxisBox("Spaces", "Type a space");
+    private readonly AutoCompleteBox _layerFilter = AxisBox("Layers", "Type a layer");
+    private readonly AutoCompleteBox _tagFilter = AxisBox("Tags", "Type a tag");
     private CadWorkspace _workspace = CadWorkspace.Cad;
     private bool _suppress;
     private bool _refreshing;
@@ -67,8 +67,8 @@ public sealed class CadSceneTree : UserControl
     private HashSet<Guid>? _allowed;
     private bool _expandMatches;
     private readonly DispatcherTimer _filterDelay = new() { Interval = TimeSpan.FromMilliseconds(160) };
-    private readonly StackPanel _axes;
-    private readonly Button _filtersToggle = Tool("Filters", "cad.studio.sceneTree.filters");
+    private readonly Grid _axes;
+    private readonly Button _clearFilters = Tool("Clear", "cad.studio.sceneTree.clearFilters");
     private readonly Button _groupBtn = Tool("Group", "cad.studio.sceneTree.group");
     private readonly Button _ungroupBtn = Tool("Ungroup", "cad.studio.sceneTree.ungroup");
     private readonly Button _outBtn = Tool("Move out", "cad.studio.sceneTree.out");
@@ -94,63 +94,64 @@ public sealed class CadSceneTree : UserControl
     public CadSceneTree(CadDocumentSession session)
     {
         _session = session;
-        _axes = new StackPanel
+        _axes = new Grid
         {
-            Spacing = 2,
-            Margin = new Thickness(4, 0, 4, 4),
-            IsVisible = false,
-            Children =
-            {
-                AxisRow("Space", _spaceFilter),
-                AxisRow("Layer", _layerFilter),
-                AxisRow("Tag", _tagFilter),
-            },
+            ColumnDefinitions = new ColumnDefinitions("*,*,*"),
+            Margin = new Thickness(0, 0, 4, 0),
+            IsVisible = true,
         };
-        var tools = new StackPanel
+        Grid.SetColumn(_spaceFilter, 0);
+        Grid.SetColumn(_layerFilter, 1);
+        Grid.SetColumn(_tagFilter, 2);
+        _layerFilter.Margin = new Thickness(4, 0, 0, 0);
+        _tagFilter.Margin = new Thickness(4, 0, 0, 0);
+        _axes.Children.Add(_spaceFilter);
+        _axes.Children.Add(_layerFilter);
+        _axes.Children.Add(_tagFilter);
+        var tools = new WrapPanel
         {
+            Orientation = Orientation.Horizontal,
             Margin = new Thickness(2, 0, 2, 2),
-            Spacing = 2,
-            Children =
-            {
-                new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Children = { _filtersToggle, _groupBtn, _ungroupBtn, _outBtn },
-                },
-                new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Children = { _upBtn, _downBtn, _branchBtn },
-                },
-            },
+            Children = { _groupBtn, _ungroupBtn, _outBtn, _upBtn, _downBtn, _branchBtn },
         };
         DockPanel.SetDock(_branchUp, Dock.Left);
         _branchBar.Children.Add(_branchUp);
         _branchBar.Children.Add(_branchPath);
-        var top = new StackPanel { Children = { _filter, _spaceHit, tools, _branchBar, _axes } };
-        var layout = new DockPanel();
-        DockPanel.SetDock(top, Dock.Top);
+        var filters = new DockPanel { Margin = new Thickness(2, 0, 2, 4) };
+        DockPanel.SetDock(_clearFilters, Dock.Right);
+        filters.Children.Add(_clearFilters);
+        filters.Children.Add(_axes);
+        var top = new StackPanel { Children = { _filter, _spaceHit, tools, _branchBar, filters } };
+        var layout = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*"),
+            ClipToBounds = true,
+        };
+        Grid.SetRow(top, 0);
+        Grid.SetRow(_tree, 1);
         layout.Children.Add(top);
         layout.Children.Add(_tree);
         Content = layout;
+        ClipToBounds = true;
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
         GraphicalProfileBinding.Bind(_tree, TreeView.ForegroundProperty, Profile.TextResourceKey);
         _tree.Name = "cad.studio.sceneTree";
-        _tree.MinHeight = 220;
+        _tree.MinHeight = 0;
+        _tree.ClipToBounds = true;
         _tree.HorizontalAlignment = HorizontalAlignment.Stretch;
         _tree.VerticalAlignment = VerticalAlignment.Stretch;
         DragDrop.SetAllowDrop(_tree, true);
         _tree.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         _tree.AddHandler(DragDrop.DropEvent, OnDrop);
-        ToolTip.SetTip(_filtersToggle, "Show space, layer, and tag filters");
+        ToolTip.SetTip(_clearFilters, "Clear space, layer, and tag filters");
         ToolTip.SetTip(_groupBtn, "Group the selection");
         ToolTip.SetTip(_ungroupBtn, "Ungroup the selected group");
         ToolTip.SetTip(_outBtn, "Move the selection out of its parent");
         ToolTip.SetTip(_upBtn, "Move the selection up among siblings");
         ToolTip.SetTip(_downBtn, "Move the selection down among siblings");
         ToolTip.SetTip(_branchBtn, "Show only this branch of the hierarchy");
-        _filtersToggle.Click += (_, _) => _axes.IsVisible = !_axes.IsVisible;
+        _clearFilters.Click += (_, _) => ClearAxisFilters();
         _groupBtn.Click += (_, _) => Run(CadSessionActionIds.Group);
         _ungroupBtn.Click += (_, _) => Run(CadSessionActionIds.Ungroup);
         _outBtn.Click += (_, _) => Run(CadSessionActionIds.MoveOut);
@@ -315,9 +316,9 @@ public sealed class CadSceneTree : UserControl
     private int StructureKey()
     {
         var filter = _filter.Text?.Trim() ?? "";
-        var space = SelectedAxis(_spaceFilter, "All spaces") ?? "";
-        var layer = SelectedAxis(_layerFilter, "All layers") ?? "";
-        var tag = SelectedAxis(_tagFilter, "All tags") ?? "";
+        var space = SelectedAxis(_spaceFilter, "Spaces") ?? "";
+        var layer = SelectedAxis(_layerFilter, "Layers") ?? "";
+        var tag = SelectedAxis(_tagFilter, "Tags") ?? "";
         var document = _session.Document;
         if (_structureKey is { } cached
             && ReferenceEquals(_structureDocument, document)
@@ -392,9 +393,17 @@ public sealed class CadSceneTree : UserControl
 
     private void BindAxes()
     {
-        BindAxis(_spaceFilter, "All spaces", CadClassificationAxes.ManagerSpaces(_session.Document).Select(node => node.Name));
-        BindAxis(_layerFilter, "All layers", CadDocumentHierarchy.Layers(_session.Document).Select(node => node.Name));
-        BindAxis(_tagFilter, "All tags", CadClassificationAxes.ManagerTags(_session.Document).Select(node => node.Name));
+        BindAxis(_spaceFilter, "Spaces", CadClassificationAxes.ManagerSpaces(_session.Document).Select(node => node.Name));
+        BindAxis(_layerFilter, "Layers", CadDocumentHierarchy.Layers(_session.Document).Select(node => node.Name));
+        BindAxis(_tagFilter, "Tags", CadClassificationAxes.ManagerTags(_session.Document).Select(node => node.Name));
+    }
+
+    private void ClearAxisFilters()
+    {
+        _spaceFilter.Text = "Spaces";
+        _layerFilter.Text = "Layers";
+        _tagFilter.Text = "Tags";
+        Refresh();
     }
 
     private static void BindAxis(AutoCompleteBox box, string allLabel, IEnumerable<string> names)
@@ -417,9 +426,9 @@ public sealed class CadSceneTree : UserControl
 
     private CadClassificationFilter? CurrentClassification()
     {
-        var space = SelectedAxis(_spaceFilter, "All spaces");
-        var layer = SelectedAxis(_layerFilter, "All layers");
-        var tag = SelectedAxis(_tagFilter, "All tags");
+        var space = SelectedAxis(_spaceFilter, "Spaces");
+        var layer = SelectedAxis(_layerFilter, "Layers");
+        var tag = SelectedAxis(_tagFilter, "Tags");
         if (space is null && layer is null && tag is null)
             return null;
 
@@ -474,7 +483,7 @@ public sealed class CadSceneTree : UserControl
     private void ApplyAxisChange(object? sender)
     {
         if (ReferenceEquals(sender, _spaceFilter)
-            && SelectedAxis(_spaceFilter, "All spaces") is { } spaceName)
+            && SelectedAxis(_spaceFilter, "Spaces") is { } spaceName)
         {
             var space = _session.Document.Entities.FirstOrDefault(entity =>
                 string.Equals(entity.Kind, "space", StringComparison.OrdinalIgnoreCase)
@@ -700,7 +709,7 @@ public sealed class CadSceneTree : UserControl
 
     private void UpdateSpaceHit(string filter)
     {
-        var axis = SelectedAxis(_spaceFilter, "All spaces");
+        var axis = SelectedAxis(_spaceFilter, "Spaces");
         var matches = CadDocumentHierarchy.Spaces(_session.Document)
             .Where(node =>
                 axis is not null
@@ -1096,23 +1105,6 @@ public sealed class CadSceneTree : UserControl
         ItemsSource = new[] { allLabel },
         Text = allLabel,
     };
-
-    private static Control AxisRow(string label, Control combo)
-    {
-        var row = new DockPanel();
-        var text = new TextBlock
-        {
-            Text = label,
-            Width = 44,
-            VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 11,
-            Opacity = 0.7,
-        };
-        DockPanel.SetDock(text, Dock.Left);
-        row.Children.Add(text);
-        row.Children.Add(combo);
-        return row;
-    }
 
     private static string? SelectedAxis(AutoCompleteBox box, string allLabel)
     {
