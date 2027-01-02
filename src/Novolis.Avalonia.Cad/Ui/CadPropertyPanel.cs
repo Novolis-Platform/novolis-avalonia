@@ -689,8 +689,7 @@ public sealed class CadPropertyPanel : UserControl
     {
         var names = new List<string> { "None" };
         names.AddRange(CadClassificationAxes.ManagerSpaces(_document.Document)
-            .Select(node => node.Name)
-            .Where(name => !string.Equals(name, CadClassificationAxes.HullSpaceName, StringComparison.OrdinalIgnoreCase)));
+            .Select(node => node.Name));
         return names;
     }
 

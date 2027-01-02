@@ -209,8 +209,8 @@ public sealed class CadClassificationPanel : UserControl
         _soloBtn.IsEnabled = has;
         _lockBtn.IsEnabled = has;
         _selectBtn.IsEnabled = has;
-        _isolateBtn.IsEnabled = has && !string.Equals(SelectedName(), CadClassificationAxes.HullSpaceName, StringComparison.OrdinalIgnoreCase);
-        _volumeBtn.IsEnabled = has && !string.Equals(SelectedName(), CadClassificationAxes.HullSpaceName, StringComparison.OrdinalIgnoreCase);
+        _isolateBtn.IsEnabled = has;
+        _volumeBtn.IsEnabled = has;
         _refreshBtn.IsEnabled = true;
         _assignBtn.IsEnabled = has && (_document.SelectedId is not null || _document.SelectedIds.Count > 0);
     }
