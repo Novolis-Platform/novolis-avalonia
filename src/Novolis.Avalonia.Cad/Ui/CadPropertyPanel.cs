@@ -263,7 +263,7 @@ public sealed class CadPropertyPanel : UserControl
 
         _body.Children.Add(Label("Tags"));
         _body.Children.Add(TagChips(selected));
-        var tags = Shared(selected, entity => entity.Tags is { Count: > 0 } ? string.Join(", ", CadClassificationAxes.TagsOf(entity)) : "");
+        var tags = Shared(selected, entity => entity.Tags is { Count: > 0 } ? string.Join(", ", DisplayTags(entity)) : "");
         var tagBox = AxisPicker(TagChoices(), "", tags is null ? "Mixed tags" : "Add a tag");
         tagBox.LostFocus += (_, _) =>
         {
@@ -728,11 +728,16 @@ public sealed class CadPropertyPanel : UserControl
         return "None";
     }
 
+    private IReadOnlyList<string> DisplayTags(CadEntity entity) =>
+        CadClassificationAxes.HasDeckLayers(_document.Document)
+            ? CadClassificationAxes.ClassificationTagsOf(entity)
+            : CadClassificationAxes.TagsOf(entity);
+
     private Control TagChips(IReadOnlyList<CadEntity> selected)
     {
         var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
         var tags = selected
-            .SelectMany(CadClassificationAxes.TagsOf)
+            .SelectMany(DisplayTags)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(tag => CadClassificationAxes.TagFamily(tag), StringComparer.OrdinalIgnoreCase)
             .ThenBy(tag => tag, StringComparer.OrdinalIgnoreCase)
