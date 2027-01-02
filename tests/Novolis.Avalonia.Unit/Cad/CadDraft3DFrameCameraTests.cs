@@ -73,6 +73,27 @@ public sealed class CadDraft3DFrameCameraTests
     }
 
     [Test]
+    public async Task UnstickWholeModelFrame_IgnoresHiddenWallAtCandidateEye()
+    {
+        var document = new CadDocument();
+        document.Entities.Add(new CadEntity
+        {
+            Kind = "box", Center = [0f, 0f, 24f], HalfExtents = [2f, 2f, 0.1f],
+        });
+        document.Entities.Add(new CadEntity
+        {
+            Kind = "box", Center = [0f, 0f, -24f], HalfExtents = [2f, 2f, 0.1f], Visible = false,
+        });
+        var orbit = new OrbitCameraRig { Target = Vector3.Zero, Distance = 24f, Yaw = 0f, Pitch = 0f };
+        await Assert.That(CadDraft3DFrameCamera.EyeInsideThinSolid(orbit.BuildEyePosition(), document, 10f)).IsTrue();
+
+        CadDraft3DFrameCamera.UnstickFromThinSolids(orbit, document, framedRadius: 10f);
+
+        await Assert.That(orbit.BuildEyePosition().Z).IsLessThan(-23f);
+        await Assert.That(orbit.Distance).IsEqualTo(24f);
+    }
+
+    [Test]
     public async Task GridExtent_CoversAShipLongerThanTheOldFortyMetreCap()
     {
         var extent = CadDraft3DBoxGridExtent.Compute(orbitDistance: 80f, gridStep: 0.5f, modelHalfExtent: 63f);

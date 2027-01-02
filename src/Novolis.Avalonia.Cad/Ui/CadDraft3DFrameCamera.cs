@@ -44,7 +44,9 @@ internal static class CadDraft3DFrameCamera
         ArgumentNullException.ThrowIfNull(orbit);
         ArgumentNullException.ThrowIfNull(document);
 
-        var occluders = CollectThinOccluders(document, orbit.Target, orbit.Distance + framedRadius + 2f);
+        var target = orbit.Target;
+        var range = orbit.Distance + framedRadius + 2f;
+        var occluders = ThinOccluders(document, framedRadius).Where(bounds => Near(bounds, target, range)).ToList();
         if (IsClear(orbit, occluders))
             return;
 
@@ -62,22 +64,11 @@ internal static class CadDraft3DFrameCamera
             orbit.Yaw = start.Yaw;
     }
 
-    internal static bool EyeInsideThinSolid(Vector3 eye, CadDocument document, float framedRadius)
-    {
-        foreach (var entity in document.Entities)
-        {
-            if (!entity.Visible)
-                continue;
-            if (!CadQuery.TryBounds(document, entity, out var bounds))
-                continue;
-            if (!IsThinOccluder(bounds.Size, framedRadius))
-                continue;
-            if (Contains(bounds, eye, 0.02f))
-                return true;
-        }
+    internal static bool EyeInsideThinSolid(Vector3 eye, CadDocument document, float framedRadius) =>
+        EyeInsideThinSolid(eye, ThinOccluders(document, framedRadius));
 
-        return false;
-    }
+    private static bool EyeInsideThinSolid(Vector3 eye, IEnumerable<CadQueryBounds> occluders) =>
+        occluders.Any(bounds => Contains(bounds, eye, 0.02f));
 
     internal static bool IsThinOccluder(Vector3 size, float framedRadius)
     {
@@ -89,18 +80,19 @@ internal static class CadDraft3DFrameCamera
 
     private static void PullOutOfThinSolids(OrbitCameraRig orbit, CadDocument document, float framedRadius)
     {
-        if (!EyeInsideThinSolid(orbit.BuildEyePosition(), document, framedRadius))
+        var occluders = ThinOccluders(document, framedRadius).ToList();
+        if (!EyeInsideThinSolid(orbit.BuildEyePosition(), occluders))
             return;
 
         orbit.Yaw += MathF.PI;
-        if (!EyeInsideThinSolid(orbit.BuildEyePosition(), document, framedRadius))
+        if (!EyeInsideThinSolid(orbit.BuildEyePosition(), occluders))
             return;
 
         orbit.Yaw -= MathF.PI;
         for (var step = 0; step < 8; step++)
         {
             orbit.Distance = System.Math.Clamp(orbit.Distance * 1.3f, orbit.MinDistance, orbit.MaxDistance);
-            if (!EyeInsideThinSolid(orbit.BuildEyePosition(), document, framedRadius))
+            if (!EyeInsideThinSolid(orbit.BuildEyePosition(), occluders))
                 return;
             if (orbit.Distance >= orbit.MaxDistance)
                 return;
@@ -153,24 +145,10 @@ internal static class CadDraft3DFrameCamera
         return false;
     }
 
-    private static List<CadQueryBounds> CollectThinOccluders(CadDocument document, Vector3 target, float range)
-    {
-        var occluders = new List<CadQueryBounds>();
-        foreach (var entity in document.Entities)
-        {
-            if (!entity.Visible)
-                continue;
-            if (!CadQuery.TryBounds(document, entity, out var bounds))
-                continue;
-            if (!IsThinOccluder(bounds.Size, 0f))
-                continue;
-            if (!Near(bounds, target, range))
-                continue;
-            occluders.Add(bounds);
-        }
-
-        return occluders;
-    }
+    private static IEnumerable<CadQueryBounds> ThinOccluders(CadDocument document, float framedRadius) =>
+        CadQuery.EntityBounds(document, document.Entities.Where(entity => entity.Visible))
+            .Select(hit => hit.Bounds)
+            .Where(bounds => IsThinOccluder(bounds.Size, framedRadius));
 
     private static bool IsClear(OrbitCameraRig orbit, List<CadQueryBounds> occluders)
     {
